@@ -149,11 +149,7 @@ impl Parser for Markdown {
         let english_parser = PlainEnglish;
 
         let source_str: String = source.iter().collect();
-        let md_parser = pulldown_cmark::Parser::new_ext(
-            &source_str,
-            pulldown_cmark::Options::all()
-                .difference(pulldown_cmark::Options::ENABLE_SMART_PUNCTUATION),
-        );
+        let md_events = harper_markdown::parse(&source_str);
 
         let mut tokens = Vec::new();
 
@@ -168,32 +164,32 @@ impl Parser for Markdown {
 
         // NOTE: the range spits out __byte__ indices, not char indices.
         // This is why we keep track above.
-        for (event, range) in md_parser.into_offset_iter() {
+        for (event, range) in md_events {
             let span_start = byte_to_char[range.start];
             let span_end = byte_to_char[range.end];
 
             match event {
-                pulldown_cmark::Event::SoftBreak => {
+                harper_markdown::Event::SoftBreak => {
                     tokens.push(Token {
                         span: Span::new_with_len(span_start, 1),
                         kind: TokenKind::Newline(1),
                     });
                 }
-                pulldown_cmark::Event::HardBreak => {
+                harper_markdown::Event::HardBreak => {
                     tokens.push(Token {
                         span: Span::new_with_len(span_start, 1),
                         kind: TokenKind::Newline(2),
                     });
                 }
-                pulldown_cmark::Event::Start(pulldown_cmark::Tag::List(v)) => {
+                harper_markdown::Event::Start(harper_markdown::Tag::List(v)) => {
                     tokens.push(Token {
                         span: Span::empty(span_start),
                         kind: TokenKind::Newline(2),
                     });
-                    stack.push(pulldown_cmark::Tag::List(v));
+                    stack.push(harper_markdown::Tag::List(v));
                 }
-                pulldown_cmark::Event::Start(tag) => {
-                    if matches!(tag, pulldown_cmark::Tag::Heading { .. }) {
+                harper_markdown::Event::Start(tag) => {
+                    if matches!(tag, harper_markdown::Tag::Heading(_)) {
                         tokens.push(Token {
                             span: Span::empty(span_start),
                             kind: TokenKind::HeadingStart,
@@ -202,11 +198,11 @@ impl Parser for Markdown {
 
                     stack.push(tag)
                 }
-                pulldown_cmark::Event::End(pulldown_cmark::TagEnd::Paragraph)
-                | pulldown_cmark::Event::End(pulldown_cmark::TagEnd::Item)
-                | pulldown_cmark::Event::End(pulldown_cmark::TagEnd::Heading(_))
-                | pulldown_cmark::Event::End(pulldown_cmark::TagEnd::CodeBlock)
-                | pulldown_cmark::Event::End(pulldown_cmark::TagEnd::TableCell) => {
+                harper_markdown::Event::End(harper_markdown::Tag::Paragraph)
+                | harper_markdown::Event::End(harper_markdown::Tag::Item)
+                | harper_markdown::Event::End(harper_markdown::Tag::Heading(_))
+                | harper_markdown::Event::End(harper_markdown::Tag::CodeBlock(_))
+                | harper_markdown::Event::End(harper_markdown::Tag::TableCell) => {
                     tokens.push(Token {
                         // We cannot use `span_start` here, as it will still point to the
                         // first character of the `Event` at this point. Instead, we use the
@@ -219,12 +215,12 @@ impl Parser for Markdown {
                     stack.pop();
                     html_code_depth = 0;
                 }
-                pulldown_cmark::Event::End(_) => {
+                harper_markdown::Event::End(_) => {
                     stack.pop();
                 }
-                pulldown_cmark::Event::InlineMath(_)
-                | pulldown_cmark::Event::DisplayMath(_)
-                | pulldown_cmark::Event::Code(_) => {
+                harper_markdown::Event::InlineMath(_)
+                | harper_markdown::Event::DisplayMath(_)
+                | harper_markdown::Event::Code(_) => {
                     let chunk_len = span_end - span_start;
 
                     tokens.push(Token {
@@ -232,7 +228,7 @@ impl Parser for Markdown {
                         kind: TokenKind::Unlintable,
                     });
                 }
-                pulldown_cmark::Event::Text(_text) => {
+                harper_markdown::Event::Text(_text) => {
                     let chunk_len = span_end - span_start;
 
                     if html_code_depth > 0 {
@@ -244,7 +240,7 @@ impl Parser for Markdown {
                     }
 
                     if let Some(tag) = stack.last() {
-                        use pulldown_cmark::Tag;
+                        use harper_markdown::Tag;
 
                         if matches!(tag, Tag::CodeBlock(..)) {
                             tokens.push(Token {
@@ -263,7 +259,7 @@ impl Parser for Markdown {
                         }
                         if !(matches!(tag, Tag::Paragraph)
                             || (matches!(tag, Tag::Link { .. }) && !self.options.ignore_link_title)
-                            || matches!(tag, Tag::Heading { .. })
+                            || matches!(tag, Tag::Heading(_))
                             || matches!(tag, Tag::Item)
                             || matches!(tag, Tag::TableCell)
                             || matches!(tag, Tag::Emphasis)
@@ -283,7 +279,7 @@ impl Parser for Markdown {
                     tokens.append(&mut new_tokens);
                 }
                 // TO-DO: Support via `harper-html`
-                pulldown_cmark::Event::Html(html) | pulldown_cmark::Event::InlineHtml(html) => {
+                harper_markdown::Event::Html(html) | harper_markdown::Event::InlineHtml(html) => {
                     if is_html_tag(&html, "<code") {
                         html_code_depth += 1;
                     } else if is_html_tag(&html, "</code") {

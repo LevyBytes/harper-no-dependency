@@ -1,7 +1,7 @@
 use anyhow::anyhow;
 use std::path::{Component, PathBuf};
 
-use tower_lsp_server::{UriExt, lsp_types::Uri};
+use crate::lsp::types::Uri;
 
 /// Rewrites a path to a filename using the same conventions as
 /// [Neovim's undo-files](https://neovim.io/doc/user/options.html#'undodir').

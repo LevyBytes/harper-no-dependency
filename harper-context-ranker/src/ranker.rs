@@ -73,8 +73,8 @@ impl ContextRanker {
         vocab_bytes: impl AsRef<[u8]>,
         config_bytes: impl AsRef<[u8]>,
     ) -> Self {
-        let words: Vec<String> = serde_json::from_slice(vocab_bytes.as_ref()).unwrap();
-        let config: ContextRankerConfig = serde_json::from_slice(config_bytes.as_ref()).unwrap();
+        let words: Vec<String> = harper_json::from_slice(vocab_bytes.as_ref()).unwrap();
+        let config: ContextRankerConfig = harper_json::from_slice(config_bytes.as_ref()).unwrap();
 
         Self::from_parts(&words, table.into(), config)
     }
@@ -90,10 +90,10 @@ impl ContextRanker {
         }
 
         std::fs::write(dir.join("table.bin"), &self.table).unwrap();
-        std::fs::write(dir.join("vocab.json"), serde_json::to_vec(&words).unwrap()).unwrap();
+        std::fs::write(dir.join("vocab.json"), harper_json::to_vec(&words).unwrap()).unwrap();
         std::fs::write(
             dir.join("config.json"),
-            serde_json::to_vec_pretty(&self.config).unwrap(),
+            harper_json::to_vec_pretty(&self.config).unwrap(),
         )
         .unwrap();
     }

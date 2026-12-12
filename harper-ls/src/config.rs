@@ -4,9 +4,9 @@ use anyhow::{Result, bail};
 use dirs::{config_dir, data_local_dir};
 use globset::{Glob, GlobSet};
 use harper_core::{Dialect, linting::FlatConfig, parsers::MarkdownOptions};
+use harper_json::Value;
 use resolve_path::PathResolveExt;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
@@ -19,14 +19,12 @@ pub enum DiagnosticSeverity {
 
 impl DiagnosticSeverity {
     /// Converts `self` to the equivalent LSP type.
-    pub fn to_lsp(self) -> tower_lsp_server::lsp_types::DiagnosticSeverity {
+    pub fn to_lsp(self) -> crate::lsp::types::DiagnosticSeverity {
         match self {
-            DiagnosticSeverity::Error => tower_lsp_server::lsp_types::DiagnosticSeverity::ERROR,
-            DiagnosticSeverity::Warning => tower_lsp_server::lsp_types::DiagnosticSeverity::WARNING,
-            DiagnosticSeverity::Information => {
-                tower_lsp_server::lsp_types::DiagnosticSeverity::INFORMATION
-            }
-            DiagnosticSeverity::Hint => tower_lsp_server::lsp_types::DiagnosticSeverity::HINT,
+            DiagnosticSeverity::Error => crate::lsp::types::DiagnosticSeverity::ERROR,
+            DiagnosticSeverity::Warning => crate::lsp::types::DiagnosticSeverity::WARNING,
+            DiagnosticSeverity::Information => crate::lsp::types::DiagnosticSeverity::INFORMATION,
+            DiagnosticSeverity::Hint => crate::lsp::types::DiagnosticSeverity::HINT,
         }
     }
 }
@@ -157,15 +155,15 @@ impl Config {
         }
 
         if let Some(v) = value.get("linters") {
-            base.lint_config = serde_json::from_value(v.clone())?;
+            base.lint_config = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("diagnosticSeverity") {
-            base.diagnostic_severity = serde_json::from_value(v.clone())?;
+            base.diagnostic_severity = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("dialect") {
-            base.dialect = serde_json::from_value(v.clone())?;
+            base.dialect = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("codeActions") {
@@ -181,13 +179,13 @@ impl Config {
         }
 
         if let Some(v) = value.get("maxFileLength") {
-            base.max_file_length = serde_json::from_value(v.clone())?;
+            base.max_file_length = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("markdown")
             && let Some(v) = v.get("IgnoreLinkTitle")
         {
-            base.markdown_options.ignore_link_title = serde_json::from_value(v.clone())?;
+            base.markdown_options.ignore_link_title = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("excludePatterns") {
@@ -211,7 +209,7 @@ impl Config {
         }
 
         if let Some(v) = value.get("diagnosticDelayMs") {
-            base.diagnostic_delay_ms = serde_json::from_value(v.clone())?;
+            base.diagnostic_delay_ms = harper_json::from_value(v.clone())?;
         }
 
         Ok(base)
@@ -243,7 +241,7 @@ impl Default for Config {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use harper_json::json;
 
     use super::Config;
 

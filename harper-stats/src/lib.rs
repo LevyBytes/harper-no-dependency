@@ -5,10 +5,10 @@ use std::io::{self, Read, Write};
 use std::io::{BufRead, BufReader};
 
 use harper_core::TokenKind;
+use harper_json::Serializer;
 pub use record::Record;
 pub use record::RecordKind;
 use serde::Serialize;
-use serde_json::Serializer;
 pub use summary::Summary;
 
 /// A collection of logged statistics for the various Harper frontends.
@@ -70,7 +70,7 @@ impl Stats {
         for line_res in br.lines() {
             let line = line_res?;
 
-            let record: Record = serde_json::from_str(&line)?;
+            let record: Record = harper_json::from_str(&line)?;
             records.push(record);
         }
 

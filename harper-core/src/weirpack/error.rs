@@ -4,10 +4,10 @@ use thiserror::Error;
 pub enum Error {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("Zip error: {0}")]
-    Zip(#[from] zip::result::ZipError),
+    #[error("Archive error: {0}")]
+    Archive(#[from] super::archive::ArchiveError),
     #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] harper_json::Error),
     #[error("Weir error: {0}")]
     Weir(#[from] crate::weir::Error),
     #[error("Missing manifest file '{0}'.")]

@@ -92,7 +92,7 @@ struct RuleEntry {
 fn lint_group_from_json(json: &str) -> LintGroup {
     let mut group = LintGroup::empty();
 
-    let rules: HashMap<String, RuleEntry> = serde_json::from_str(json).unwrap();
+    let rules: HashMap<String, RuleEntry> = harper_json::from_str(json).unwrap();
 
     for (key, rule) in rules.into_iter() {
         group.add_chunk_expr_linter(
@@ -116,7 +116,7 @@ pub fn lint_group() -> LintGroup {
 /// Matches every proper noun in `proper_noun_rules.json`, in any capitalization.
 pub fn proper_nouns_expr() -> LongestMatchOf {
     let rules: HashMap<String, RuleEntry> =
-        serde_json::from_str(include_str!("../../proper_noun_rules.json")).unwrap();
+        harper_json::from_str(include_str!("../../proper_noun_rules.json")).unwrap();
 
     LongestMatchOf::new(
         rules

@@ -1,0 +1,334 @@
+use std::time::Duration;
+
+use harper_json::{Value, json};
+use tokio::io::{
+    AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf,
+};
+
+use super::jsonrpc::Result;
+use super::types::*;
+use super::{Client, LanguageServer, serve};
+
+/// A server that answers simply, to exercise the protocol around it.
+struct Probe {
+    client: Client,
+}
+
+impl LanguageServer for Probe {
+    async fn initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
+        Ok(InitializeResult {
+            server_info: Some(ServerInfo {
+                name: "probe".to_owned(),
+                version: None,
+            }),
+            ..Default::default()
+        })
+    }
+
+    async fn initialized(&self, _: InitializedParams) {
+        let settings = self
+            .client
+            .configuration(vec![ConfigurationItem::default()])
+            .await;
+        let message = match settings {
+            Ok(values) => harper_json::to_string(&values).unwrap(),
+            Err(err) => err.to_string(),
+        };
+        self.client.log_message(MessageType::INFO, message).await;
+    }
+
+    async fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        self.client
+            .publish_diagnostics(PublishDiagnosticsParams {
+                uri: params.text_document.uri,
+                diagnostics: vec![],
+                version: None,
+            })
+            .await;
+    }
+
+    async fn did_change(&self, _: DidChangeTextDocumentParams) {}
+    async fn did_close(&self, _: DidCloseTextDocumentParams) {}
+    async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {}
+    async fn did_change_configuration(&self, _: DidChangeConfigurationParams) {}
+
+    async fn execute_command(&self, _: ExecuteCommandParams) -> Result<Option<Value>> {
+        Ok(None)
+    }
+
+    async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        // Line 99 stands for slow work, to be cancelled.
+        if params.range.start.line == 99 {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+        Ok(Some(vec![]))
+    }
+}
+
+struct Peer {
+    writer: WriteHalf<DuplexStream>,
+    reader: BufReader<ReadHalf<DuplexStream>>,
+}
+
+impl Peer {
+    async fn send(&mut self, message: Value) {
+        let body = harper_json::to_vec(&message).unwrap();
+        let framed = format!("Content-Length: {}\r\n\r\n", body.len());
+        self.writer.write_all(framed.as_bytes()).await.unwrap();
+        self.writer.write_all(&body).await.unwrap();
+    }
+
+    async fn receive(&mut self) -> Value {
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            self.reader.read_line(&mut line).await.unwrap();
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            let (name, value) = line.split_once(':').unwrap();
+            assert_eq!(name, "Content-Length");
+            length = value.trim().parse().unwrap();
+        }
+        let mut body = vec![0; length];
+        self.reader.read_exact(&mut body).await.unwrap();
+        harper_json::from_slice(&body).unwrap()
+    }
+
+    async fn request(&mut self, id: i64, method: &str, params: Value) -> Value {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        self.receive().await
+    }
+}
+
+fn start() -> (Peer, tokio::task::JoinHandle<()>) {
+    let (client_side, server_side) = tokio::io::duplex(1 << 16);
+    let (server_read, server_write) = tokio::io::split(server_side);
+    let (client_read, client_write) = tokio::io::split(client_side);
+    let served = tokio::spawn(serve(server_read, server_write, |client| Probe { client }));
+    let peer = Peer {
+        writer: client_write,
+        reader: BufReader::new(client_read),
+    };
+    (peer, served)
+}
+
+async fn initialized_peer() -> (Peer, tokio::task::JoinHandle<()>) {
+    let (mut peer, served) = start();
+    let response = peer.request(1, "initialize", json!({})).await;
+    assert_eq!(response["result"]["serverInfo"]["name"], "probe");
+    (peer, served)
+}
+
+#[tokio::test]
+async fn refuses_requests_before_initialize() {
+    let (mut peer, _) = start();
+    let response = peer
+        .request(1, "workspace/executeCommand", json!({"command": "x"}))
+        .await;
+    assert_eq!(response["id"], 1);
+    assert_eq!(response["error"]["code"], -32002);
+    assert_eq!(response["error"]["message"], "Server not initialized");
+}
+
+#[tokio::test]
+async fn lifecycle() {
+    let (mut peer, served) = initialized_peer().await;
+
+    let again = peer.request(2, "initialize", json!({})).await;
+    assert_eq!(again["error"]["code"], -32600);
+
+    let unknown = peer.request(3, "textDocument/hover", json!({})).await;
+    assert_eq!(unknown["error"]["code"], -32601);
+    assert_eq!(unknown["error"]["data"], "textDocument/hover");
+
+    peer.send(json!({"jsonrpc": "2.0", "id": 4, "method": "workspace/executeCommand"}))
+        .await;
+    let missing = peer.receive().await;
+    assert_eq!(missing["error"]["code"], -32602);
+    assert_eq!(missing["error"]["message"], "Missing params field");
+
+    let shutdown = peer.request(5, "shutdown", Value::Null).await;
+    assert_eq!(shutdown["result"], Value::Null);
+    assert!(shutdown.get("error").is_none());
+
+    let after = peer
+        .request(6, "workspace/executeCommand", json!({"command": "x"}))
+        .await;
+    assert_eq!(after["error"]["code"], -32600);
+
+    peer.send(json!({"jsonrpc": "2.0", "method": "exit"})).await;
+    tokio::time::timeout(Duration::from_secs(5), served)
+        .await
+        .expect("exit stops the server")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn server_requests_reach_the_client_and_back() {
+    let (mut peer, _) = initialized_peer().await;
+    peer.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
+        .await;
+
+    let request = peer.receive().await;
+    assert_eq!(request["method"], "workspace/configuration");
+    assert_eq!(request["params"], json!({"items": [{}]}));
+    let id = request["id"].clone();
+    peer.send(json!({"jsonrpc": "2.0", "id": id, "result": [{"harper-ls": {"x": 1}}]}))
+        .await;
+
+    let log = peer.receive().await;
+    assert_eq!(log["method"], "window/logMessage");
+    assert_eq!(log["params"]["type"], 3);
+    assert_eq!(log["params"]["message"], r#"[{"harper-ls":{"x":1}}]"#);
+}
+
+#[tokio::test]
+async fn notifications_run_in_order() {
+    let (mut peer, _) = initialized_peer().await;
+    for n in 0..20 {
+        peer.send(json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {
+                "uri": format!("file:///doc{n}.md"),
+                "languageId": "markdown",
+                "version": 1,
+                "text": "x"
+            }}
+        }))
+        .await;
+    }
+    for n in 0..20 {
+        let published = peer.receive().await;
+        assert_eq!(published["method"], "textDocument/publishDiagnostics");
+        assert_eq!(published["params"]["uri"], format!("file:///doc{n}.md"));
+        assert_eq!(published["params"]["diagnostics"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn cancelled_requests_answer_canceled() {
+    let (mut peer, _) = initialized_peer().await;
+    let range = json!({"start": {"line": 99, "character": 0}, "end": {"line": 99, "character": 1}});
+    peer.send(json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "textDocument/codeAction",
+        "params": {"textDocument": {"uri": "file:///a.md"}, "range": range, "context": {"diagnostics": []}}
+    }))
+    .await;
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 7}}))
+        .await;
+    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
+        .await
+        .unwrap();
+    assert_eq!(response["id"], 7);
+    assert_eq!(response["error"]["code"], -32800);
+}
+
+#[tokio::test]
+async fn bad_json_is_a_parse_error() {
+    let (mut peer, _) = start();
+    let body = b"{not json";
+    let framed = format!("Content-Length: {}\r\n\r\n", body.len());
+    peer.writer.write_all(framed.as_bytes()).await.unwrap();
+    peer.writer.write_all(body).await.unwrap();
+    let response = peer.receive().await;
+    assert_eq!(
+        response,
+        json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}})
+    );
+}
+
+#[test]
+fn wire_shapes() {
+    let result = InitializeResult {
+        server_info: Some(ServerInfo {
+            name: "harper-ls".to_owned(),
+            version: Some("1".to_owned()),
+        }),
+        capabilities: ServerCapabilities {
+            code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+            execute_command_provider: Some(ExecuteCommandOptions {
+                commands: vec!["HarperOpen".to_owned()],
+                ..Default::default()
+            }),
+            text_document_sync: Some(TextDocumentSyncCapability::Options(
+                TextDocumentSyncOptions {
+                    open_close: Some(true),
+                    change: Some(TextDocumentSyncKind::FULL),
+                    will_save: None,
+                    will_save_wait_until: None,
+                    save: Some(TextDocumentSyncSaveOptions::Supported(true)),
+                },
+            )),
+        },
+    };
+    assert_eq!(
+        harper_json::to_value(&result).unwrap(),
+        json!({
+            "capabilities": {
+                "codeActionProvider": true,
+                "executeCommandProvider": {"commands": ["HarperOpen"]},
+                "textDocumentSync": {"openClose": true, "change": 1, "save": true}
+            },
+            "serverInfo": {"name": "harper-ls", "version": "1"}
+        })
+    );
+
+    let diagnostic = Diagnostic {
+        range: Range::new(Position::new(0, 1), Position::new(0, 4)),
+        severity: Some(DiagnosticSeverity::HINT),
+        source: Some("Harper".to_owned()),
+        code: Some(NumberOrString::String("SpellCheck".to_owned())),
+        message: "m".to_owned(),
+        ..Default::default()
+    };
+    assert_eq!(
+        harper_json::to_value(&diagnostic).unwrap(),
+        json!({
+            "range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 4}},
+            "severity": 4,
+            "code": "SpellCheck",
+            "source": "Harper",
+            "message": "m"
+        })
+    );
+
+    let uri: Uri = "file:///a.md".parse().unwrap();
+    let action = CodeActionOrCommand::CodeAction(CodeAction {
+        title: "t".to_owned(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        edit: Some(WorkspaceEdit {
+            changes: Some([(uri, vec![])].into_iter().collect()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(
+        harper_json::to_value(&action).unwrap(),
+        json!({"title": "t", "kind": "quickfix", "edit": {"changes": {"file:///a.md": []}}})
+    );
+
+    let watcher = DidChangeWatchedFilesRegistrationOptions {
+        watchers: vec![FileSystemWatcher {
+            glob_pattern: GlobPattern::String("**/*".to_owned()),
+            kind: Some(WatchKind::DELETE),
+        }],
+    };
+    assert_eq!(
+        harper_json::to_value(&watcher).unwrap(),
+        json!({"watchers": [{"globPattern": "**/*", "kind": 4}]})
+    );
+
+    let event: FileEvent =
+        harper_json::from_value(json!({"uri": "file:///a.md", "type": 3})).unwrap();
+    assert_eq!(event.typ, FileChangeType::DELETED);
+}

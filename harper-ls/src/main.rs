@@ -11,11 +11,11 @@ mod document_state;
 
 mod ignored_lints_io;
 mod io_utils;
+mod lsp;
 mod pos_conv;
 
 use backend::Backend;
 use clap::Parser;
-use tower_lsp_server::{LspService, Server};
 use tracing::Level;
 use tracing_subscriber::FmtSubscriber;
 
@@ -48,18 +48,16 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let config = Config::default();
 
-    let (service, socket) = LspService::new(|client| Backend::new(client, config));
-
     if args.stdio {
         let stdin = tokio::io::stdin();
         let stdout = tokio::io::stdout();
-        Server::new(stdin, stdout, socket).serve(service).await;
+        lsp::serve(stdin, stdout, |client| Backend::new(client, config)).await;
     } else {
         let listener = TcpListener::bind(DEFAULT_ADDRESS).await.unwrap();
         println!("Listening on {DEFAULT_ADDRESS}");
         let (stream, _) = listener.accept().await.unwrap();
         let (read, write) = tokio::io::split(stream);
-        Server::new(read, write, socket).serve(service).await;
+        lsp::serve(read, write, |client| Backend::new(client, config)).await;
     }
 
     Ok(())

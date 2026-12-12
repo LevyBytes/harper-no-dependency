@@ -341,7 +341,7 @@ pub fn lint(
 
     match report_mode {
         ReportStyle::Json => {
-            println!("{}", serde_json::to_string_pretty(&json_results)?);
+            println!("{}", harper_json::to_string_pretty(&json_results)?);
         }
         ReportStyle::Compact => {}
         _ => {

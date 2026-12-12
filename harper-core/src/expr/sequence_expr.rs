@@ -1,4 +1,4 @@
-use paste::paste;
+use harper_paste::paste;
 
 use crate::{
     CharStringExt, Lrc, Span, Token, TokenKind,

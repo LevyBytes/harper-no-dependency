@@ -4,13 +4,12 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use hashbrown::HashMap;
-use zip::write::FileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::linting::LintGroup;
 use crate::spell::MutableDictionary;
 use crate::weir::{TestResult, WeirLinter};
 
+mod archive;
 mod error;
 mod manifest;
 
@@ -122,21 +121,20 @@ impl Weirpack {
 
     /// Load a Weirpack from bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let cursor = std::io::Cursor::new(bytes);
-        let mut archive = ZipArchive::new(cursor)?;
+        let entries = archive::read(bytes)?;
 
         let mut manifest = None;
         let mut rules = HashMap::new();
         let mut dictionary = None;
         let mut annotations = None;
 
-        for i in 0..archive.len() {
-            let mut file = archive.by_index(i)?;
-            if file.is_dir() {
+        for entry in entries {
+            if entry.is_dir() {
                 continue;
             }
 
-            let name = file.name().to_string();
+            let name = entry.name.clone();
+            let mut file = entry.data.as_slice();
             if name == "manifest.json" {
                 if manifest.is_some() {
                     return Err(Error::DuplicateManifest("manifest.json"));
@@ -183,37 +181,36 @@ impl Weirpack {
 
     /// Write a Weirpack into bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
-        let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        let options = FileOptions::<()>::default().compression_method(CompressionMethod::Deflated);
-
         let mut manifest_bytes = Vec::new();
         self.manifest.write_to(&mut manifest_bytes)?;
-        zip.start_file("manifest.json", options)?;
-        zip.write_all(&manifest_bytes)?;
-
-        if let Some(annot) = &self.annotations {
-            zip.start_file("annotations.json", options)?;
-            zip.write_all(annot.as_bytes())?;
-        }
-
-        if let Some(dict) = &self.dictionary {
-            zip.start_file("dictionary.dict", options)?;
-            zip.write_all(dict.as_bytes())?;
-        }
 
         let mut rule_names: Vec<_> = self.rules.keys().collect();
         rule_names.sort();
+        let rule_files: Vec<(String, &[u8])> = rule_names
+            .into_iter()
+            .map(|rule_name| {
+                (
+                    format!("{rule_name}.weir"),
+                    self.rules[rule_name].as_bytes(),
+                )
+            })
+            .collect();
 
-        for rule_name in rule_names {
-            let file_name = format!("{rule_name}.weir");
-            zip.start_file(file_name, options)?;
-            if let Some(rule) = self.rules.get(rule_name) {
-                zip.write_all(rule.as_bytes())?;
-            }
-        }
+        let files = [("manifest.json", manifest_bytes.as_slice())]
+            .into_iter()
+            .chain(
+                self.annotations
+                    .as_ref()
+                    .map(|annot| ("annotations.json", annot.as_bytes())),
+            )
+            .chain(
+                self.dictionary
+                    .as_ref()
+                    .map(|dict| ("dictionary.dict", dict.as_bytes())),
+            )
+            .chain(rule_files.iter().map(|(name, data)| (name.as_str(), *data)));
 
-        let cursor = zip.finish()?;
-        Ok(cursor.into_inner())
+        Ok(archive::write(files))
     }
 }
 

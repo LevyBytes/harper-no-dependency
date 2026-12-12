@@ -1,4 +1,4 @@
-use criterion::{Criterion, criterion_group, criterion_main};
+use harper_bench::{Criterion, criterion_group, criterion_main};
 use harper_core::linting::{LintGroup, Linter};
 use harper_core::spell::FstDictionary;
 use harper_core::{Dialect, Document};
