@@ -236,7 +236,7 @@ function buildWeirpackBytes(): Uint8Array<ArrayBufferLike> | null {
 	} catch (error) {
 		pushToast({
 			title: 'Weirpack export failed',
-			body: 'manifest.json is required to save a Weirpack.',
+			body: error instanceof Error ? error.message : String(error),
 			tone: 'error',
 		});
 		return null;

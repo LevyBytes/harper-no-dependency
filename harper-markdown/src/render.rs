@@ -167,6 +167,9 @@ pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a
     let mut cell_index = 0usize;
     let mut aligns: Vec<crate::Alignment> = Vec::new();
     let mut smart = Smart::default();
+    // Metadata is not shown, and code keeps its punctuation as written.
+    let mut in_metadata = false;
+    let mut in_code_block = false;
 
     for event in events {
         // Quote pairing stays within one block; inline markup reads as punctuation before
@@ -201,15 +204,18 @@ pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a
                 Tag::Paragraph => out.push_str("<p>"),
                 Tag::Heading(level) => out.push_str(&format!("<h{level}>")),
                 Tag::BlockQuote => out.push_str("<blockquote>\n"),
-                Tag::CodeBlock(kind) => match kind {
-                    CodeBlockKind::Fenced(info) if !info.is_empty() => {
-                        let lang = info.split_whitespace().next().unwrap_or("");
-                        out.push_str("<pre><code class=\"language-");
-                        escape_attr(out, lang);
-                        out.push_str("\">");
+                Tag::CodeBlock(kind) => {
+                    in_code_block = true;
+                    match kind {
+                        CodeBlockKind::Fenced(info) if !info.is_empty() => {
+                            let lang = info.split_whitespace().next().unwrap_or("");
+                            out.push_str("<pre><code class=\"language-");
+                            escape_attr(out, lang);
+                            out.push_str("\">");
+                        }
+                        _ => out.push_str("<pre><code>"),
                     }
-                    _ => out.push_str("<pre><code>"),
-                },
+                }
                 Tag::HtmlBlock => out.push_str("<p>"),
                 Tag::List(Some(1)) => out.push_str("<ol>\n"),
                 Tag::List(Some(start)) => out.push_str(&format!("<ol start=\"{start}\">\n")),
@@ -277,7 +283,7 @@ pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a
                     out.push_str(" alt=\"");
                     image_depth = 1;
                 }
-                Tag::MetadataBlock => {}
+                Tag::MetadataBlock => in_metadata = true,
                 Tag::DefinitionList => out.push_str("<dl>\n"),
                 Tag::DefinitionListTitle => out.push_str("<dt>"),
                 Tag::DefinitionListDefinition => out.push_str("<dd>"),
@@ -286,7 +292,10 @@ pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a
                 Tag::Paragraph | Tag::HtmlBlock => out.push_str("</p>\n"),
                 Tag::Heading(level) => out.push_str(&format!("</h{level}>\n")),
                 Tag::BlockQuote => out.push_str("</blockquote>\n"),
-                Tag::CodeBlock(_) => out.push_str("</code></pre>\n"),
+                Tag::CodeBlock(_) => {
+                    in_code_block = false;
+                    out.push_str("</code></pre>\n");
+                }
                 Tag::List(Some(_)) => out.push_str("</ol>\n"),
                 Tag::List(None) => out.push_str("</ul>\n"),
                 Tag::Item => out.push_str("</li>\n"),
@@ -307,11 +316,14 @@ pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a
                 Tag::Superscript => out.push_str("</sup>"),
                 Tag::Subscript => out.push_str("</sub>"),
                 Tag::Link { .. } => out.push_str("</a>"),
-                Tag::Image { .. } | Tag::MetadataBlock => {}
+                Tag::Image { .. } => {}
+                Tag::MetadataBlock => in_metadata = false,
                 Tag::DefinitionList => out.push_str("</dl>\n"),
                 Tag::DefinitionListTitle => out.push_str("</dt>\n"),
                 Tag::DefinitionListDefinition => out.push_str("</dd>\n"),
             },
+            Event::Text(_) if in_metadata => {}
+            Event::Text(text) if in_code_block => escape_into(out, &text),
             Event::Text(text) => smart.text(&text, out),
             Event::Code(code) => {
                 out.push_str("<code>");

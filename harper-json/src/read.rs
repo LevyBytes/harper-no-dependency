@@ -30,10 +30,6 @@ impl<'de> Deserializer<'de> {
         }
     }
 
-    pub fn from_str(input: &'de str) -> Self {
-        Self::from_slice(input.as_bytes())
-    }
-
     /// Fails unless only whitespace is left.
     pub fn end(&mut self) -> Result<()> {
         self.skip_whitespace();
@@ -207,6 +203,51 @@ impl<'de> Deserializer<'de> {
 
     /// Reads a number and hands it to the visitor as `u64`, `i64` or `f64`.
     fn parse_number<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value> {
+        let (text, is_float) = self.scan_number()?;
+        let negative = text.starts_with('-');
+        if !is_float {
+            if negative {
+                if let Ok(value) = text.parse::<i64>() {
+                    return visitor.visit_i64(value);
+                }
+            } else if let Ok(value) = text.parse::<u64>() {
+                return visitor.visit_u64(value);
+            }
+        }
+        let value: f64 = text.parse().map_err(|_| self.error("invalid number"))?;
+        if !value.is_finite() {
+            return Err(self.error("number out of range"));
+        }
+        visitor.visit_f64(value)
+    }
+
+    /// Reads a number as a float, so `-0` keeps its sign; anything else is read as usual.
+    fn parse_float<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value> {
+        if !matches!(self.next_significant()?, b'-' | b'0'..=b'9') {
+            return de::Deserializer::deserialize_any(self, visitor);
+        }
+        let (text, _) = self.scan_number()?;
+        let value: f64 = text.parse().map_err(|_| self.error("invalid number"))?;
+        if !value.is_finite() {
+            return Err(self.error("number out of range"));
+        }
+        visitor.visit_f64(value)
+    }
+
+    /// Reads an integer exactly into a 128-bit type, refusing fractions and exponents.
+    fn parse_integer<T: std::str::FromStr>(&mut self) -> Result<T> {
+        if !matches!(self.next_significant()?, b'-' | b'0'..=b'9') {
+            return Err(self.error("expected an integer"));
+        }
+        let (text, is_float) = self.scan_number()?;
+        if is_float {
+            return Err(self.error("expected an integer"));
+        }
+        text.parse().map_err(|_| self.error("number out of range"))
+    }
+
+    /// Reads the text of a number, and whether it has a fraction or an exponent.
+    fn scan_number(&mut self) -> Result<(&'de str, bool)> {
         let start = self.position;
         let negative = self.peek() == Some(b'-');
         if negative {
@@ -253,22 +294,9 @@ impl<'de> Deserializer<'de> {
             is_float = true;
         }
 
-        let text =
-            std::str::from_utf8(&self.input[start..self.position]).expect("number text is ASCII");
-        if !is_float {
-            if negative {
-                if let Ok(value) = text.parse::<i64>() {
-                    return visitor.visit_i64(value);
-                }
-            } else if let Ok(value) = text.parse::<u64>() {
-                return visitor.visit_u64(value);
-            }
-        }
-        let value: f64 = text.parse().map_err(|_| self.error("invalid number"))?;
-        if !value.is_finite() {
-            return Err(self.error("number out of range"));
-        }
-        visitor.visit_f64(value)
+        let input: &'de [u8] = self.input;
+        let text = std::str::from_utf8(&input[start..self.position]).expect("number text is ASCII");
+        Ok((text, is_float))
     }
 
     fn visit_text<V: Visitor<'de>>(text: Text<'de>, visitor: V) -> Result<V::Value> {
@@ -388,8 +416,24 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
         }
     }
 
+    fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        visitor.visit_i128(self.parse_integer()?)
+    }
+
+    fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        visitor.visit_u128(self.parse_integer()?)
+    }
+
+    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        self.parse_float(visitor)
+    }
+
+    fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        self.parse_float(visitor)
+    }
+
     forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        bool i8 i16 i32 i64 u8 u16 u32 u64 char str string bytes byte_buf
         seq tuple tuple_struct map struct identifier ignored_any
     }
 }
@@ -498,10 +542,12 @@ impl<'de> de::Deserializer<'de> for Key<'_, 'de> {
         deserialize_i16 => visit_i16: i16,
         deserialize_i32 => visit_i32: i32,
         deserialize_i64 => visit_i64: i64,
+        deserialize_i128 => visit_i128: i128,
         deserialize_u8 => visit_u8: u8,
         deserialize_u16 => visit_u16: u16,
         deserialize_u32 => visit_u32: u32,
         deserialize_u64 => visit_u64: u64,
+        deserialize_u128 => visit_u128: u128,
         deserialize_f32 => visit_f32: f32,
         deserialize_f64 => visit_f64: f64,
         deserialize_bool => visit_bool: bool,
@@ -530,8 +576,8 @@ impl<'de> de::Deserializer<'de> for Key<'_, 'de> {
     }
 
     forward_to_deserialize_any! {
-        i128 u128 char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map
-        struct identifier ignored_any
+        char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
+        identifier ignored_any
     }
 }
 

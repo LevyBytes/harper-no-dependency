@@ -122,6 +122,8 @@ impl Weirpack {
     /// Load a Weirpack from bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let entries = archive::read(bytes)?;
+        // Only the files a Weirpack uses are decoded, all charged to one budget.
+        let mut budget = archive::MAX_TOTAL_SIZE;
 
         let mut manifest = None;
         let mut rules = HashMap::new();
@@ -134,7 +136,15 @@ impl Weirpack {
             }
 
             let name = entry.name.clone();
-            let mut file = entry.data.as_slice();
+            let used = name == "manifest.json"
+                || name.ends_with(".weir")
+                || name == "dictionary.dict"
+                || name == "annotations.json";
+            if !used {
+                continue;
+            }
+            let data = entry.data(&mut budget)?;
+            let mut file = data.as_slice();
             if name == "manifest.json" {
                 if manifest.is_some() {
                     return Err(Error::DuplicateManifest("manifest.json"));
@@ -210,7 +220,7 @@ impl Weirpack {
             )
             .chain(rule_files.iter().map(|(name, data)| (name.as_str(), *data)));
 
-        Ok(archive::write(files))
+        Ok(archive::write(files)?)
     }
 }
 
@@ -218,15 +228,18 @@ impl Weirpack {
 mod tests {
     use super::{Weirpack, WeirpackManifest};
 
-    #[test]
-    fn round_trip_weirpack_bytes() {
+    fn test_manifest() -> WeirpackManifest {
         let mut manifest = WeirpackManifest::new();
         manifest.set_author("Test Author");
         manifest.set_version("0.1.0");
         manifest.set_description("Test pack");
         manifest.set_license("MIT");
+        manifest
+    }
 
-        let mut pack = Weirpack::new(manifest);
+    #[test]
+    fn round_trip_weirpack_bytes() {
+        let mut pack = Weirpack::new(test_manifest());
         pack.add_rule("ExampleRule", "expr main test");
 
         let bytes = pack.to_bytes().expect("serialize weirpack");
@@ -237,5 +250,39 @@ mod tests {
         assert_eq!(parsed.manifest.description().unwrap(), "Test pack");
         assert_eq!(parsed.manifest.license().unwrap(), "MIT");
         assert_eq!(parsed.rules.get("ExampleRule").unwrap(), "expr main test");
+    }
+
+    #[test]
+    fn unused_entries_are_not_decoded() {
+        let mut manifest_bytes = Vec::new();
+        test_manifest()
+            .write_to(&mut manifest_bytes)
+            .expect("write manifest");
+        let mut bytes = super::archive::write([
+            ("notes.bin", b"not part of the pack".as_slice()),
+            ("manifest.json", manifest_bytes.as_slice()),
+            ("Rule.weir", b"expr main test".as_slice()),
+        ])
+        .expect("write archive");
+
+        // Break the CRC-32 of the first entry in the central directory.
+        let end = bytes.len() - 22;
+        let directory = u32::from_le_bytes(bytes[end + 16..end + 20].try_into().unwrap()) as usize;
+        bytes[directory + 16] ^= 0xff;
+
+        let parsed = Weirpack::from_bytes(&bytes).expect("the broken entry is not used");
+        assert_eq!(parsed.rules.get("Rule").unwrap(), "expr main test");
+    }
+
+    #[test]
+    fn exports_over_the_limits_fail() {
+        let mut pack = Weirpack::new(test_manifest());
+        pack.dictionary = Some("a".repeat(super::archive::MAX_ENTRY_SIZE + 1));
+        assert!(matches!(
+            pack.to_bytes(),
+            Err(super::Error::Archive(
+                super::archive::ArchiveError::EntryTooLarge(_)
+            ))
+        ));
     }
 }

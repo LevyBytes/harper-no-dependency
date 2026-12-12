@@ -6,7 +6,8 @@ pub struct Error {
     message: String,
     /// The line and column (both counting from 1) where reading failed, when known.
     position: Option<(usize, usize)>,
-    io: bool,
+    /// The kind of the I/O error this came from, if it came from one.
+    io: Option<std::io::ErrorKind>,
 }
 
 impl Error {
@@ -14,7 +15,7 @@ impl Error {
         Self {
             message: message.into(),
             position: None,
-            io: false,
+            io: None,
         }
     }
 
@@ -22,7 +23,7 @@ impl Error {
         Self {
             message: message.into(),
             position: Some((line, column)),
-            io: false,
+            io: None,
         }
     }
 
@@ -30,7 +31,7 @@ impl Error {
         Self {
             message: error.to_string(),
             position: None,
-            io: true,
+            io: Some(error.kind()),
         }
     }
 
@@ -53,7 +54,7 @@ impl Error {
     }
 
     pub fn is_io(&self) -> bool {
-        self.io
+        self.io.is_some()
     }
 }
 
@@ -84,11 +85,7 @@ impl serde::ser::Error for Error {
 
 impl From<Error> for std::io::Error {
     fn from(error: Error) -> Self {
-        let kind = if error.io {
-            std::io::ErrorKind::Other
-        } else {
-            std::io::ErrorKind::InvalidData
-        };
+        let kind = error.io.unwrap_or(std::io::ErrorKind::InvalidData);
         std::io::Error::new(kind, error)
     }
 }

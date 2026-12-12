@@ -15,7 +15,11 @@ struct Probe {
 }
 
 impl LanguageServer for Probe {
-    async fn initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
+    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        // A root path of "slow" stands for slow work, to be cancelled.
+        if params.root_path.as_deref() == Some("slow") {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
                 name: "probe".to_owned(),
@@ -61,10 +65,14 @@ impl LanguageServer for Probe {
     }
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
-        // Line 99 stands for slow work, to be cancelled.
-        if params.range.start.line == 99 {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-        }
+        // Line 99 stands for slow work, to be cancelled; lines 97 and 98 take a moment.
+        let delay = match params.range.start.line {
+            99 => Duration::from_secs(30),
+            98 => Duration::from_millis(200),
+            97 => Duration::from_millis(600),
+            _ => Duration::ZERO,
+        };
+        tokio::time::sleep(delay).await;
         Ok(Some(vec![]))
     }
 }
@@ -231,6 +239,68 @@ async fn cancelled_requests_answer_canceled() {
         .unwrap();
     assert_eq!(response["id"], 7);
     assert_eq!(response["error"]["code"], -32800);
+}
+
+#[tokio::test]
+async fn shutdown_with_bad_params_leaves_the_server_running() {
+    let (mut peer, _) = initialized_peer().await;
+    let response = peer
+        .request(2, "shutdown", json!({"unexpected": true}))
+        .await;
+    assert_eq!(response["error"]["code"], -32602);
+    let response = peer
+        .request(3, "workspace/executeCommand", json!({"command": "x"}))
+        .await;
+    assert_eq!(response["result"], Value::Null);
+    assert!(response.get("error").is_none());
+    let response = peer.request(4, "shutdown", Value::Null).await;
+    assert_eq!(response["result"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_cancelled_initialize_can_be_sent_again() {
+    let (mut peer, _) = start();
+    peer.send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootPath": "slow"}}),
+    )
+    .await;
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 1}}))
+        .await;
+    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
+        .await
+        .unwrap();
+    assert_eq!(response["error"]["code"], -32800);
+    let response = peer.request(2, "initialize", json!({})).await;
+    assert_eq!(response["result"]["serverInfo"]["name"], "probe");
+}
+
+#[tokio::test]
+async fn a_reused_id_answers_only_its_own_request() {
+    let (mut peer, _) = initialized_peer().await;
+    let range = |line: u32| json!({"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}});
+    let action = |line: u32| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "textDocument/codeAction",
+            "params": {"textDocument": {"uri": "file:///a.md"}, "range": range(line), "context": {"diagnostics": []}}
+        })
+    };
+    // The older request finishes first, but the id now belongs to the newer one, so only the
+    // newer request's answer goes out, once it is done.
+    let started = std::time::Instant::now();
+    peer.send(action(98)).await;
+    peer.send(action(97)).await;
+    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
+        .await
+        .unwrap();
+    assert_eq!(response["id"], 7);
+    assert_eq!(response["result"], json!([]));
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    let response = peer
+        .request(8, "workspace/executeCommand", json!({"command": "x"}))
+        .await;
+    assert_eq!(response["id"], 8);
 }
 
 #[tokio::test]

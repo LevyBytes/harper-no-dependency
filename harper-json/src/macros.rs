@@ -12,7 +12,7 @@ macro_rules! json {
         $crate::Value::Array(::std::vec::Vec::new())
     };
     ([ $($tt:tt)+ ]) => {
-        $crate::Value::Array($crate::json_internal!(@array [] () $($tt)+))
+        $crate::Value::Array($crate::json_internal!(@array [] $($tt)+))
     };
     ({}) => {
         $crate::Value::Object($crate::Map::new())
@@ -28,37 +28,42 @@ macro_rules! json {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! json_internal {
-    // Arrays: gather the tokens of one element until a comma, then convert them.
-    (@array [$($done:expr,)*] ()) => {
+    // Arrays: `null` and nested arrays and objects have arms of their own; anything else is
+    // parsed as a whole expression before its comma, so commas inside it, as in
+    // `HashMap::<String, u8>::new()`, do not split it.
+    (@array [$($done:expr,)*]) => {
         ::std::vec![$($done,)*]
     };
-    (@array [$($done:expr,)*] ($($current:tt)+)) => {
-        ::std::vec![$($done,)* $crate::json!($($current)+)]
+    (@array [$($done:expr,)*] null $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@array [$($done,)* $crate::Value::Null,] $($($rest)*)?)
     };
-    (@array [$($done:expr,)*] ($($current:tt)+) , $($rest:tt)*) => {
-        $crate::json_internal!(@array [$($done,)* $crate::json!($($current)+),] () $($rest)*)
+    (@array [$($done:expr,)*] [$($array:tt)*] $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@array [$($done,)* $crate::json!([$($array)*]),] $($($rest)*)?)
     };
-    (@array [$($done:expr,)*] ($($current:tt)*) $next:tt $($rest:tt)*) => {
-        $crate::json_internal!(@array [$($done,)*] ($($current)* $next) $($rest)*)
+    (@array [$($done:expr,)*] {$($object:tt)*} $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@array [$($done,)* $crate::json!({$($object)*}),] $($($rest)*)?)
+    };
+    (@array [$($done:expr,)*] $value:expr $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@array [$($done,)* $crate::json!($value),] $($($rest)*)?)
     };
 
-    // Objects: read a key and a colon, then gather the value's tokens until a comma.
+    // Objects: read a key and a colon, then the value the same way as an array element.
     (@object [$(($key:expr, $value:expr))*]) => {{
         #[allow(unused_mut)]
         let mut members = $crate::Map::new();
         $( members.insert(::std::string::String::from($key), $value); )*
         members
     }};
-    (@object [$($done:tt)*] $key:tt : $($rest:tt)+) => {
-        $crate::json_internal!(@value [$($done)*] $key () $($rest)+)
+    (@object [$($done:tt)*] $key:tt : null $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@object [$($done)* ($key, $crate::Value::Null)] $($($rest)*)?)
     };
-    (@value [$($done:tt)*] $key:tt ($($current:tt)+) , $($rest:tt)*) => {
-        $crate::json_internal!(@object [$($done)* ($key, $crate::json!($($current)+))] $($rest)*)
+    (@object [$($done:tt)*] $key:tt : [$($array:tt)*] $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@object [$($done)* ($key, $crate::json!([$($array)*]))] $($($rest)*)?)
     };
-    (@value [$($done:tt)*] $key:tt ($($current:tt)+)) => {
-        $crate::json_internal!(@object [$($done)* ($key, $crate::json!($($current)+))])
+    (@object [$($done:tt)*] $key:tt : {$($object:tt)*} $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@object [$($done)* ($key, $crate::json!({$($object)*}))] $($($rest)*)?)
     };
-    (@value [$($done:tt)*] $key:tt ($($current:tt)*) $next:tt $($rest:tt)*) => {
-        $crate::json_internal!(@value [$($done)*] $key ($($current)* $next) $($rest)*)
+    (@object [$($done:tt)*] $key:tt : $value:expr $(, $($rest:tt)*)?) => {
+        $crate::json_internal!(@object [$($done)* ($key, $crate::json!($value))] $($($rest)*)?)
     };
 }

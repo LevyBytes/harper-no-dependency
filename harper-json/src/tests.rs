@@ -168,7 +168,7 @@ fn strings_borrow_without_escapes() {
 #[test]
 fn integer_and_bool_keys() {
     let map: HashMap<u32, bool> = from_str(r#"{"1": true, "22": false}"#).unwrap();
-    assert_eq!(map[&22], false);
+    assert!(!map[&22]);
     let text = to_string(&BTreeMap::from([(true, 1), (false, 0)])).unwrap();
     assert_eq!(text, r#"{"false":0,"true":1}"#);
     let back: BTreeMap<bool, u8> = from_str(&text).unwrap();
@@ -264,4 +264,59 @@ fn macro_takes_expressions() {
 fn whitespace_and_surrounding_space() {
     let value: Value = from_str(" \r\n\t{ \"a\" : [ 1 , 2 ] } \n").unwrap();
     assert_eq!(value["a"][0], 1);
+}
+
+#[test]
+fn macro_values_may_hold_commas() {
+    let value =
+        json!([HashMap::<String, u8>::new(), {"m": HashMap::<String, u8>::new(), "n": null}]);
+    assert_eq!(to_string(&value).unwrap(), r#"[{},{"m":{},"n":null}]"#);
+}
+
+#[test]
+fn integers_of_128_bits() {
+    let big = u128::from(u64::MAX) + 1;
+    assert_eq!(from_str::<u128>(&big.to_string()).unwrap(), big);
+    assert_eq!(
+        from_str::<i128>("-170141183460469231731687303715884105728").unwrap(),
+        i128::MIN
+    );
+    assert!(from_str::<u128>("1.5").is_err());
+    assert!(from_str::<u128>("-1").is_err());
+    assert!(from_str::<i128>("170141183460469231731687303715884105728").is_err());
+
+    let keys: HashMap<u128, bool> = from_str(&format!(r#"{{"{big}": true}}"#)).unwrap();
+    assert!(keys[&big]);
+    let keys: HashMap<i128, bool> = from_value(json!({"-5": true})).unwrap();
+    assert!(keys[&-5]);
+
+    assert_eq!(to_value(&5u128).unwrap(), 5);
+    assert_eq!(to_value(&-5i128).unwrap(), -5);
+    assert!(to_value(&big).is_err());
+}
+
+#[test]
+fn negative_zero_reads_as_a_float() {
+    assert!(from_str::<f64>("-0").unwrap().is_sign_negative());
+    assert_eq!(from_str::<i64>("-0").unwrap(), 0);
+    assert!(from_str::<f64>("-0.0").unwrap().is_sign_negative());
+}
+
+#[test]
+fn value_shapes_must_match() {
+    let rect: Shape = from_value(json!({"Rect": {"w": 3, "h": 4}})).unwrap();
+    assert_eq!(rect, Shape::Rect { w: 3, h: 4 });
+    assert!(from_value::<Shape>(json!({"Rect": [3, 4]})).is_err());
+    assert!(from_value::<(u8, u8)>(json!([1, 2, 3])).is_err());
+    assert!(from_value::<Shape>(json!({"Pair": [1, 2, 3]})).is_err());
+    assert_eq!(from_value::<(u8, u8)>(json!([1, 2])).unwrap(), (1, 2));
+}
+
+#[test]
+fn io_errors_keep_their_kind() {
+    let source = std::io::Error::new(std::io::ErrorKind::TimedOut, "slow");
+    let back: std::io::Error = crate::Error::io(&source).into();
+    assert_eq!(back.kind(), std::io::ErrorKind::TimedOut);
+    let syntax: std::io::Error = from_str::<Value>("{").unwrap_err().into();
+    assert_eq!(syntax.kind(), std::io::ErrorKind::InvalidData);
 }

@@ -110,7 +110,7 @@ pub struct NeuralChunker {
     out_bias: Matrix,
 }
 
-/// Why a model could not be loaded.
+/// Why a model could not be loaded or trained.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelError(String);
 
@@ -175,6 +175,8 @@ impl NeuralChunker {
             || out_weight.rows != hidden * 2
             || out_weight.cols != 1
             || bias.data.len() != 1
+            || words.rows <= UNK_IDX
+            || tags.rows <= NO_TAG_IDX
             || vocab.values().any(|&i| i >= words.rows)
         {
             return error("layer sizes do not fit together");
@@ -216,7 +218,11 @@ impl NeuralChunker {
             .enumerate()
             .map(|(i, word)| self.input(word, tags.get(i).copied().flatten()))
             .collect();
+        self.scores_of(&inputs)
+    }
 
+    /// The model's output for each word of a sentence already turned into inputs.
+    fn scores_of(&self, inputs: &[Vec<f32>]) -> Vec<f32> {
         let forward = self.forward.run(inputs.iter().map(Vec::as_slice));
         let mut reverse = self.reverse.run(inputs.iter().rev().map(Vec::as_slice));
         reverse.reverse();
@@ -265,7 +271,7 @@ mod mpk {
     /// Nesting deeper than this is not a model file.
     const MAX_DEPTH: usize = 64;
 
-    fn take<'a>(data: &'a [u8], at: usize, n: usize) -> Result<&'a [u8], ModelError> {
+    fn take(data: &[u8], at: usize, n: usize) -> Result<&[u8], ModelError> {
         match at.checked_add(n) {
             Some(end) if end <= data.len() => Ok(&data[at..end]),
             _ => error("unexpected end of model file"),
@@ -404,7 +410,7 @@ mod mpk {
             let dims: Vec<usize> = shape
                 .iter()
                 .map(|d| match d {
-                    Value::Int(n) if *n >= 0 => Ok(*n as usize),
+                    Value::Int(n) => usize::try_from(*n).or_else(|_| error("bad parameter shape")),
                     _ => error("bad parameter shape"),
                 })
                 .collect::<Result<_, _>>()?;
@@ -417,8 +423,10 @@ mod mpk {
                 return error("parameter size does not match its shape");
             }
             let data = bytes
-                .chunks_exact(4)
-                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
                 .collect();
             Ok(Matrix { rows, cols, data })
         }

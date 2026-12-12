@@ -28,7 +28,7 @@ impl<'de> de::Deserializer<'de> for Value {
             Value::Bool(b) => visitor.visit_bool(b),
             Value::Number(n) => visit_number(n, visitor),
             Value::String(s) => visitor.visit_string(s),
-            Value::Array(items) => visitor.visit_seq(Items(items.into_iter())),
+            Value::Array(items) => visit_array(items, visitor),
             Value::Object(members) => visitor.visit_map(Members::new(members)),
         }
     }
@@ -79,6 +79,21 @@ impl<'de> de::Deserializer<'de> for Value {
 }
 
 struct Items(std::vec::IntoIter<Value>);
+
+/// Hands an array to a visitor, which must read every element.
+fn visit_array<'de, V: Visitor<'de>>(items: Vec<Value>, visitor: V) -> Result<V::Value> {
+    let length = items.len();
+    let mut items = Items(items.into_iter());
+    let value = visitor.visit_seq(&mut items)?;
+    if items.0.len() == 0 {
+        Ok(value)
+    } else {
+        Err(de::Error::invalid_length(
+            length,
+            &"fewer elements in array",
+        ))
+    }
+}
 
 impl<'de> SeqAccess<'de> for Items {
     type Error = Error;
@@ -159,10 +174,12 @@ impl<'de> de::Deserializer<'de> for Key {
         deserialize_i16 => visit_i16: i16,
         deserialize_i32 => visit_i32: i32,
         deserialize_i64 => visit_i64: i64,
+        deserialize_i128 => visit_i128: i128,
         deserialize_u8 => visit_u8: u8,
         deserialize_u16 => visit_u16: u16,
         deserialize_u32 => visit_u32: u32,
         deserialize_u64 => visit_u64: u64,
+        deserialize_u128 => visit_u128: u128,
         deserialize_f32 => visit_f32: f32,
         deserialize_f64 => visit_f64: f64,
         deserialize_bool => visit_bool: bool,
@@ -193,8 +210,8 @@ impl<'de> de::Deserializer<'de> for Key {
     }
 
     forward_to_deserialize_any! {
-        i128 u128 char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map
-        struct identifier ignored_any
+        char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
+        identifier ignored_any
     }
 }
 
@@ -237,7 +254,7 @@ impl<'de> VariantAccess<'de> for Content {
 
     fn tuple_variant<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value> {
         match self.0 {
-            Some(Value::Array(items)) => visitor.visit_seq(Items(items.into_iter())),
+            Some(Value::Array(items)) => visit_array(items, visitor),
             _ => Err(Error::new("invalid type: expected tuple variant")),
         }
     }
@@ -249,7 +266,6 @@ impl<'de> VariantAccess<'de> for Content {
     ) -> Result<V::Value> {
         match self.0 {
             Some(Value::Object(members)) => visitor.visit_map(Members::new(members)),
-            Some(Value::Array(items)) => visitor.visit_seq(Items(items.into_iter())),
             _ => Err(Error::new("invalid type: expected struct variant")),
         }
     }

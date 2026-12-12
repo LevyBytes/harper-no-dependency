@@ -78,6 +78,22 @@ impl ser::Serializer for ValueSerializer {
         Ok(v.into())
     }
 
+    fn serialize_i128(self, v: i128) -> Result<Value> {
+        if let Ok(v) = u64::try_from(v) {
+            Ok(v.into())
+        } else if let Ok(v) = i64::try_from(v) {
+            Ok(v.into())
+        } else {
+            Err(Error::new("number out of range"))
+        }
+    }
+
+    fn serialize_u128(self, v: u128) -> Result<Value> {
+        u64::try_from(v)
+            .map(Value::from)
+            .map_err(|_| Error::new("number out of range"))
+    }
+
     fn serialize_f32(self, v: f32) -> Result<Value> {
         Ok(v.into())
     }

@@ -8,6 +8,10 @@ use crate::scan::{
     thematic_break,
 };
 
+/// The most empty cells added to a table's short rows, which keeps a wide header from
+/// multiplying into a huge table.
+const MAX_PADDED_CELLS: usize = 1 << 18;
+
 /// A piece of one line that belongs to a block: content `[start, end)` and its line ending
 /// `[end, eol_end)`. `pad` counts the columns of a tab that a container's indentation only
 /// partly used, which stand before the content as spaces.
@@ -102,6 +106,8 @@ pub enum Kind {
     Table {
         aligns: Vec<Alignment>,
         rows: Vec<Row>,
+        /// Empty cells added to short rows so far, limited by [`MAX_PADDED_CELLS`].
+        padded: usize,
     },
     Metadata {
         segs: Vec<Seg>,
@@ -1045,13 +1051,17 @@ impl Parser<'_> {
             let (_, p) = cur.indent(line);
             let table = self.top();
             if !table_interrupt(&line[p..]) {
-                let Kind::Table { aligns, .. } = &self.blocks[table].kind else {
+                let Kind::Table { aligns, padded, .. } = &self.blocks[table].kind else {
                     unreachable!()
                 };
-                let (row, cells) = self.table_row(p, end, eol_end, aligns.len());
-                if cells > 0 {
-                    if let Kind::Table { rows, .. } = &mut self.blocks[table].kind {
+                let (columns, padded) = (aligns.len(), *padded);
+                let (row, cells) = self.table_row(p, end, eol_end, columns);
+                let missing = columns.saturating_sub(cells);
+                // Past the limit, the table ends and the line is read as ordinary Markdown.
+                if cells > 0 && padded + missing <= MAX_PADDED_CELLS {
+                    if let Kind::Table { rows, padded, .. } = &mut self.blocks[table].kind {
                         rows.push(row);
+                        *padded += missing;
                     }
                     self.blocks[table].end = eol_end;
                     self.set_blank(self.open[matched], false);
@@ -1338,18 +1348,16 @@ impl Parser<'_> {
         // 4. The rest of the line is text.
         let (_, p) = cur.indent(line);
         let blank = p >= end;
-        if !blank && !new_container && !self.blocks[tip].removed && tip_is_text(&self.blocks, tip) {
-            match &self.blocks[tip].kind {
-                Kind::Paragraph { .. } => {
-                    if let Kind::Paragraph { segs } = &mut self.blocks[tip].kind {
-                        segs.push(Seg::new(p, end, eol_end));
-                    }
-                    self.blocks[tip].end = eol_end;
-                    self.set_blank(container, false);
-                    return;
-                }
-                _ => {}
-            }
+        if !blank
+            && !new_container
+            && !self.blocks[tip].removed
+            && tip_is_text(&self.blocks, tip)
+            && let Kind::Paragraph { segs } = &mut self.blocks[tip].kind
+        {
+            segs.push(Seg::new(p, end, eol_end));
+            self.blocks[tip].end = eol_end;
+            self.set_blank(container, false);
+            return;
         }
 
         // The line after an alert tag continues its block quote, even without `>`.
@@ -1423,6 +1431,7 @@ impl Parser<'_> {
             Kind::Table {
                 aligns,
                 rows: vec![header],
+                padded: 0,
             },
             block_start,
             delim_end,

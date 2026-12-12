@@ -397,7 +397,7 @@ macro_rules! value_from_number {
 
         impl PartialEq<$t> for Value {
             fn eq(&self, other: &$t) -> bool {
-                *self == Value::from(*other)
+                matches!(self, Value::Number(number) if *number == Number::from(*other))
             }
         }
     )*};

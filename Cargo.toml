@@ -35,7 +35,10 @@ opt-level = 3
 opt-level = 3
 
 # tree-sitter with its build script's serde_json dependency limited to its `bindgen` feature,
-# the only code that uses it.
+# the only code that uses it. `third_party/tree-sitter` is the crates.io release 0.25.10 as
+# published, generated files such as `src/wasm/wasm-stdlib.h` included, with that change to
+# its Cargo.toml and a watch on its C API header in its build script. To update it, copy a
+# newer release over the folder and make the same two changes.
 [patch.crates-io]
 tree-sitter = { path = "third_party/tree-sitter" }
 # typst-timing writing its events with harper-json instead of serde_json.

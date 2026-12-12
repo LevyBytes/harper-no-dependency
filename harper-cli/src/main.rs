@@ -660,7 +660,7 @@ fn main() -> anyhow::Result<()> {
             dim: embed_dim,
         } => {
             let chunker =
-                NeuralChunker::train(&datasets, &test_file, embed_dim, dropout, epochs, lr);
+                NeuralChunker::train(&datasets, &test_file, embed_dim, dropout, epochs, lr)?;
             chunker.save_to(output);
 
             Ok(())

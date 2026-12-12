@@ -1,8 +1,9 @@
 //! The ZIP container Weirpacks are stored in, read and written natively.
 //!
 //! Only what Weirpacks need is supported: stored and DEFLATE compressed entries without
-//! encryption or ZIP64. Every read is bounds checked, every entry's CRC-32 is verified and
-//! decompression stops at [`MAX_ENTRY_SIZE`].
+//! encryption or ZIP64. Reading lists the entries without decoding them; an entry is decoded
+//! only when its data is asked for, which charges its declared size to a budget first and
+//! verifies its CRC-32. Writing refuses what reading would refuse.
 
 use std::fmt;
 
@@ -10,6 +11,12 @@ use harper_deflate::Level;
 
 /// The largest uncompressed entry accepted, which guards against decompression bombs.
 pub const MAX_ENTRY_SIZE: usize = 64 * 1024 * 1024;
+
+/// The most uncompressed data decoded from one archive, all entries together.
+pub const MAX_TOTAL_SIZE: usize = 256 * 1024 * 1024;
+
+/// The most entries an archive can hold without ZIP64, which reserves a count of 65,535.
+pub const MAX_ENTRIES: usize = u16::MAX as usize - 1;
 
 const LOCAL_HEADER: u32 = 0x0403_4b50;
 const CENTRAL_HEADER: u32 = 0x0201_4b50;
@@ -27,7 +34,19 @@ const FLAG_UTF8_NAME: u16 = 1 << 11;
 const DOS_DATE: u16 = (1 << 5) | 1;
 const DOS_TIME: u16 = 0;
 
-/// Why an archive could not be read.
+/// The upper half of code page 437, the encoding of names without the UTF-8 flag.
+const CP437_HIGH: [char; 128] = [
+    'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å', //
+    'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ', //
+    'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»', //
+    '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐', //
+    '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧', //
+    '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀', //
+    'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩', //
+    '≡', '±', '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u{a0}',
+];
+
+/// Why an archive could not be read or written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArchiveError {
     /// No end of central directory record was found.
@@ -42,8 +61,12 @@ pub enum ArchiveError {
     Encrypted(String),
     /// An entry's data does not match its CRC-32 or size.
     ChecksumMismatch(String),
-    /// An entry decompresses past [`MAX_ENTRY_SIZE`].
+    /// An entry is larger than [`MAX_ENTRY_SIZE`].
     EntryTooLarge(String),
+    /// The entries together are larger than [`MAX_TOTAL_SIZE`].
+    TooLarge,
+    /// There are more than [`MAX_ENTRIES`] entries.
+    TooManyEntries,
     /// An entry's DEFLATE data is invalid.
     Deflate(harper_deflate::Error),
 }
@@ -61,7 +84,17 @@ impl fmt::Display for ArchiveError {
             Self::ChecksumMismatch(name) => {
                 write!(f, "the entry '{name}' does not match its checksum or size")
             }
-            Self::EntryTooLarge(name) => write!(f, "the entry '{name}' is too large"),
+            Self::EntryTooLarge(name) => write!(
+                f,
+                "the entry '{name}' is larger than {} MiB",
+                MAX_ENTRY_SIZE >> 20
+            ),
+            Self::TooLarge => write!(
+                f,
+                "the entries are larger than {} MiB together",
+                MAX_TOTAL_SIZE >> 20
+            ),
+            Self::TooManyEntries => write!(f, "there are more than {MAX_ENTRIES} entries"),
             Self::Deflate(error) => write!(f, "{error}"),
         }
     }
@@ -69,16 +102,48 @@ impl fmt::Display for ArchiveError {
 
 impl std::error::Error for ArchiveError {}
 
-/// One file read from an archive.
+/// One file listed in an archive, not yet decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
+pub struct Entry<'a> {
     pub name: String,
-    pub data: Vec<u8>,
+    method: u16,
+    crc: u32,
+    size: u32,
+    raw: &'a [u8],
 }
 
-impl Entry {
+impl Entry<'_> {
     pub fn is_dir(&self) -> bool {
         self.name.ends_with('/')
+    }
+
+    /// Decodes the entry and verifies it, after charging its declared size to `budget`.
+    pub fn data(&self, budget: &mut usize) -> Result<Vec<u8>, ArchiveError> {
+        let size = self.size as usize;
+        if size > MAX_ENTRY_SIZE {
+            return Err(ArchiveError::EntryTooLarge(self.name.clone()));
+        }
+        *budget = budget.checked_sub(size).ok_or(ArchiveError::TooLarge)?;
+
+        let data = match self.method {
+            METHOD_STORED if self.raw.len() != size => {
+                return Err(ArchiveError::ChecksumMismatch(self.name.clone()));
+            }
+            METHOD_STORED => self.raw.to_vec(),
+            METHOD_DEFLATED => {
+                harper_deflate::inflate_limited(self.raw, size).map_err(|error| match error {
+                    harper_deflate::Error::OutputTooLarge => {
+                        ArchiveError::ChecksumMismatch(self.name.clone())
+                    }
+                    other => ArchiveError::Deflate(other),
+                })?
+            }
+            other => return Err(ArchiveError::UnsupportedMethod(other)),
+        };
+        if data.len() != size || harper_deflate::crc32(&data) != self.crc {
+            return Err(ArchiveError::ChecksumMismatch(self.name.clone()));
+        }
+        Ok(data)
     }
 }
 
@@ -122,19 +187,23 @@ fn find_end_record(bytes: &[u8]) -> Result<usize, ArchiveError> {
 }
 
 fn decode_name(raw: &[u8], flags: u16) -> String {
-    if flags & FLAG_UTF8_NAME != 0 || raw.is_ascii() {
+    if flags & FLAG_UTF8_NAME != 0 {
         String::from_utf8_lossy(raw).into_owned()
     } else {
-        // Without the UTF-8 flag, names are code page 437; its upper half is mapped through
-        // the replacement character, since Weirpack names are ASCII.
         raw.iter()
-            .map(|&b| if b.is_ascii() { b as char } else { '\u{FFFD}' })
+            .map(|&b| {
+                if b.is_ascii() {
+                    b as char
+                } else {
+                    CP437_HIGH[usize::from(b - 0x80)]
+                }
+            })
             .collect()
     }
 }
 
-/// Reads every entry of an archive, in central directory order.
-pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, ArchiveError> {
+/// Lists every entry of an archive, in central directory order, without decoding any.
+pub fn read(bytes: &[u8]) -> Result<Vec<Entry<'_>>, ArchiveError> {
     let end = find_end_record(bytes)?;
     if u16_at(bytes, end + 4)? != 0 || u16_at(bytes, end + 6)? != 0 {
         return Err(ArchiveError::Unsupported("several disks"));
@@ -172,8 +241,8 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, ArchiveError> {
         if flags & FLAG_ENCRYPTED != 0 {
             return Err(ArchiveError::Encrypted(name));
         }
-        if size as usize > MAX_ENTRY_SIZE {
-            return Err(ArchiveError::EntryTooLarge(name));
+        if method != METHOD_STORED && method != METHOD_DEFLATED {
+            return Err(ArchiveError::UnsupportedMethod(method));
         }
 
         let local = local_offset as usize;
@@ -185,23 +254,13 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, ArchiveError> {
         let data_start = local + LOCAL_HEADER_SIZE + local_name_len + local_extra_len;
         let raw = slice_at(bytes, data_start, compressed_size as usize)?;
 
-        let data = match method {
-            METHOD_STORED => raw.to_vec(),
-            METHOD_DEFLATED => harper_deflate::inflate_limited(raw, size as usize).map_err(
-                |error| match error {
-                    harper_deflate::Error::OutputTooLarge => {
-                        ArchiveError::ChecksumMismatch(name.clone())
-                    }
-                    other => ArchiveError::Deflate(other),
-                },
-            )?,
-            other => return Err(ArchiveError::UnsupportedMethod(other)),
-        };
-        if data.len() != size as usize || harper_deflate::crc32(&data) != crc {
-            return Err(ArchiveError::ChecksumMismatch(name));
-        }
-
-        entries.push(Entry { name, data });
+        entries.push(Entry {
+            name,
+            method,
+            crc,
+            size,
+            raw,
+        });
     }
     Ok(entries)
 }
@@ -216,14 +275,37 @@ fn push_u32(out: &mut Vec<u8>, value: u32) {
 
 /// Writes files into an archive, DEFLATE compressed, with fixed timestamps.
 ///
-/// Panics if there are more than 65,534 files or the archive passes 4 GiB, which would need
-/// ZIP64; Weirpacks are far smaller.
-pub fn write<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Vec<u8> {
+/// Refuses what [`read`] and [`Entry::data`] would refuse: an entry over [`MAX_ENTRY_SIZE`],
+/// entries over [`MAX_TOTAL_SIZE`] together, more than [`MAX_ENTRIES`] entries, and anything
+/// that would need ZIP64.
+pub fn write<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+) -> Result<Vec<u8>, ArchiveError> {
+    let files: Vec<(&str, &[u8])> = files.into_iter().collect();
+    if files.len() > MAX_ENTRIES {
+        return Err(ArchiveError::TooManyEntries);
+    }
+    let mut total = 0usize;
+    for (name, data) in &files {
+        if data.len() > MAX_ENTRY_SIZE {
+            return Err(ArchiveError::EntryTooLarge(name.to_string()));
+        }
+        total += data.len();
+        if total > MAX_TOTAL_SIZE {
+            return Err(ArchiveError::TooLarge);
+        }
+        if name.len() > usize::from(u16::MAX) {
+            return Err(ArchiveError::Unsupported("a file name over 65,535 bytes"));
+        }
+    }
+
+    let zip64 = ArchiveError::Unsupported("ZIP64");
     let mut out = Vec::new();
     let mut directory = Vec::new();
     let mut count: u16 = 0;
 
     for (name, data) in files {
+        let name_len = name.len() as u16;
         let packed = harper_deflate::deflate(data, Level::Best);
         let (method, body) = if packed.len() < data.len() {
             (METHOD_DEFLATED, packed.as_slice())
@@ -231,10 +313,9 @@ pub fn write<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Vec<u8
             (METHOD_STORED, data)
         };
         let crc = harper_deflate::crc32(data);
-        let offset = u32::try_from(out.len()).expect("Weirpack is under 4 GiB");
-        let name_len = u16::try_from(name.len()).expect("Weirpack file names are short");
-        let size = u32::try_from(data.len()).expect("Weirpack files are under 4 GiB");
-        let body_len = u32::try_from(body.len()).expect("Weirpack files are under 4 GiB");
+        let offset = u32::try_from(out.len()).map_err(|_| zip64.clone())?;
+        let size = u32::try_from(data.len()).map_err(|_| zip64.clone())?;
+        let body_len = u32::try_from(body.len()).map_err(|_| zip64.clone())?;
 
         // Local file header.
         push_u32(&mut out, LOCAL_HEADER);
@@ -271,13 +352,14 @@ pub fn write<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Vec<u8
         push_u32(&mut directory, offset);
         directory.extend_from_slice(name.as_bytes());
 
-        count = count
-            .checked_add(1)
-            .expect("Weirpack holds under 65,535 files");
+        count += 1;
     }
 
-    let directory_offset = u32::try_from(out.len()).expect("Weirpack is under 4 GiB");
-    let directory_size = u32::try_from(directory.len()).expect("Weirpack is under 4 GiB");
+    let directory_offset = u32::try_from(out.len()).map_err(|_| zip64.clone())?;
+    let directory_size = u32::try_from(directory.len()).map_err(|_| zip64.clone())?;
+    if directory_offset == u32::MAX || directory_size == u32::MAX {
+        return Err(zip64);
+    }
     out.extend_from_slice(&directory);
 
     push_u32(&mut out, END_OF_CENTRAL_DIRECTORY);
@@ -288,12 +370,22 @@ pub fn write<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Vec<u8
     push_u32(&mut out, directory_size);
     push_u32(&mut out, directory_offset);
     push_u16(&mut out, 0); // comment length
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ArchiveError, read, write};
+    use super::{
+        ArchiveError, CENTRAL_HEADER_SIZE, MAX_ENTRIES, MAX_ENTRY_SIZE, MAX_TOTAL_SIZE, read, write,
+    };
+
+    fn decode_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+        let mut budget = MAX_TOTAL_SIZE;
+        read(bytes)?
+            .into_iter()
+            .map(|entry| Ok((entry.name.clone(), entry.data(&mut budget)?)))
+            .collect()
+    }
 
     #[test]
     fn round_trip() {
@@ -303,12 +395,12 @@ mod tests {
             ("rules/Long.weir", long.as_bytes()),
             ("empty.weir", b""),
         ];
-        let bytes = write(files.clone());
-        let entries = read(&bytes).unwrap();
+        let bytes = write(files.clone()).unwrap();
+        let entries = decode_all(&bytes).unwrap();
         assert_eq!(entries.len(), 3);
-        for (entry, (name, data)) in entries.iter().zip(files) {
-            assert_eq!(entry.name, name);
-            assert_eq!(entry.data, data);
+        for ((name, data), (expected_name, expected_data)) in entries.iter().zip(files) {
+            assert_eq!(name, expected_name);
+            assert_eq!(data, expected_data);
         }
     }
 
@@ -326,30 +418,117 @@ mod tests {
 
     #[test]
     fn corrupted_data_fails_its_checksum() {
-        let mut bytes = write(vec![("a.weir", b"expr main a".as_slice())]);
+        let mut bytes = write(vec![("a.weir", b"expr main a".as_slice())]).unwrap();
         // The data of the only entry starts after its 30 byte header and 6 byte name.
         bytes[36] ^= 0xff;
-        assert!(read(&bytes).is_err());
+        assert!(decode_all(&bytes).is_err());
     }
 
     #[test]
     fn truncated_archive_is_rejected() {
-        let bytes = write(vec![("a.weir", b"expr main a".as_slice())]);
+        let bytes = write(vec![("a.weir", b"expr main a".as_slice())]).unwrap();
         for cut in 0..bytes.len() {
-            assert!(read(&bytes[..cut]).is_err(), "cut at {cut}");
+            assert!(decode_all(&bytes[..cut]).is_err(), "cut at {cut}");
         }
+    }
+
+    /// The offset of the central directory header of the only entry, named `a.weir`.
+    fn only_directory_header(bytes: &[u8]) -> usize {
+        bytes.len() - 22 - (CENTRAL_HEADER_SIZE + 6)
     }
 
     #[test]
     fn lying_size_is_rejected() {
         let data = vec![b'a'; 10_000];
-        let mut bytes = write(vec![("a.weir", data.as_slice())]);
+        let mut bytes = write(vec![("a.weir", data.as_slice())]).unwrap();
         // Shrink the declared size in the central directory; decompression must stop there.
-        let directory = bytes.len() - 22 - (46 + 6);
+        let directory = only_directory_header(&bytes);
         bytes[directory + 24..directory + 28].copy_from_slice(&100u32.to_le_bytes());
         assert!(matches!(
-            read(&bytes),
+            decode_all(&bytes),
             Err(ArchiveError::ChecksumMismatch(_))
         ));
+    }
+
+    #[test]
+    fn stored_length_must_match_the_declared_size() {
+        // Short data is stored, since compressing it saves nothing.
+        let mut bytes = write(vec![("a.weir", b"ab".as_slice())]).unwrap();
+        let directory = only_directory_header(&bytes);
+        bytes[directory + 24..directory + 28].copy_from_slice(&3u32.to_le_bytes());
+        assert!(matches!(
+            decode_all(&bytes),
+            Err(ArchiveError::ChecksumMismatch(_))
+        ));
+    }
+
+    #[test]
+    fn the_budget_is_charged_before_decoding() {
+        let data = vec![b'a'; 1000];
+        let bytes = write(vec![
+            ("a.weir", data.as_slice()),
+            ("b.weir", data.as_slice()),
+        ])
+        .unwrap();
+        let entries = read(&bytes).unwrap();
+        let mut budget = 1500;
+        assert_eq!(entries[0].data(&mut budget).unwrap(), data);
+        assert_eq!(budget, 500);
+        assert_eq!(entries[1].data(&mut budget), Err(ArchiveError::TooLarge));
+    }
+
+    #[test]
+    fn listing_does_not_decode() {
+        let mut bytes = write(vec![("a.weir", b"expr main a".as_slice())]).unwrap();
+        bytes[36] ^= 0xff;
+        let entries = read(&bytes).unwrap();
+        assert_eq!(entries[0].name, "a.weir");
+        let mut budget = MAX_TOTAL_SIZE;
+        assert!(entries[0].data(&mut budget).is_err());
+    }
+
+    #[test]
+    fn names_without_the_utf8_flag_are_code_page_437() {
+        let mut bytes = write(vec![("r\u{e9}gle.weir", b"x".as_slice())]).unwrap();
+        // Write the name as code page 437 (0x82 is é) and clear the UTF-8 flag in both headers.
+        let local_name = 30;
+        let directory = bytes.len() - 22 - (CENTRAL_HEADER_SIZE + "r\u{e9}gle.weir".len());
+        for header in [0, directory] {
+            let flags = if header == 0 { 6 } else { 8 };
+            bytes[header + flags..header + flags + 2].copy_from_slice(&0u16.to_le_bytes());
+        }
+        // The UTF-8 é is two bytes; replace them with 0x82 and a byte the name may hold, then
+        // check both names decode the same way.
+        for name_at in [local_name, directory + CENTRAL_HEADER_SIZE] {
+            bytes[name_at + 1] = 0x82;
+            bytes[name_at + 2] = 0xe9;
+        }
+        let entries = read(&bytes).unwrap();
+        assert_eq!(entries[0].name, "r\u{e9}\u{398}gle.weir");
+    }
+
+    #[test]
+    fn writing_refuses_what_reading_refuses() {
+        let big = vec![0u8; MAX_ENTRY_SIZE + 1];
+        assert_eq!(
+            write(vec![("big.dict", big.as_slice())]),
+            Err(ArchiveError::EntryTooLarge("big.dict".to_string()))
+        );
+
+        let largest = vec![0u8; MAX_ENTRY_SIZE];
+        let files: Vec<(&str, &[u8])> = (0..5).map(|_| ("a.weir", largest.as_slice())).collect();
+        assert_eq!(write(files), Err(ArchiveError::TooLarge));
+
+        let names: Vec<String> = (0..=MAX_ENTRIES).map(|i| format!("{i}.weir")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        assert_eq!(write(files), Err(ArchiveError::TooManyEntries));
+    }
+
+    #[test]
+    fn the_most_entries_read_back() {
+        let names: Vec<String> = (0..MAX_ENTRIES).map(|i| format!("{i}.weir")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        let bytes = write(files).unwrap();
+        assert_eq!(read(&bytes).unwrap().len(), MAX_ENTRIES);
     }
 }

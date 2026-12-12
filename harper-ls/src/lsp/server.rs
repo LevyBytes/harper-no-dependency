@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::future::Future;
-use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use harper_json::{Map, Value};
@@ -255,8 +255,19 @@ async fn write_messages<W: AsyncWrite + Unpin>(
     }
 }
 
-/// Requests still running, by their id, for `$/cancelRequest`.
-type Running = Arc<Mutex<HashMap<String, Option<AbortHandle>>>>;
+/// A request still running.
+struct Task {
+    /// Tells this request apart from a later one that reuses its id.
+    token: u64,
+    initialize: bool,
+    handle: Option<AbortHandle>,
+}
+
+/// Requests still running, by their id, for `$/cancelRequest`. A task commits its outcome only
+/// while its own entry is here, under this lock, so a cancelled task never commits.
+type Running = Arc<Mutex<HashMap<String, Task>>>;
+
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
 
 /// Serves the protocol on `input` and `output` with the server `build` makes, until `exit` or
 /// the end of the input.
@@ -324,9 +335,14 @@ where
                     continue;
                 };
                 let entry = running.lock().unwrap().remove(&id.to_string());
-                if let Some(handle) = entry {
-                    if let Some(handle) = handle {
+                if let Some(task) = entry {
+                    if let Some(handle) = task.handle {
                         handle.abort();
+                    }
+                    // The initializer can no longer commit, so the server can be initialized
+                    // again.
+                    if task.initialize {
+                        state.store(UNINITIALIZED, Ordering::SeqCst);
                     }
                     let _ = out.send(response(id, Err(Error::request_cancelled())));
                 }
@@ -352,7 +368,12 @@ where
     }
 
     notifier.abort();
-    for handle in running.lock().unwrap().drain().filter_map(|(_, h)| h) {
+    for handle in running
+        .lock()
+        .unwrap()
+        .drain()
+        .filter_map(|(_, t)| t.handle)
+    {
         handle.abort();
     }
     // Let messages already queued, such as the response to `shutdown`, go out.
@@ -402,6 +423,11 @@ fn handle_request<S: LanguageServer>(
                 refuse(out, current);
                 return;
             }
+            // Bad parameters leave the server running.
+            if let Err(err) = no_params(params.clone()) {
+                let _ = out.send(response(id, Err(err)));
+                return;
+            }
             info!("shutdown request received, shutting down");
             state.store(SHUT_DOWN, Ordering::SeqCst);
         }
@@ -419,7 +445,15 @@ fn handle_request<S: LanguageServer>(
     }
 
     let key = id.to_string();
-    running.lock().unwrap().insert(key.clone(), None);
+    let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    running.lock().unwrap().insert(
+        key.clone(),
+        Task {
+            token,
+            initialize: method == "initialize",
+            handle: None,
+        },
+    );
     let task = {
         let (server, state, running, out, key) = (
             server.clone(),
@@ -430,23 +464,11 @@ fn handle_request<S: LanguageServer>(
         );
         tokio::spawn(async move {
             let outcome = match method.as_str() {
-                "initialize" => {
-                    let outcome = match parse_params::<InitializeParams>(params) {
-                        Ok(p) => server.initialize(p).await.and_then(to_value),
-                        Err(err) => Err(err),
-                    };
-                    let next = if outcome.is_ok() {
-                        INITIALIZED
-                    } else {
-                        UNINITIALIZED
-                    };
-                    state.store(next, Ordering::SeqCst);
-                    outcome
-                }
-                "shutdown" => match no_params(params) {
-                    Ok(()) => server.shutdown().await.map(|()| Value::Null),
+                "initialize" => match parse_params::<InitializeParams>(params) {
+                    Ok(p) => server.initialize(p).await.and_then(to_value),
                     Err(err) => Err(err),
                 },
+                "shutdown" => server.shutdown().await.map(|()| Value::Null),
                 "textDocument/codeAction" => match parse_params::<CodeActionParams>(params) {
                     Ok(p) => server.code_action(p).await.and_then(to_value),
                     Err(err) => Err(err),
@@ -460,14 +482,27 @@ fn handle_request<S: LanguageServer>(
                 },
                 _ => Err(Error::method_not_found()),
             };
-            // A cancelled request has already been answered.
-            if running.lock().unwrap().remove(&key).is_some() {
+            // A cancelled request has already been answered, and a replaced one belongs to
+            // the request that reused its id.
+            let mut running = running.lock().unwrap();
+            if running.get(&key).is_some_and(|task| task.token == token) {
+                running.remove(&key);
+                if method == "initialize" {
+                    let next = if outcome.is_ok() {
+                        INITIALIZED
+                    } else {
+                        UNINITIALIZED
+                    };
+                    state.store(next, Ordering::SeqCst);
+                }
                 let _ = out.send(response(id, outcome));
             }
         })
     };
-    if let Some(entry) = running.lock().unwrap().get_mut(&key) {
-        *entry = Some(task.abort_handle());
+    if let Some(entry) = running.lock().unwrap().get_mut(&key)
+        && entry.token == token
+    {
+        entry.handle = Some(task.abort_handle());
     }
 }
 

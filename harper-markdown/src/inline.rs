@@ -416,7 +416,7 @@ impl<'a, 'b> Inline<'a, 'b> {
         None
     }
 
-    fn to_text(&mut self, node: usize) {
+    fn make_text(&mut self, node: usize) {
         self.nodes[node].kind = Kind::Text;
     }
 
@@ -480,13 +480,13 @@ impl<'a, 'b> Inline<'a, 'b> {
                             continue;
                         }
                     }
-                    self.to_text(n);
+                    self.make_text(n);
                 }
                 Kind::MaybeMath {
                     can_open, brace, ..
                 } => {
                     if !can_open {
-                        self.to_text(n);
+                        self.make_text(n);
                     } else {
                         let next_is_math = |s: &Self, m: usize| {
                             s.nodes[m]
@@ -517,14 +517,14 @@ impl<'a, 'b> Inline<'a, 'b> {
                         }
                         match found {
                             Some(close) => self.math_span(n, close),
-                            None => self.to_text(n),
+                            None => self.make_text(n),
                         }
                     }
                 }
                 Kind::MaybeCode { count, backslash } => {
                     let wanted = if backslash { count - 1 } else { count };
                     if wanted == 0 {
-                        self.to_text(n);
+                        self.make_text(n);
                     } else {
                         let mut scan = self.nodes[n].next;
                         let mut found = None;
@@ -539,12 +539,12 @@ impl<'a, 'b> Inline<'a, 'b> {
                         }
                         match found {
                             Some(close) => self.code_span(n, close, backslash),
-                            None => self.to_text(n),
+                            None => self.make_text(n),
                         }
                     }
                 }
                 Kind::LinkOpen => {
-                    self.to_text(n);
+                    self.make_text(n);
                     let doubled = self.nodes[n]
                         .next
                         .is_some_and(|x| self.nodes[x].kind == Kind::LinkOpen);
@@ -554,7 +554,7 @@ impl<'a, 'b> Inline<'a, 'b> {
                     links.push((n, Opener::Link));
                 }
                 Kind::ImageOpen => {
-                    self.to_text(n);
+                    self.make_text(n);
                     let doubled = self.nodes[n]
                         .next
                         .is_some_and(|x| self.nodes[x].kind == Kind::LinkOpen);
@@ -564,7 +564,7 @@ impl<'a, 'b> Inline<'a, 'b> {
                     links.push((n, Opener::Image));
                 }
                 Kind::LinkClose { could_be_ref } => {
-                    self.to_text(n);
+                    self.make_text(n);
                     let top = links.pop();
                     let doubled = self.nodes[n]
                         .next
@@ -832,7 +832,7 @@ impl<'a, 'b> Inline<'a, 'b> {
             self.nodes[open].end += 1;
         } else if self.nodes[open].end == self.nodes[close].start {
             // Inline math may not be empty.
-            self.to_text(open);
+            self.make_text(open);
             return;
         }
         self.nodes[open].kind = Kind::Math { display };

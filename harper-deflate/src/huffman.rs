@@ -40,11 +40,20 @@ pub fn reverse_bits(code: u16, length: u8) -> u16 {
     code.reverse_bits() >> (16 - u16::from(length))
 }
 
-/// A lookup table that decodes one symbol from the next `max_length` bits of the stream.
+/// Codes up to this long are decoded with one table lookup; longer ones are decoded bit by bit.
+/// A table is at most 512 entries, so a dynamic block's two tables stay small.
+const FAST_BITS: u8 = 9;
+
+/// Decodes one symbol from the next `max_length` bits of the stream.
 pub struct DecodeTable {
-    /// Each entry holds a symbol in its low 12 bits and its code length above them.
-    /// Zero marks a bit pattern no code starts with.
-    entries: Vec<u16>,
+    /// For each pattern of the first `fast_bits` bits, a symbol in the low 12 bits and its code
+    /// length above them. Zero marks a pattern no code of `fast_bits` bits or fewer starts with.
+    fast: Vec<u16>,
+    fast_bits: u8,
+    /// How many codes there are of each length.
+    count: [u16; MAX_BITS + 1],
+    /// The used symbols in canonical order: by code length, then by symbol.
+    symbols: Vec<u16>,
     max_length: u8,
 }
 
@@ -57,23 +66,30 @@ impl DecodeTable {
             return Err(Error::InvalidCodeLengths);
         }
 
-        let mut space: i64 = 1;
-        let mut count = [0i64; MAX_BITS + 1];
+        let mut count = [0u16; MAX_BITS + 1];
         for &length in lengths {
             count[usize::from(length)] += 1;
         }
+        count[0] = 0;
+        let mut space: i64 = 1;
         for &used in &count[1..] {
-            space = space * 2 - used;
+            space = space * 2 - i64::from(used);
             if space < 0 {
                 return Err(Error::InvalidCodeLengths);
             }
         }
 
-        let size = 1usize << max_length;
-        let mut entries = vec![0u16; size.max(1)];
+        let mut symbols: Vec<u16> = (0..lengths.len() as u16)
+            .filter(|&symbol| lengths[usize::from(symbol)] > 0)
+            .collect();
+        symbols.sort_by_key(|&symbol| lengths[usize::from(symbol)]);
+
+        let fast_bits = max_length.min(FAST_BITS);
+        let size = 1usize << fast_bits;
+        let mut fast = vec![0u16; size];
         let codes = canonical_codes(lengths);
         for (symbol, (&length, &code)) in lengths.iter().zip(&codes).enumerate() {
-            if length == 0 {
+            if length == 0 || length > fast_bits {
                 continue;
             }
             let reversed = usize::from(reverse_bits(code, length));
@@ -81,13 +97,16 @@ impl DecodeTable {
             let step = 1usize << length;
             let mut index = reversed;
             while index < size {
-                entries[index] = entry;
+                fast[index] = entry;
                 index += step;
             }
         }
 
         Ok(Self {
-            entries,
+            fast,
+            fast_bits,
+            count,
+            symbols,
             max_length,
         })
     }
@@ -99,12 +118,29 @@ impl DecodeTable {
 
     /// Decodes the symbol that starts the peeked bits, returning it and its code length.
     pub fn decode(&self, peeked: u32) -> Result<(usize, u8), Error> {
-        let mask = (1u32 << self.max_length) - 1;
-        let entry = self.entries[(peeked & mask) as usize];
-        if entry == 0 {
-            return Err(Error::InvalidSymbol);
+        let mask = (1u32 << self.fast_bits) - 1;
+        let entry = self.fast[(peeked & mask) as usize];
+        if entry != 0 {
+            return Ok((usize::from(entry & 0x0fff), (entry >> 12) as u8));
         }
-        Ok((usize::from(entry & 0x0fff), (entry >> 12) as u8))
+
+        // Canonical decoding: the codes of each length are consecutive numbers, starting at
+        // `first`, and their symbols follow those of all shorter codes in `symbols`.
+        let mut code: i32 = 0;
+        let mut first: i32 = 0;
+        let mut index: i32 = 0;
+        for length in 1..=self.max_length {
+            code |= ((peeked >> (length - 1)) & 1) as i32;
+            let count = i32::from(self.count[usize::from(length)]);
+            if code - first < count {
+                let symbol = self.symbols[(index + code - first) as usize];
+                return Ok((usize::from(symbol), length));
+            }
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        Err(Error::InvalidSymbol)
     }
 }
 
@@ -244,6 +280,25 @@ mod tests {
         assert!(DecodeTable::new(&lengths).is_ok());
         let kraft: f64 = lengths.iter().map(|&l| 0.5f64.powi(l.into())).sum();
         assert!(kraft <= 1.0);
+    }
+
+    #[test]
+    fn every_code_decodes_through_either_path() {
+        let mut weights = vec![1u32, 1];
+        while weights.len() < 30 {
+            let next = weights[weights.len() - 1] + weights[weights.len() - 2];
+            weights.push(next);
+        }
+        let lengths = limited_lengths(&weights, 15);
+        assert!(lengths.iter().any(|&l| l > super::FAST_BITS));
+        let table = DecodeTable::new(&lengths).unwrap();
+        assert!(table.fast.len() <= 1 << super::FAST_BITS);
+        let codes = canonical_codes(&lengths);
+        for (symbol, (&length, &code)) in lengths.iter().zip(&codes).enumerate() {
+            // The bits after the code belong to whatever follows it.
+            let peeked = u32::from(super::reverse_bits(code, length)) | (0x5a5a << length);
+            assert_eq!(table.decode(peeked).unwrap(), (symbol, length));
+        }
     }
 
     #[test]

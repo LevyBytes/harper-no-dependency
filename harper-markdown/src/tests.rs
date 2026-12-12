@@ -204,3 +204,64 @@ fn rendering_is_safe() {
     assert!(html.contains("\u{201C}hi\u{201D}"), "{html}");
     assert!(html.contains('\u{2013}'), "{html}");
 }
+
+fn render(source: &str) -> String {
+    let mut html = String::new();
+    push_html(&mut html, parse(source).into_iter().map(|(e, _)| e));
+    html
+}
+
+#[test]
+fn rendering_keeps_code_and_hides_metadata() {
+    let html = render("```\nsay \"hi\" -- x\n```\n");
+    assert!(html.contains("say \"hi\" -- x"), "{html}");
+    assert!(
+        !html.contains('\u{201C}') && !html.contains('\u{2013}'),
+        "{html}"
+    );
+
+    let html = render("---\ntitle: secret\n---\n\nBody");
+    assert!(!html.contains("secret"), "{html}");
+    assert!(html.contains("Body"), "{html}");
+}
+
+#[test]
+fn escaped_pipes_in_table_code_spans() {
+    let code: Vec<String> = parse("| `a\\|b` |\n|---|\n")
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Code(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(code, ["a|b"]);
+    // Outside a table, the backslash stays in the code span.
+    let code: Vec<String> = parse("`a\\|b`")
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Code(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(code, ["a\\|b"]);
+}
+
+#[test]
+fn deep_nesting_does_not_exhaust_the_stack() {
+    let source = format!("{} x", ">".repeat(100_000));
+    let events = parse(&source);
+    assert_eq!(events.len(), 200_003);
+}
+
+#[test]
+fn padded_table_cells_are_limited() {
+    let columns = 1000;
+    let mut source = format!("{}|\n{}|\n", "|a".repeat(columns), "|-".repeat(columns));
+    // Each one cell row adds 999 empty cells, so the limit ends the table within 263 rows.
+    source.push_str(&"|b\n".repeat(300));
+    let rows = parse(&source)
+        .into_iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::TableRow)))
+        .count();
+    assert_eq!(rows, (1 << 18) / (columns - 1));
+}

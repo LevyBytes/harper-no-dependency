@@ -8,7 +8,7 @@ use std::path::Path;
 
 use hashbrown::HashMap;
 
-use super::{Gate, Lstm, Matrix, NeuralChunker, UNK_IDX, sigmoid};
+use super::{Gate, Lstm, Matrix, ModelError, NeuralChunker, UNK_IDX, error, sigmoid};
 use crate::UPOS;
 
 /// The width of each tag's embedding.
@@ -426,19 +426,35 @@ impl NeuralChunker {
         (loss, correct)
     }
 
-    /// The share of words whose output is on the right side of 0.5.
+    /// The share of words whose output is on the right side of 0.5, from the forward pass
+    /// alone.
     fn score(&self, sentences: &[Sentence]) -> f32 {
-        let mut grads = self.zeroed();
         let (mut correct, mut total) = (0, 0);
         for sentence in sentences.iter().filter(|s| !s.words.is_empty()) {
-            correct += self.accumulate(&mut grads, sentence, None).1;
+            let inputs: Vec<Vec<f32>> = sentence
+                .words
+                .iter()
+                .zip(&sentence.tags)
+                .map(|(&word, &tag)| {
+                    let mut x = self.words.row(word).to_vec();
+                    x.extend_from_slice(self.tags.row(tag));
+                    x
+                })
+                .collect();
+            correct += self
+                .scores_of(&inputs)
+                .iter()
+                .zip(&sentence.labels)
+                .filter(|&(&z, &label)| (z > 0.5) == label)
+                .count();
             total += sentence.words.len();
         }
         correct as f32 / total as f32
     }
 
     /// Trains a chunker on the noun phrases of CoNLL-U treebanks, stopping early when the
-    /// score on `test_file` falls.
+    /// score on `test_file` falls. `dropout` is the share of values dropped, at least 0 and
+    /// below 1.
     pub fn train(
         training_files: &[impl AsRef<Path>],
         test_file: &impl AsRef<Path>,
@@ -446,7 +462,12 @@ impl NeuralChunker {
         dropout: f32,
         epochs: usize,
         lr: f64,
-    ) -> Self {
+    ) -> Result<Self, ModelError> {
+        if !(0.0..1.0).contains(&dropout) {
+            return error(format!(
+                "dropout must be at least 0 and below 1, not {dropout}"
+            ));
+        }
         println!("Preparing datasets...");
         let extracted = extract_sentences(training_files);
 
@@ -504,7 +525,7 @@ impl NeuralChunker {
             last_score = score;
         }
 
-        model
+        Ok(model)
     }
 
     /// The model file: the same record layout the loader reads.
@@ -700,8 +721,11 @@ fn write_param(out: &mut Vec<u8>, matrix: &Matrix, id: &str, two_dimensional: bo
     write_str(out, "F32");
 }
 
+/// A sentence's words, their tags and whether each is part of a noun phrase.
+type LabeledWords = (Vec<String>, Vec<Option<UPOS>>, Vec<bool>);
+
 struct Extracted {
-    sentences: Vec<(Vec<String>, Vec<Option<UPOS>>, Vec<bool>)>,
+    sentences: Vec<LabeledWords>,
     vocab: HashMap<String, usize>,
 }
 
@@ -763,6 +787,14 @@ fn extract_sentences(files: &[impl AsRef<Path>]) -> Extracted {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropout_outside_its_range_is_refused() {
+        let none: [&str; 0] = [];
+        for dropout in [1.0, -0.1, f32::NAN] {
+            assert!(NeuralChunker::train(&none, &"missing.conllu", 8, dropout, 1, 0.01).is_err());
+        }
+    }
 
     fn small_model() -> NeuralChunker {
         let vocab: HashMap<String, usize> = ["<UNK>", "a", "cat", "sat", "down"]

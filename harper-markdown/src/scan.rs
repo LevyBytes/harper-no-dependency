@@ -668,12 +668,12 @@ pub fn normalize_label(label: &[u8]) -> String {
     out.to_uppercase().to_lowercase()
 }
 
+/// A byte range, start and end.
+pub type Span = (usize, usize);
+
 /// An inline link's `(destination "title")` starting at `i` (at `(`), returning the index
 /// after the closing parenthesis and the destination and title ranges.
-pub fn inline_link_tail(
-    bytes: &[u8],
-    i: usize,
-) -> Option<(usize, (usize, usize), Option<(usize, usize)>)> {
+pub fn inline_link_tail(bytes: &[u8], i: usize) -> Option<(usize, Span, Option<Span>)> {
     if bytes.get(i) != Some(&b'(') {
         return None;
     }
@@ -698,9 +698,7 @@ pub fn inline_link_tail(
 
 /// A link reference definition at the start of `bytes`: the index after it, the label, and
 /// the destination and title ranges.
-pub fn reference_definition(
-    bytes: &[u8],
-) -> Option<(usize, Vec<u8>, (usize, usize), Option<(usize, usize)>)> {
+pub fn reference_definition(bytes: &[u8]) -> Option<(usize, Vec<u8>, Span, Option<Span>)> {
     let (label_end, label) = link_label(bytes, 0)?;
     // `[^]` has no footnote label, so it is an ordinary link label.
     if label.len() > 1 && label.first() == Some(&b'^') {

@@ -31,6 +31,11 @@ fn main() {
         let path = src_path.join(entry.file_name());
         println!("cargo:rerun-if-changed={}", path.to_str().unwrap());
     }
+    // lib.c includes the C API header, with or without the bindgen feature.
+    println!(
+        "cargo:rerun-if-changed={}",
+        include_path.join("tree_sitter").join("api.h").display()
+    );
 
     config
         .flag_if_supported("-std=c11")

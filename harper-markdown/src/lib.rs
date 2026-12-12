@@ -196,91 +196,115 @@ impl<'a> Emitter<'a, '_> {
         out.push((Event::End(tag), range));
     }
 
-    fn children(&self, block: usize, tight: bool, out: &mut Vec<(Event<'a>, Range<usize>)>) {
-        for &child in &self.tree.blocks[block].children {
-            self.block(child, tight, out);
+    /// Writes a block's events, with an explicit stack instead of recursion, so deeply nested
+    /// containers cannot exhaust the call stack. `tight` drops the paragraph tags of a tight
+    /// list item.
+    fn block(&self, root: usize, tight: bool, out: &mut Vec<(Event<'a>, Range<usize>)>) {
+        let mut stack = vec![Step::Enter(root, tight)];
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Exit(event, range) => out.push((event, range)),
+                Step::Enter(index, tight) => self.enter(index, tight, out, &mut stack),
+            }
         }
     }
 
-    /// Writes a block's events. `tight` drops the paragraph tags of a tight list item.
-    fn block(&self, index: usize, tight: bool, out: &mut Vec<(Event<'a>, Range<usize>)>) {
+    /// Opens a container, queueing its children and its end, or writes a leaf block whole.
+    fn enter(
+        &self,
+        index: usize,
+        tight: bool,
+        out: &mut Vec<(Event<'a>, Range<usize>)>,
+        stack: &mut Vec<Step<'a>>,
+    ) {
         use block::Kind;
         let b = &self.tree.blocks[index];
         if b.removed_or_empty() {
             return;
         }
         let range = b.start..b.end;
-        match &b.kind {
-            Kind::Document => self.children(index, false, out),
-            Kind::BlockQuote => {
-                self.wrap(Tag::BlockQuote, range, out, |out| {
-                    self.children(index, false, out)
-                });
+        // Children are pushed in reverse, so the first is entered first.
+        let open = |out: &mut Vec<(Event<'a>, Range<usize>)>,
+                    stack: &mut Vec<Step<'a>>,
+                    tag: Option<Tag<'a>>,
+                    children: &mut dyn Iterator<Item = usize>,
+                    child_tight: bool| {
+            if let Some(tag) = tag {
+                out.push((Event::Start(tag.clone()), range.clone()));
+                stack.push(Step::Exit(Event::End(tag), range.clone()));
             }
+            let children: Vec<usize> = children.collect();
+            stack.extend(
+                children
+                    .into_iter()
+                    .rev()
+                    .map(|child| Step::Enter(child, child_tight)),
+            );
+        };
+        let all = || b.children.iter().copied();
+        match &b.kind {
+            Kind::Document => open(out, stack, None, &mut all(), false),
+            Kind::BlockQuote => open(out, stack, Some(Tag::BlockQuote), &mut all(), false),
             Kind::List { start, tight, .. } => {
-                let tight = *tight;
-                self.wrap(Tag::List(*start), range, out, |out| {
-                    self.children(index, tight, out)
-                });
+                open(out, stack, Some(Tag::List(*start)), &mut all(), *tight)
             }
             Kind::Item { task, .. } => {
-                self.wrap(Tag::Item, range, out, |out| {
-                    let Some((checked, s, e)) = *task else {
-                        self.children(index, tight, out);
-                        return;
-                    };
-                    let marker = (Event::TaskListMarker(checked), s..e);
-                    // In a loose list the marker goes inside the item's first paragraph.
-                    let first = b
-                        .children
-                        .iter()
-                        .copied()
-                        .find(|&c| !self.tree.blocks[c].removed_or_empty());
-                    match first.map(|c| (c, &self.tree.blocks[c])) {
-                        Some((
-                            c,
-                            block::Block {
-                                kind: Kind::Paragraph { segs },
-                                start,
-                                end,
-                                ..
-                            },
-                        )) if !tight => {
-                            self.wrap(Tag::Paragraph, *start..*end, out, |out| {
-                                out.push(marker);
-                                self.inline(segs, out);
-                            });
-                            for &child in b.children.iter().filter(|&&x| x != c) {
-                                self.block(child, tight, out);
-                            }
-                        }
-                        _ => {
+                let Some((checked, s, e)) = *task else {
+                    open(out, stack, Some(Tag::Item), &mut all(), tight);
+                    return;
+                };
+                let marker = (Event::TaskListMarker(checked), s..e);
+                // In a loose list the marker goes inside the item's first paragraph.
+                let first = b
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&c| !self.tree.blocks[c].removed_or_empty());
+                match first.map(|c| (c, &self.tree.blocks[c])) {
+                    Some((
+                        c,
+                        block::Block {
+                            kind: Kind::Paragraph { segs },
+                            start,
+                            end,
+                            ..
+                        },
+                    )) if !tight => {
+                        out.push((Event::Start(Tag::Item), range.clone()));
+                        self.wrap(Tag::Paragraph, *start..*end, out, |out| {
                             out.push(marker);
-                            self.children(index, tight, out);
-                        }
+                            self.inline(segs, out);
+                        });
+                        stack.push(Step::Exit(Event::End(Tag::Item), range.clone()));
+                        open(out, stack, None, &mut all().filter(|&x| x != c), tight);
                     }
-                });
+                    _ => {
+                        out.push((Event::Start(Tag::Item), range.clone()));
+                        out.push(marker);
+                        stack.push(Step::Exit(Event::End(Tag::Item), range.clone()));
+                        open(out, stack, None, &mut all(), tight);
+                    }
+                }
             }
             Kind::FootnoteDefinition { label, .. } => {
                 let tag = Tag::FootnoteDefinition(Cow::Owned(label.clone()));
-                self.wrap(tag, range, out, |out| self.children(index, false, out));
+                open(out, stack, Some(tag), &mut all(), false);
             }
             Kind::DefinitionList { tight } => {
-                let tight = *tight;
-                self.wrap(Tag::DefinitionList, range, out, |out| {
-                    self.children(index, tight, out);
-                });
+                open(out, stack, Some(Tag::DefinitionList), &mut all(), *tight)
             }
             Kind::DefinitionTitle { segs } => {
                 self.wrap(Tag::DefinitionListTitle, range, out, |out| {
                     self.inline(segs, out)
                 });
             }
-            Kind::Definition { .. } => {
-                self.wrap(Tag::DefinitionListDefinition, range, out, |out| {
-                    self.children(index, tight, out);
-                });
-            }
+            Kind::Definition { .. } => open(
+                out,
+                stack,
+                Some(Tag::DefinitionListDefinition),
+                &mut all(),
+                tight,
+            ),
             Kind::Paragraph { segs } => {
                 if tight {
                     self.inline(segs, out);
@@ -310,7 +334,7 @@ impl<'a> Emitter<'a, '_> {
                 self.wrap(Tag::HtmlBlock, range, out, |out| self.html_lines(segs, out));
             }
             Kind::Rule => out.push((Event::Rule, range)),
-            Kind::Table { aligns, rows } => {
+            Kind::Table { aligns, rows, .. } => {
                 self.wrap(Tag::Table(aligns.clone()), range, out, |out| {
                     for (i, row) in rows.iter().enumerate() {
                         let tag = if i == 0 {
@@ -324,7 +348,17 @@ impl<'a> Emitter<'a, '_> {
                                 let cell_range = cell.outer_start..cell.outer_end;
                                 self.wrap(Tag::TableCell, cell_range, out, |out| {
                                     if cell.end > cell.start {
+                                        let from = out.len();
                                         self.inline(&[seg], out);
+                                        // A pipe escaped to stay in its cell is a plain pipe,
+                                        // in code spans too.
+                                        for (event, _) in &mut out[from..] {
+                                            if let Event::Code(text) = event
+                                                && text.contains("\\|")
+                                            {
+                                                *text = Cow::Owned(text.replace("\\|", "|"));
+                                            }
+                                        }
                                     }
                                 });
                             }
@@ -339,6 +373,12 @@ impl<'a> Emitter<'a, '_> {
             }
         }
     }
+}
+
+/// A step of writing the block tree: enter a block, or close a container already opened.
+enum Step<'a> {
+    Enter(usize, bool),
+    Exit(Event<'a>, Range<usize>),
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, test } from 'vitest';
-import { packWeirpackFiles, unpackWeirpackBytes } from './weirpack';
+import { maxWeirpackFileBytes, packWeirpackFiles, unpackWeirpackBytes } from './weirpack';
 
 describe('weirpack helpers', () => {
 	test('round-trips a weirpack archive', () => {
@@ -29,6 +29,14 @@ describe('weirpack helpers', () => {
 		expect(() => packWeirpackFiles(new Map([['Rule.weir', 'expr main test']]))).toThrow(
 			'Weirpack is missing manifest.json',
 		);
+	});
+
+	test('packWeirpackFiles refuses a file over the reader limit', () => {
+		const files = new Map([
+			['manifest.json', '{}'],
+			['dictionary.dict', 'a'.repeat(maxWeirpackFileBytes + 1)],
+		]);
+		expect(() => packWeirpackFiles(files)).toThrow('dictionary.dict is larger than 64 MiB');
 	});
 
 	test('unpackWeirpackBytes requires a manifest.json file', () => {

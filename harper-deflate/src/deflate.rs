@@ -165,13 +165,14 @@ impl<'a> Matcher<'a> {
             return 1;
         };
 
-        if self.level.lazy() && length < MAX_MATCH && position + 1 < self.data.len() {
-            if let Some((next_length, _)) = self.longest_match(position + 1) {
-                if next_length > length {
-                    items.push(Item::Literal(self.data[position]));
-                    return 1;
-                }
-            }
+        if self.level.lazy()
+            && length < MAX_MATCH
+            && position + 1 < self.data.len()
+            && let Some((next_length, _)) = self.longest_match(position + 1)
+            && next_length > length
+        {
+            items.push(Item::Literal(self.data[position]));
+            return 1;
         }
 
         items.push(Item::Match {
