@@ -284,6 +284,38 @@ fn deep_lists_do_not_exhaust_the_stack() {
     assert_eq!(parse(&source).len(), 400_006);
 }
 
+#[test]
+fn deep_emphasis_does_not_exhaust_the_stack() {
+    let stars = "*".repeat(100_000);
+    let source = format!("{stars}x{stars}");
+    let events = parse(&source);
+    let strong = events
+        .iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::Strong)))
+        .count();
+    assert_eq!(strong, 50_000);
+    assert_eq!(events.len(), 100_003);
+}
+
+#[test]
+fn deep_images_do_not_exhaust_the_stack() {
+    let depth = 50_000;
+    let source = format!("{}x{}", "![".repeat(depth), "](u)".repeat(depth));
+    let images = parse(&source)
+        .into_iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::Image { .. })))
+        .count();
+    assert_eq!(images, depth);
+}
+
+#[test]
+fn unclosed_html_openers_are_not_searched_again() {
+    for opener in ["<!--", "<?", "<![CDATA[", "<!x"] {
+        let source = format!("x {}", opener.repeat(100_000));
+        assert_eq!(texts(&source).concat(), source);
+    }
+}
+
 fn texts(source: &str) -> Vec<String> {
     parse(source)
         .into_iter()

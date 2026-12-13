@@ -486,8 +486,32 @@ fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|p| from + p)
 }
 
+/// Where the search for each HTML terminator (`-->`, `?>`, `]]>` and `>` after a
+/// declaration) has already failed in a text. A terminator missing from a position on is
+/// missing from every later position, so a later opener of the same kind needs no search.
+pub struct HtmlMisses([usize; 4]);
+
+impl Default for HtmlMisses {
+    fn default() -> Self {
+        Self([usize::MAX; 4])
+    }
+}
+
+impl HtmlMisses {
+    fn find(&mut self, kind: usize, bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+        if from >= self.0[kind] {
+            return None;
+        }
+        let found = find(bytes, from, needle);
+        if found.is_none() {
+            self.0[kind] = from;
+        }
+        found
+    }
+}
+
 /// Raw inline HTML starting at `i` (at `<`), returning the index after it.
-pub fn inline_html(bytes: &[u8], i: usize) -> Option<usize> {
+pub fn inline_html(bytes: &[u8], i: usize, misses: &mut HtmlMisses) -> Option<usize> {
     let rest = &bytes[i..];
     if rest.starts_with(b"<!--") {
         if rest.starts_with(b"<!-->") {
@@ -496,16 +520,16 @@ pub fn inline_html(bytes: &[u8], i: usize) -> Option<usize> {
         if rest.starts_with(b"<!--->") {
             return Some(i + 6);
         }
-        return find(bytes, i + 4, b"-->").map(|p| p + 3);
+        return misses.find(0, bytes, i + 4, b"-->").map(|p| p + 3);
     }
     if rest.starts_with(b"<?") {
-        return find(bytes, i + 2, b"?>").map(|p| p + 2);
+        return misses.find(1, bytes, i + 2, b"?>").map(|p| p + 2);
     }
     if rest.starts_with(b"<![CDATA[") {
-        return find(bytes, i + 9, b"]]>").map(|p| p + 3);
+        return misses.find(2, bytes, i + 9, b"]]>").map(|p| p + 3);
     }
     if rest.starts_with(b"<!") && rest.get(2).is_some_and(u8::is_ascii_alphabetic) {
-        return find(bytes, i + 2, b">").map(|p| p + 1);
+        return misses.find(3, bytes, i + 2, b">").map(|p| p + 1);
     }
     open_tag(bytes, i).or_else(|| closing_tag(bytes, i))
 }
@@ -792,11 +816,21 @@ mod tests {
         assert_eq!(autolink(b"<http://x.y>", 0), Some(12));
         assert_eq!(autolink(b"<a@b.c>", 0), Some(7));
         assert_eq!(autolink(b"<http://x y>", 0), None);
-        assert_eq!(inline_html(b"<b class=\"x\">", 0), Some(13));
-        assert_eq!(inline_html(b"</b >", 0), Some(5));
-        assert_eq!(inline_html(b"<!-- c -->", 0), Some(10));
-        assert_eq!(inline_html(b"<ctrl-g>", 0), Some(8));
-        assert_eq!(inline_html(b"< b>", 0), None);
+        let html = |b: &[u8]| inline_html(b, 0, &mut HtmlMisses::default());
+        assert_eq!(html(b"<b class=\"x\">"), Some(13));
+        assert_eq!(html(b"</b >"), Some(5));
+        assert_eq!(html(b"<!-- c -->"), Some(10));
+        assert_eq!(html(b"<ctrl-g>"), Some(8));
+        assert_eq!(html(b"< b>"), None);
+        // A failed search is recorded and not repeated; other kinds still match.
+        let text = b"<!-- <!-- <? ?> <!x>";
+        let mut misses = HtmlMisses::default();
+        assert_eq!(inline_html(text, 0, &mut misses), None);
+        assert_eq!(misses.0[0], 4);
+        assert_eq!(inline_html(text, 5, &mut misses), None);
+        assert_eq!(misses.0[0], 4);
+        assert_eq!(inline_html(text, 10, &mut misses), Some(15));
+        assert_eq!(inline_html(text, 16, &mut misses), Some(20));
         assert_eq!(
             inline_link_tail(b"(http://x \"t\")", 0),
             Some((14, (1, 9), Some((10, 13))))

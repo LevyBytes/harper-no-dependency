@@ -427,6 +427,7 @@ impl<'a, 'b> Inline<'a, 'b> {
     fn first_pass(&mut self) {
         let mut links: Vec<(usize, Opener)> = Vec::new();
         let mut wikilinks: Vec<(usize, Opener)> = Vec::new();
+        let mut html_misses = scan::HtmlMisses::default();
         let disable = |stack: &mut Vec<(usize, Opener)>| {
             for entry in stack.iter_mut() {
                 if entry.1 == Opener::Link {
@@ -476,7 +477,9 @@ impl<'a, 'b> Inline<'a, 'b> {
                             cur = after;
                             continue;
                         }
-                        if let Some(end) = scan::inline_html(&self.lines.text, start) {
+                        if let Some(end) =
+                            scan::inline_html(&self.lines.text, start, &mut html_misses)
+                        {
                             let after = self.skip_to(next, end);
                             self.nodes[n].kind = Kind::InlineHtml;
                             self.nodes[n].end = end;
@@ -852,7 +855,37 @@ impl<'a, 'b> Inline<'a, 'b> {
     }
 
     /// Resolves emphasis in the list of siblings starting at `first`, then in nested lists.
+    /// Lists wait on an explicit stack, so deep nesting does not use the call stack.
     fn emphasis(&mut self, first: Option<usize>) {
+        // Each list, and whether its emphasis is still to be resolved. The lists inside
+        // emphasis the pass created are only searched for links and images, which resolve
+        // their own text's emphasis.
+        let mut work = vec![(first, true)];
+        let mut nested = Vec::new();
+        while let Some((list, resolve)) = work.pop() {
+            if resolve {
+                self.resolve_emphasis(list);
+            }
+            let mut walk = list;
+            while let Some(n) = walk {
+                let node = &self.nodes[n];
+                if matches!(node.kind, Kind::Link(..) | Kind::Image(..)) {
+                    nested.push((node.child, true));
+                } else if let Some(child) = node.child
+                    && !(resolve
+                        && matches!(node.kind, Kind::Code | Kind::Math { .. } | Kind::InlineHtml))
+                {
+                    nested.push((Some(child), false));
+                }
+                walk = node.next;
+            }
+            // Visit the nested lists in document order.
+            work.extend(nested.drain(..).rev());
+        }
+    }
+
+    /// Resolves emphasis in the list of siblings starting at `first`.
+    fn resolve_emphasis(&mut self, first: Option<usize>) {
         #[derive(Clone, Copy)]
         struct Delim {
             start: usize,
@@ -1040,44 +1073,24 @@ impl<'a, 'b> Inline<'a, 'b> {
                 self.nodes[el.start + k].kind = Kind::Text;
             }
         }
-
-        // Links and images resolve their own text's emphasis.
-        let mut walk = first;
-        while let Some(n) = walk {
-            if matches!(self.nodes[n].kind, Kind::Link(..) | Kind::Image(..)) {
-                let child = self.nodes[n].child;
-                self.emphasis(child);
-            } else if let Some(child) = self.nodes[n].child
-                && !matches!(
-                    self.nodes[n].kind,
-                    Kind::Code | Kind::Math { .. } | Kind::InlineHtml
-                )
-            {
-                self.emphasis_children(child);
-            }
-            walk = self.nodes[n].next;
-        }
     }
 
-    /// Looks for links inside emphasis created by the pass, whose text still needs emphasis.
-    fn emphasis_children(&mut self, first: usize) {
-        let mut walk = Some(first);
-        while let Some(n) = walk {
-            if matches!(self.nodes[n].kind, Kind::Link(..) | Kind::Image(..)) {
-                let child = self.nodes[n].child;
-                self.emphasis(child);
-            } else if let Some(child) = self.nodes[n].child {
-                self.emphasis_children(child);
-            }
-            walk = self.nodes[n].next;
-        }
-    }
-
-    /// Writes the events of the list of siblings starting at `first`.
+    /// Writes the events of the list of siblings starting at `first`. Open tags wait on an
+    /// explicit stack, so deep nesting does not use the call stack.
     fn emit(&self, first: Option<usize>, out: &mut Vec<(Event<'a>, std::ops::Range<usize>)>) {
         let lines = self.lines;
+        // Each open tag, its range and the sibling after its node.
+        let mut open: Vec<(Tag<'a>, std::ops::Range<usize>, Option<usize>)> = Vec::new();
         let mut cur = first;
-        while let Some(n) = cur {
+        loop {
+            let Some(n) = cur else {
+                let Some((tag, range, next)) = open.pop() else {
+                    break;
+                };
+                out.push((Event::End(tag), range));
+                cur = next;
+                continue;
+            };
             let node = &self.nodes[n];
             let range = lines.source_pos(node.start)..lines.source_pos(node.end);
             match &node.kind {
@@ -1138,8 +1151,9 @@ impl<'a, 'b> Inline<'a, 'b> {
                         _ => Tag::Subscript,
                     };
                     out.push((Event::Start(tag.clone()), range.clone()));
-                    self.emit(node.child, out);
-                    out.push((Event::End(tag), range));
+                    open.push((tag, range, node.next));
+                    cur = node.child;
+                    continue;
                 }
                 _ => {
                     // Text, and anything left unresolved.
