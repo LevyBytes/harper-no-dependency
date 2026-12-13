@@ -546,7 +546,7 @@ impl LanguageServer for Backend {
                 #[allow(deprecated)]
                 params.root_uri.as_ref(),
             )
-            .and_then(|u| u.to_file_path().map(PathBuf::from))
+            .and_then(|u| u.to_file_path())
             // Or failing that, the root_path (which is deprecated in favour of root_uri)
             .or(
                 #[allow(deprecated)]
@@ -584,7 +584,6 @@ impl LanguageServer for Backend {
                         save: Some(TextDocumentSyncSaveOptions::Supported(true)),
                     },
                 )),
-                ..Default::default()
             },
         })
     }

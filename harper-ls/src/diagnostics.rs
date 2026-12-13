@@ -77,7 +77,7 @@ pub fn lint_to_code_actions<'a>(
                     data: None,
                 })
             })
-            .map(CodeActionOrCommand::CodeAction),
+            .map(|action| CodeActionOrCommand::CodeAction(Box::new(action))),
     );
 
     results.push(CodeActionOrCommand::Command(Command {

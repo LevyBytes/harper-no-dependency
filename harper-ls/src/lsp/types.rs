@@ -16,22 +16,10 @@ pub struct Position {
     pub character: u32,
 }
 
-impl Position {
-    pub fn new(line: u32, character: u32) -> Self {
-        Self { line, character }
-    }
-}
-
 #[derive(Debug, Eq, PartialEq, Copy, Clone, Default, Deserialize, Serialize)]
 pub struct Range {
     pub start: Position,
     pub end: Position,
-}
-
-impl Range {
-    pub fn new(start: Position, end: Position) -> Self {
-        Self { start, end }
-    }
 }
 
 /// A number the protocol uses as an enumeration.
@@ -165,7 +153,7 @@ pub struct CodeAction {
 #[serde(untagged)]
 pub enum CodeActionOrCommand {
     Command(Command),
-    CodeAction(CodeAction),
+    CodeAction(Box<CodeAction>),
 }
 
 pub type CodeActionResponse = Vec<CodeActionOrCommand>;

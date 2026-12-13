@@ -58,7 +58,7 @@ impl FromStr for Uri {
         let Some(colon) = text.find(':') else {
             return invalid("no scheme");
         };
-        let scheme = text[..colon].as_bytes();
+        let scheme = &text.as_bytes()[..colon];
         let scheme_ok = scheme.first().is_some_and(u8::is_ascii_alphabetic)
             && scheme
                 .iter()

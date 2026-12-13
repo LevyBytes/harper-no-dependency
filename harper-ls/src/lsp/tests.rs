@@ -354,7 +354,16 @@ fn wire_shapes() {
     );
 
     let diagnostic = Diagnostic {
-        range: Range::new(Position::new(0, 1), Position::new(0, 4)),
+        range: Range {
+            start: Position {
+                line: 0,
+                character: 1,
+            },
+            end: Position {
+                line: 0,
+                character: 4,
+            },
+        },
         severity: Some(DiagnosticSeverity::HINT),
         source: Some("Harper".to_owned()),
         code: Some(NumberOrString::String("SpellCheck".to_owned())),
@@ -373,7 +382,7 @@ fn wire_shapes() {
     );
 
     let uri: Uri = "file:///a.md".parse().unwrap();
-    let action = CodeActionOrCommand::CodeAction(CodeAction {
+    let action = CodeActionOrCommand::CodeAction(Box::new(CodeAction {
         title: "t".to_owned(),
         kind: Some(CodeActionKind::QUICKFIX),
         edit: Some(WorkspaceEdit {
@@ -381,7 +390,7 @@ fn wire_shapes() {
             ..Default::default()
         }),
         ..Default::default()
-    });
+    }));
     assert_eq!(
         harper_json::to_value(&action).unwrap(),
         json!({"title": "t", "kind": "quickfix", "edit": {"changes": {"file:///a.md": []}}})
