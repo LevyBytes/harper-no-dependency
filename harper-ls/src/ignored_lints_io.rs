@@ -20,7 +20,7 @@ pub async fn save_ignored_lints(
     let file = File::create(path.as_ref()).await?;
     let mut write = BufWriter::new(file);
 
-    let json = serde_json::to_string_pretty(ignored_lints)?;
+    let json = harper_json::to_string_pretty(ignored_lints)?;
     write.write_all(json.as_bytes()).await?;
 
     write.flush().await?;
@@ -36,5 +36,5 @@ pub async fn load_ignored_lints(path: impl AsRef<Path>) -> Result<IgnoredLints> 
     let mut buf = String::new();
     read.read_to_string(&mut buf).await?;
 
-    Ok(serde_json::from_str(&buf)?)
+    Ok(harper_json::from_str(&buf)?)
 }

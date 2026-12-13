@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use harper_core::linting::{Lint, Suggestion};
-use harper_core::{CharStringExt, Document};
-use harper_stats::RecordKind;
-use serde_json::Value;
-use tower_lsp_server::lsp_types::{
+use crate::lsp::types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, Command, Diagnostic, NumberOrString, TextEdit,
     Uri, WorkspaceEdit,
 };
+use harper_core::linting::{Lint, Suggestion};
+use harper_core::{CharStringExt, Document};
+use harper_json::Value;
+use harper_stats::RecordKind;
 
 use crate::config::{CodeActionConfig, DiagnosticSeverity};
 use crate::pos_conv::span_to_range;
@@ -69,7 +69,7 @@ pub fn lint_to_code_actions<'a>(
                         title: "Record lint statistic".to_owned(),
                         command: "HarperRecordLint".to_owned(),
                         arguments: Some(vec![Value::String(
-                            serde_json::to_string(&RecordKind::from_lint(lint, document)).unwrap(),
+                            harper_json::to_string(&RecordKind::from_lint(lint, document)).unwrap(),
                         )]),
                     }),
                     is_preferred: None,
@@ -77,15 +77,15 @@ pub fn lint_to_code_actions<'a>(
                     data: None,
                 })
             })
-            .map(CodeActionOrCommand::CodeAction),
+            .map(|action| CodeActionOrCommand::CodeAction(Box::new(action))),
     );
 
     results.push(CodeActionOrCommand::Command(Command {
         title: "Ignore Harper error.".to_owned(),
         command: "HarperIgnoreLint".to_owned(),
         arguments: Some(vec![
-            serde_json::Value::String(uri.to_string()),
-            serde_json::to_value(lint).unwrap(),
+            harper_json::Value::String(uri.to_string()),
+            harper_json::to_value(lint).unwrap(),
         ]),
     }));
 

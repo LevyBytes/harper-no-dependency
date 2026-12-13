@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 pub use harper_pos_utils::{
-    BrillChunker, BrillTagger, BurnChunkerCpu, CachedChunker, Chunker, FreqDict, Tagger, UPOS,
+    BrillChunker, BrillTagger, CachedChunker, Chunker, FreqDict, NeuralChunker, Tagger, UPOS,
 };
 
 const BRILL_TAGGER_SOURCE: &str = include_str!("../trained_tagger_model.json");
@@ -12,7 +12,7 @@ static BRILL_TAGGER: LazyLock<Arc<BrillTagger<FreqDict>>> =
     LazyLock::new(|| Arc::new(uncached_brill_tagger()));
 
 fn uncached_brill_tagger() -> BrillTagger<FreqDict> {
-    serde_json::from_str(BRILL_TAGGER_SOURCE).unwrap()
+    harper_json::from_str(BRILL_TAGGER_SOURCE).unwrap()
 }
 
 /// Get a copy of a shared, lazily-initialized [`BrillTagger`]. There will be only one instance
@@ -27,7 +27,7 @@ static BRILL_CHUNKER: LazyLock<Arc<BrillChunker>> =
     LazyLock::new(|| Arc::new(uncached_brill_chunker()));
 
 fn uncached_brill_chunker() -> BrillChunker {
-    serde_json::from_str(BRILL_CHUNKER_SOURCE).unwrap()
+    harper_json::from_str(BRILL_CHUNKER_SOURCE).unwrap()
 }
 
 /// Get a copy of a shared, lazily-initialized [`BrillChunker`]. There will be only one instance
@@ -36,23 +36,22 @@ pub fn brill_chunker() -> Arc<BrillChunker> {
     (*BRILL_CHUNKER).clone()
 }
 
-const BURN_CHUNKER_VOCAB: &[u8; 627993] = include_bytes!("../finished_chunker/vocab.json");
-const BURN_CHUNKER_BIN: &[u8; 806312] = include_bytes!("../finished_chunker/model.mpk");
+const NEURAL_CHUNKER_VOCAB: &[u8; 627993] = include_bytes!("../finished_chunker/vocab.json");
+const NEURAL_CHUNKER_BIN: &[u8; 806312] = include_bytes!("../finished_chunker/model.mpk");
 
 thread_local! {
-    static BURN_CHUNKER: Rc<CachedChunker<BurnChunkerCpu>> =  Rc::new(uncached_burn_chunker());
+    static NEURAL_CHUNKER: Rc<CachedChunker<NeuralChunker>> = Rc::new(uncached_neural_chunker());
 }
 
-fn uncached_burn_chunker() -> CachedChunker<BurnChunkerCpu> {
+fn uncached_neural_chunker() -> CachedChunker<NeuralChunker> {
     CachedChunker::new(
-        BurnChunkerCpu::load_from_bytes_cpu(BURN_CHUNKER_BIN, BURN_CHUNKER_VOCAB, 6, 0.3),
+        NeuralChunker::load_from_bytes(NEURAL_CHUNKER_BIN, NEURAL_CHUNKER_VOCAB).unwrap(),
         NonZero::new(10000).unwrap(),
     )
 }
 
-/// Get a copy of a shared, lazily-initialized [`BurnChunkerCpu`]. There will be only one instance
-/// per-process. Since neural net inference is extremely expensive, this chunker is memoized as
-/// well.
-pub fn burn_chunker() -> Rc<CachedChunker<BurnChunkerCpu>> {
-    (BURN_CHUNKER).with(|c| c.clone())
+/// Get a copy of a shared, lazily-initialized [`NeuralChunker`]. There will be only one instance
+/// per thread. Since neural net inference is expensive, this chunker is memoized as well.
+pub fn neural_chunker() -> Rc<CachedChunker<NeuralChunker>> {
+    (NEURAL_CHUNKER).with(|c| c.clone())
 }

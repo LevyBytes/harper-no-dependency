@@ -36,7 +36,7 @@ impl AttributeList {
     }
 
     pub fn parse(source: &str) -> Result<Self, Error> {
-        let human_readable: Result<HumanReadableAttributeList, _> = serde_json::from_str(source);
+        let human_readable: Result<HumanReadableAttributeList, _> = harper_json::from_str(source);
         human_readable
             .map_err(Error::from)
             .and_then(|parsed| parsed.into_normal())

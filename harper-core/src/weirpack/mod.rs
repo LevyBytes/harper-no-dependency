@@ -4,13 +4,12 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use hashbrown::HashMap;
-use zip::write::FileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::linting::LintGroup;
 use crate::spell::MutableDictionary;
 use crate::weir::{TestResult, WeirLinter};
 
+mod archive;
 mod error;
 mod manifest;
 
@@ -122,21 +121,30 @@ impl Weirpack {
 
     /// Load a Weirpack from bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let cursor = std::io::Cursor::new(bytes);
-        let mut archive = ZipArchive::new(cursor)?;
+        let entries = archive::read(bytes)?;
+        // Only the files a Weirpack uses are decoded, all charged to one budget.
+        let mut budget = archive::MAX_TOTAL_SIZE;
 
         let mut manifest = None;
         let mut rules = HashMap::new();
         let mut dictionary = None;
         let mut annotations = None;
 
-        for i in 0..archive.len() {
-            let mut file = archive.by_index(i)?;
-            if file.is_dir() {
+        for entry in entries {
+            if entry.is_dir() {
                 continue;
             }
 
-            let name = file.name().to_string();
+            let name = entry.name.clone();
+            let used = name == "manifest.json"
+                || name.ends_with(".weir")
+                || name == "dictionary.dict"
+                || name == "annotations.json";
+            if !used {
+                continue;
+            }
+            let data = entry.data(&mut budget)?;
+            let mut file = data.as_slice();
             if name == "manifest.json" {
                 if manifest.is_some() {
                     return Err(Error::DuplicateManifest("manifest.json"));
@@ -183,37 +191,36 @@ impl Weirpack {
 
     /// Write a Weirpack into bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
-        let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        let options = FileOptions::<()>::default().compression_method(CompressionMethod::Deflated);
-
         let mut manifest_bytes = Vec::new();
         self.manifest.write_to(&mut manifest_bytes)?;
-        zip.start_file("manifest.json", options)?;
-        zip.write_all(&manifest_bytes)?;
-
-        if let Some(annot) = &self.annotations {
-            zip.start_file("annotations.json", options)?;
-            zip.write_all(annot.as_bytes())?;
-        }
-
-        if let Some(dict) = &self.dictionary {
-            zip.start_file("dictionary.dict", options)?;
-            zip.write_all(dict.as_bytes())?;
-        }
 
         let mut rule_names: Vec<_> = self.rules.keys().collect();
         rule_names.sort();
+        let rule_files: Vec<(String, &[u8])> = rule_names
+            .into_iter()
+            .map(|rule_name| {
+                (
+                    format!("{rule_name}.weir"),
+                    self.rules[rule_name].as_bytes(),
+                )
+            })
+            .collect();
 
-        for rule_name in rule_names {
-            let file_name = format!("{rule_name}.weir");
-            zip.start_file(file_name, options)?;
-            if let Some(rule) = self.rules.get(rule_name) {
-                zip.write_all(rule.as_bytes())?;
-            }
-        }
+        let files = [("manifest.json", manifest_bytes.as_slice())]
+            .into_iter()
+            .chain(
+                self.annotations
+                    .as_ref()
+                    .map(|annot| ("annotations.json", annot.as_bytes())),
+            )
+            .chain(
+                self.dictionary
+                    .as_ref()
+                    .map(|dict| ("dictionary.dict", dict.as_bytes())),
+            )
+            .chain(rule_files.iter().map(|(name, data)| (name.as_str(), *data)));
 
-        let cursor = zip.finish()?;
-        Ok(cursor.into_inner())
+        Ok(archive::write(files)?)
     }
 }
 
@@ -221,15 +228,18 @@ impl Weirpack {
 mod tests {
     use super::{Weirpack, WeirpackManifest};
 
-    #[test]
-    fn round_trip_weirpack_bytes() {
+    fn test_manifest() -> WeirpackManifest {
         let mut manifest = WeirpackManifest::new();
         manifest.set_author("Test Author");
         manifest.set_version("0.1.0");
         manifest.set_description("Test pack");
         manifest.set_license("MIT");
+        manifest
+    }
 
-        let mut pack = Weirpack::new(manifest);
+    #[test]
+    fn round_trip_weirpack_bytes() {
+        let mut pack = Weirpack::new(test_manifest());
         pack.add_rule("ExampleRule", "expr main test");
 
         let bytes = pack.to_bytes().expect("serialize weirpack");
@@ -240,5 +250,39 @@ mod tests {
         assert_eq!(parsed.manifest.description().unwrap(), "Test pack");
         assert_eq!(parsed.manifest.license().unwrap(), "MIT");
         assert_eq!(parsed.rules.get("ExampleRule").unwrap(), "expr main test");
+    }
+
+    #[test]
+    fn unused_entries_are_not_decoded() {
+        let mut manifest_bytes = Vec::new();
+        test_manifest()
+            .write_to(&mut manifest_bytes)
+            .expect("write manifest");
+        let mut bytes = super::archive::write([
+            ("notes.bin", b"not part of the pack".as_slice()),
+            ("manifest.json", manifest_bytes.as_slice()),
+            ("Rule.weir", b"expr main test".as_slice()),
+        ])
+        .expect("write archive");
+
+        // Break the CRC-32 of the first entry in the central directory.
+        let end = bytes.len() - 22;
+        let directory = u32::from_le_bytes(bytes[end + 16..end + 20].try_into().unwrap()) as usize;
+        bytes[directory + 16] ^= 0xff;
+
+        let parsed = Weirpack::from_bytes(&bytes).expect("the broken entry is not used");
+        assert_eq!(parsed.rules.get("Rule").unwrap(), "expr main test");
+    }
+
+    #[test]
+    fn exports_over_the_limits_fail() {
+        let mut pack = Weirpack::new(test_manifest());
+        pack.dictionary = Some("a".repeat(super::archive::MAX_ENTRY_SIZE + 1));
+        assert!(matches!(
+            pack.to_bytes(),
+            Err(super::Error::Archive(
+                super::archive::ArchiveError::EntryTooLarge(_)
+            ))
+        ));
     }
 }

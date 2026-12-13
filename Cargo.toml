@@ -1,7 +1,7 @@
 [workspace]
-members = ["harper-cli", "harper-core", "harper-context-ranker", "harper-ls", "harper-comments", "harper-wasm", "harper-tree-sitter", "harper-html", "harper-literate-haskell", "harper-typst", "harper-stats", "harper-pos-utils", "harper-brill", "harper-ink", "harper-python", "harper-jjdescription", "harper-thesaurus", "harper-asciidoc", "fuzz", "harper-tex", "harper-git-commit/"]
+members = ["harper-cli", "harper-core", "harper-context-ranker", "harper-ls", "harper-comments", "harper-wasm", "harper-tree-sitter", "harper-html", "harper-literate-haskell", "harper-typst", "harper-stats", "harper-pos-utils", "harper-brill", "harper-ink", "harper-python", "harper-jjdescription", "harper-thesaurus", "harper-asciidoc", "fuzz", "harper-tex", "harper-git-commit/", "harper-deflate", "harper-json", "harper-tempdir", "harper-markdown", "harper-paste", "harper-bench"]
 resolver = "2"
-exclude = ["harper-desktop/src-tauri"]
+exclude = ["harper-desktop/src-tauri", "third_party/tree-sitter", "third_party/typst-timing"]
 
 [profile.test]
 opt-level = 1
@@ -22,3 +22,24 @@ lto = "fat"
 [profile.release-debug]
 inherits = "release"
 debug = 2
+
+# The thesaurus is compressed by a build script, which Cargo otherwise builds without
+# optimization.
+[profile.dev.package.harper-deflate]
+opt-level = 3
+
+[profile.release.package.harper-deflate]
+opt-level = 3
+
+[profile.test.package.harper-deflate]
+opt-level = 3
+
+# tree-sitter with its build script's serde_json dependency limited to its `bindgen` feature,
+# the only code that uses it. `third_party/tree-sitter` is the crates.io release 0.25.10 as
+# published, generated files such as `src/wasm/wasm-stdlib.h` included, with that change to
+# its Cargo.toml and a watch on its C API header in its build script. To update it, copy a
+# newer release over the folder and make the same two changes.
+[patch.crates-io]
+tree-sitter = { path = "third_party/tree-sitter" }
+# typst-timing writing its events with harper-json instead of serde_json.
+typst-timing = { path = "third_party/typst-timing" }

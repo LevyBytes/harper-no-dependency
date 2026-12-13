@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use harper_brill::{Chunker, Tagger, brill_tagger, burn_chunker};
+use harper_brill::{Chunker, Tagger, brill_tagger, neural_chunker};
 use itertools::Itertools;
 
 use crate::expr::{Expr, ExprExt, FirstMatchOf, Repeating, SequenceExpr};
@@ -175,7 +175,7 @@ impl Document {
     fn parse(&mut self, dictionary: &impl Dictionary) {
         self.apply_fixups();
 
-        let chunker = burn_chunker();
+        let chunker = neural_chunker();
         let tagger = brill_tagger();
 
         for sent in self.tokens.iter_sentences_mut() {

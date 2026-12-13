@@ -14,10 +14,10 @@ hashbrown = { version = "0.16.1", features = ["serde"] }
 is-macro = "0.3.6"
 itertools = "0.15.0"
 ordered-float = { version = "5.3.0", features = ["serde"] }
-paste = "1.0.14"
-pulldown-cmark = "0.13.3"
+harper-paste = { path = "../harper-paste", version = "3.4.0" }
+harper-markdown = { path = "../harper-markdown", version = "3.4.0" }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
+harper-json = { path = "../harper-json", version = "3.4.0" }
 smallvec = { version = "1.15.1", features = ["serde"] }
 thiserror = "2.0.18"
 unicode-blocks = "0.1.9"
@@ -28,19 +28,18 @@ lru = "0.18.0"
 foldhash = "0.2.0"
 strum_macros = "0.28.0"
 strum = "0.28.0"
-ammonia = "4.1.2"
 harper-brill = { path = "../harper-brill", version = "3.0.0" }
 harper-thesaurus = { path = "../harper-thesaurus", version = "3.0.0", optional = true }
 harper-context-ranker = { path = "../harper-context-ranker", version = "3.1.0", optional = true }
 bitflags = { version = "2.11.0", features = ["serde"] }
 trie-rs = "0.4.2"
 indexmap = "2.13.1"
-zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+harper-deflate = { path = "../harper-deflate", version = "3.4.0" }
 regex = "1.12.3"
 boxcar = { version = "0.2.14", optional = true }
 
 [dev-dependencies]
-criterion = { version = "0.8.2", default-features = false }
+harper-bench = { path = "../harper-bench" }
 rand = "0.10.1"
 quickcheck = "1.1.0"
 quickcheck_macros = "1.2.0"

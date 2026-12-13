@@ -1,6 +1,6 @@
 use super::matcher;
 
-use serde_json::Error as SerdeJsonError;
+use harper_json::Error as SerdeJsonError;
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {

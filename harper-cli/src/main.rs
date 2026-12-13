@@ -13,9 +13,9 @@ use ariadne::{Color, Label, Report, ReportKind, Source};
 use clap::{CommandFactory, Parser, ValueHint};
 use clap_complete::{Shell, generate};
 use dirs::{config_dir, data_local_dir};
+use harper_json::Value;
 use hashbrown::HashMap;
 use serde::Serialize;
-use serde_json::Value;
 
 #[cfg(feature = "training")]
 use harper_context_ranker::TrainingOptions;
@@ -27,7 +27,7 @@ use harper_core::{
     weir::WeirLinter,
 };
 #[cfg(feature = "training")]
-use harper_pos_utils::{BrillChunker, BrillTagger, BurnChunkerCpu};
+use harper_pos_utils::{BrillChunker, BrillTagger, NeuralChunker};
 use harper_stats::Stats;
 
 mod annotate;
@@ -181,7 +181,7 @@ enum Args {
         datasets: Vec<PathBuf>,
     },
     #[cfg(feature = "training")]
-    TrainBurnChunker {
+    TrainNeuralChunker {
         #[arg(short, long)]
         lr: f64,
         // The number of embedding dimensions
@@ -347,7 +347,7 @@ fn main() -> anyhow::Result<()> {
             let (doc, _) = input.load(markdown_options, &curated_dictionary)?;
 
             for token in doc.tokens() {
-                let json = serde_json::to_string(&token)?;
+                let json = harper_json::to_string(&token)?;
                 println!("{json}");
             }
 
@@ -480,7 +480,7 @@ fn main() -> anyhow::Result<()> {
                 );
 
                 let json = brief.then(String::new).unwrap_or_else(|| {
-                    format!("\n{}", serde_json::to_string_pretty(&meta).unwrap())
+                    format!("\n{}", harper_json::to_string_pretty(&meta).unwrap())
                 });
                 println!("{}: {} {}{}", word, flags, emojis, json);
             }
@@ -576,7 +576,7 @@ fn main() -> anyhow::Result<()> {
             let linter = LintGroup::new_curated(curated_dictionary, Dialect::American);
 
             let default_config: HashMap<String, bool> =
-                serde_json::from_str(&serde_json::to_string(&linter.config).unwrap()).unwrap();
+                harper_json::from_str(&harper_json::to_string(&linter.config).unwrap()).unwrap();
 
             // Use `BTreeMap` so output is sorted by keys.
             let mut configs = BTreeMap::new();
@@ -590,7 +590,7 @@ fn main() -> anyhow::Result<()> {
                 );
             }
 
-            println!("{}", serde_json::to_string_pretty(&configs).unwrap());
+            println!("{}", harper_json::to_string_pretty(&configs).unwrap());
 
             Ok(())
         }
@@ -634,7 +634,7 @@ fn main() -> anyhow::Result<()> {
             candidate_selection_chance,
         } => {
             let tagger = BrillTagger::train(&dataset, epochs, candidate_selection_chance);
-            fs::write(output, serde_json::to_string_pretty(&tagger)?)?;
+            fs::write(output, harper_json::to_string_pretty(&tagger)?)?;
 
             Ok(())
         }
@@ -646,11 +646,11 @@ fn main() -> anyhow::Result<()> {
             candidate_selection_chance,
         } => {
             let chunker = BrillChunker::train(&datasets, epochs, candidate_selection_chance);
-            fs::write(output, serde_json::to_string_pretty(&chunker)?)?;
+            fs::write(output, harper_json::to_string_pretty(&chunker)?)?;
             Ok(())
         }
         #[cfg(feature = "training")]
-        Args::TrainBurnChunker {
+        Args::TrainNeuralChunker {
             datasets,
             test_file,
             epochs,
@@ -660,7 +660,7 @@ fn main() -> anyhow::Result<()> {
             dim: embed_dim,
         } => {
             let chunker =
-                BurnChunkerCpu::train_cpu(&datasets, &test_file, embed_dim, dropout, epochs, lr);
+                NeuralChunker::train(&datasets, &test_file, embed_dim, dropout, epochs, lr)?;
             chunker.save_to(output);
 
             Ok(())
@@ -728,7 +728,7 @@ fn main() -> anyhow::Result<()> {
             let affixes_string = fs::read_to_string(&affixes_path)
                 .map_err(|e| anyhow!("Failed to read annotations.json: {e}"))?;
 
-            let affixes_json: Value = serde_json::from_str(&affixes_string)
+            let affixes_json: Value = harper_json::from_str(&affixes_string)
                 .map_err(|e| anyhow!("Failed to parse annotations.json: {e}"))?;
 
             // Get the nested "affixes" object
@@ -806,7 +806,7 @@ fn main() -> anyhow::Result<()> {
                 affixes_string.replace(&format!("\"{}\":", old), &format!("\"{}\":", new));
 
             // Verify that the updated affixes string is valid JSON
-            serde_json::from_str::<Value>(&updated_affixes_string)
+            harper_json::from_str::<Value>(&updated_affixes_string)
                 .map_err(|e| anyhow!("Failed to parse updated annotations.json: {e}"))?;
 
             // Write changes
@@ -825,7 +825,7 @@ fn main() -> anyhow::Result<()> {
             let annotations_path = dir.join("annotations.json");
             let annotations_content = fs::read_to_string(&annotations_path)
                 .map_err(|e| anyhow!("Failed to read annotations: {e}"))?;
-            let annotations_json: Value = serde_json::from_str(&annotations_content)
+            let annotations_json: Value = harper_json::from_str(&annotations_content)
                 .map_err(|e| anyhow!("Failed to parse annotations.json: {e}"))?;
 
             let annotations = annotations_json

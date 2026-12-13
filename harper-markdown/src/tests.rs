@@ -1,0 +1,371 @@
+use crate::{Event, Tag, parse, push_html};
+
+/// Events as `start..end kind`, one per line, for compact comparisons.
+fn outline(source: &str) -> Vec<String> {
+    parse(source)
+        .into_iter()
+        .map(|(event, range)| {
+            let kind = match &event {
+                Event::Start(tag) => format!("+{}", tag_name(tag)),
+                Event::End(tag) => format!("-{}", tag_name(tag)),
+                Event::Text(_) => "Text".to_owned(),
+                Event::Code(_) => "Code".to_owned(),
+                Event::InlineMath(_) => "InlineMath".to_owned(),
+                Event::DisplayMath(_) => "DisplayMath".to_owned(),
+                Event::Html(_) => "Html".to_owned(),
+                Event::InlineHtml(_) => "InlineHtml".to_owned(),
+                Event::SoftBreak => "SoftBreak".to_owned(),
+                Event::HardBreak => "HardBreak".to_owned(),
+                Event::Rule => "Rule".to_owned(),
+                Event::TaskListMarker(_) => "Task".to_owned(),
+                Event::FootnoteReference(_) => "FootRef".to_owned(),
+            };
+            format!("{}..{} {kind}", range.start, range.end)
+        })
+        .collect()
+}
+
+fn tag_name(tag: &Tag) -> &'static str {
+    match tag {
+        Tag::Paragraph => "Paragraph",
+        Tag::Heading(_) => "Heading",
+        Tag::BlockQuote => "BlockQuote",
+        Tag::CodeBlock(_) => "CodeBlock",
+        Tag::HtmlBlock => "HtmlBlock",
+        Tag::List(_) => "List",
+        Tag::Item => "Item",
+        Tag::FootnoteDefinition(_) => "FootnoteDefinition",
+        Tag::Table(_) => "Table",
+        Tag::TableHead => "TableHead",
+        Tag::TableRow => "TableRow",
+        Tag::TableCell => "TableCell",
+        Tag::Emphasis => "Emphasis",
+        Tag::Strong => "Strong",
+        Tag::Strikethrough => "Strikethrough",
+        Tag::Superscript => "Superscript",
+        Tag::Subscript => "Subscript",
+        Tag::Link { .. } => "Link",
+        Tag::Image { .. } => "Image",
+        Tag::MetadataBlock => "MetadataBlock",
+        Tag::DefinitionList => "DefinitionList",
+        Tag::DefinitionListTitle => "DefinitionListTitle",
+        Tag::DefinitionListDefinition => "DefinitionListDefinition",
+    }
+}
+
+fn check(source: &str, expected: &[&str]) {
+    let actual = outline(source);
+    assert_eq!(actual, expected, "\nsource: {source:?}");
+}
+
+#[test]
+fn emphasis_breaks_escapes_and_entities() {
+    check(
+        "a *b* c\nd  \ne \\*f AT&amp;T x&foo;y **",
+        &[
+            "0..37 +Paragraph",
+            "0..2 Text",
+            "2..5 +Emphasis",
+            "3..4 Text",
+            "2..5 -Emphasis",
+            "5..7 Text",
+            "7..8 SoftBreak",
+            "8..9 Text",
+            "9..12 HardBreak",
+            "12..14 Text",
+            "15..20 Text",
+            "20..25 Text",
+            "25..37 Text",
+            "0..37 -Paragraph",
+        ],
+    );
+}
+
+#[test]
+fn tight_and_loose_lists() {
+    check(
+        "- one\n- two\n\n  para\n- three",
+        &[
+            "0..27 +List",
+            "0..6 +Item",
+            "2..6 +Paragraph",
+            "2..5 Text",
+            "2..6 -Paragraph",
+            "0..6 -Item",
+            "6..20 +Item",
+            "8..12 +Paragraph",
+            "8..11 Text",
+            "8..12 -Paragraph",
+            "15..20 +Paragraph",
+            "15..19 Text",
+            "15..20 -Paragraph",
+            "6..20 -Item",
+            "20..27 +Item",
+            "22..27 +Paragraph",
+            "22..27 Text",
+            "22..27 -Paragraph",
+            "20..27 -Item",
+            "0..27 -List",
+        ],
+    );
+    check(
+        "- [ ] todo\n- [x] done",
+        &[
+            "0..21 +List",
+            "0..11 +Item",
+            "2..5 Task",
+            "6..10 Text",
+            "0..11 -Item",
+            "11..21 +Item",
+            "13..16 Task",
+            "17..21 Text",
+            "11..21 -Item",
+            "0..21 -List",
+        ],
+    );
+}
+
+#[test]
+fn code_html_and_links() {
+    check(
+        "a `code` b ``x`y`` c",
+        &[
+            "0..20 +Paragraph",
+            "0..2 Text",
+            "2..8 Code",
+            "8..11 Text",
+            "11..18 Code",
+            "18..20 Text",
+            "0..20 -Paragraph",
+        ],
+    );
+    check(
+        "ok <b>bold</b> <http://z> [[Wiki|shown]]",
+        &[
+            "0..40 +Paragraph",
+            "0..3 Text",
+            "3..6 InlineHtml",
+            "6..10 Text",
+            "10..14 InlineHtml",
+            "14..15 Text",
+            "15..25 +Link",
+            "16..24 Text",
+            "15..25 -Link",
+            "25..26 Text",
+            "26..40 +Link",
+            "33..38 Text",
+            "26..40 -Link",
+            "0..40 -Paragraph",
+        ],
+    );
+}
+
+#[test]
+fn fences_tables_and_math() {
+    check(
+        "```rust\nfn x\n  y\n```\nafter",
+        &[
+            "0..21 +CodeBlock",
+            "8..17 Text",
+            "0..21 -CodeBlock",
+            "21..26 +Paragraph",
+            "21..26 Text",
+            "21..26 -Paragraph",
+        ],
+    );
+    let table = outline("| a | b |\n|---|:-:|\n| c *d* | e |");
+    assert!(table.contains(&"22..24 Text".to_owned()), "{table:#?}");
+    assert!(table.contains(&"24..27 +Emphasis".to_owned()), "{table:#?}");
+    check(
+        "$x^2$ and $$y$$ ok",
+        &[
+            "0..18 +Paragraph",
+            "0..5 InlineMath",
+            "5..10 Text",
+            "10..15 DisplayMath",
+            "15..18 Text",
+            "0..18 -Paragraph",
+        ],
+    );
+}
+
+#[test]
+fn rendering_is_safe() {
+    let mut html = String::new();
+    push_html(
+        &mut html,
+        parse("Say \"hi\" -- <script>x</script> [a](javascript:alert(1)) [b](https://x.y)")
+            .into_iter()
+            .map(|(e, _)| e),
+    );
+    assert!(!html.contains("<script"), "{html}");
+    assert!(!html.contains("javascript:"), "{html}");
+    assert!(html.contains("href=\"https://x.y\""), "{html}");
+    assert!(html.contains("\u{201C}hi\u{201D}"), "{html}");
+    assert!(html.contains('\u{2013}'), "{html}");
+}
+
+fn render(source: &str) -> String {
+    let mut html = String::new();
+    push_html(&mut html, parse(source).into_iter().map(|(e, _)| e));
+    html
+}
+
+#[test]
+fn rendering_keeps_code_and_hides_metadata() {
+    let html = render("```\nsay \"hi\" -- x\n```\n");
+    assert!(html.contains("say \"hi\" -- x"), "{html}");
+    assert!(
+        !html.contains('\u{201C}') && !html.contains('\u{2013}'),
+        "{html}"
+    );
+
+    let html = render("---\ntitle: secret\n---\n\nBody");
+    assert!(!html.contains("secret"), "{html}");
+    assert!(html.contains("Body"), "{html}");
+}
+
+#[test]
+fn escaped_pipes_in_table_code_spans() {
+    let code: Vec<String> = parse("| `a\\|b` |\n|---|\n")
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Code(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(code, ["a|b"]);
+    // Outside a table, the backslash stays in the code span.
+    let code: Vec<String> = parse("`a\\|b`")
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Code(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(code, ["a\\|b"]);
+}
+
+#[test]
+fn deep_nesting_does_not_exhaust_the_stack() {
+    let source = format!("{} x", ">".repeat(100_000));
+    let events = parse(&source);
+    assert_eq!(events.len(), 200_003);
+}
+
+#[test]
+fn padded_table_cells_are_limited() {
+    let columns = 1000;
+    let mut source = format!("{}|\n{}|\n", "|a".repeat(columns), "|-".repeat(columns));
+    // Each one cell row adds 999 empty cells, so the limit ends the table within 263 rows.
+    source.push_str(&"|b\n".repeat(300));
+    let rows = parse(&source)
+        .into_iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::TableRow)))
+        .count();
+    assert_eq!(rows, (1 << 18) / (columns - 1));
+}
+
+#[test]
+fn escaped_pipes_in_table_math() {
+    let math: Vec<String> = parse("| $a\\|b$ |\n|---|\n")
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::InlineMath(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(math, ["a|b"]);
+}
+
+#[test]
+fn deep_lists_do_not_exhaust_the_stack() {
+    let source = format!("{}x\n\n- y\n", "- ".repeat(100_000));
+    assert_eq!(parse(&source).len(), 400_006);
+}
+
+#[test]
+fn deep_emphasis_does_not_exhaust_the_stack() {
+    let stars = "*".repeat(100_000);
+    let source = format!("{stars}x{stars}");
+    let events = parse(&source);
+    let strong = events
+        .iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::Strong)))
+        .count();
+    assert_eq!(strong, 50_000);
+    assert_eq!(events.len(), 100_003);
+}
+
+#[test]
+fn deep_images_do_not_exhaust_the_stack() {
+    let depth = 50_000;
+    let source = format!("{}x{}", "![".repeat(depth), "](u)".repeat(depth));
+    let images = parse(&source)
+        .into_iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::Image { .. })))
+        .count();
+    assert_eq!(images, depth);
+}
+
+#[test]
+fn unclosed_html_openers_are_not_searched_again() {
+    for opener in ["<!--", "<?", "<![CDATA[", "<!x"] {
+        let source = format!("x {}", opener.repeat(100_000));
+        assert_eq!(texts(&source).concat(), source);
+    }
+}
+
+fn texts(source: &str) -> Vec<String> {
+    parse(source)
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Text(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn commonmark_details() {
+    // Tabs around an ATX closing run.
+    assert_eq!(texts("# Title\t#\t"), ["Title"]);
+    // A whitespace line at the end of an open fence is code.
+    assert_eq!(texts("```\n  "), ["  "]);
+    // Only spaces before a line ending make a hard break.
+    assert!(!outline("a\t\t\nb").iter().any(|e| e.ends_with("HardBreak")));
+    assert!(outline("a  \nb").iter().any(|e| e.ends_with("HardBreak")));
+    // An autolink inside link text leaves the outer brackets as text.
+    let links = parse("[see <http://x.y>](/guide)")
+        .into_iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::Link { .. })))
+        .count();
+    assert_eq!(links, 1);
+    // An empty wiki label shows nothing, and the text after it comes once.
+    assert_eq!(texts("[[Page|]] tail"), [" tail"]);
+    // Colons only at the edges of a delimiter cell.
+    assert!(
+        !outline("| a | b |\n| -:- | --- |\n")
+            .iter()
+            .any(|e| e.ends_with("+Table"))
+    );
+    assert!(
+        outline("| a | b |\n| :-: | -: |\n")
+            .iter()
+            .any(|e| e.ends_with("+Table"))
+    );
+    // A 500 character label of two byte characters is within the 999 character limit.
+    let label = "\u{e9}".repeat(500);
+    let source = format!("[{label}]: /u\n\n[{label}]");
+    assert!(
+        parse(&source)
+            .iter()
+            .any(|(e, _)| matches!(e, Event::Start(Tag::Link { .. })))
+    );
+    let long = "a".repeat(1000);
+    assert!(
+        !parse(&format!("[{long}]: /u\n\n[{long}]"))
+            .iter()
+            .any(|(e, _)| matches!(e, Event::Start(Tag::Link { .. })))
+    );
+}

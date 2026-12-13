@@ -1,0 +1,126 @@
+name: Checks
+
+# The checks for this fork: the Rust workspace builds, passes its tests and lints cleanly
+# on Linux and Windows, and the dependencies only ever shrink. Only GitHub's own actions
+# are used, and every tool comes with the runner image or with Rust itself.
+
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+    branches: ["master"]
+  # Weekly, so an advisory published against a crate already locked is reported without a
+  # code change. GitHub notifies the workflow's author when a scheduled run fails.
+  schedule:
+    - cron: "0 6 * * 1"
+
+# Cancel superseded runs when a PR gets new commits. Other runs get a group of their own,
+# so they are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Grant each job only the token permissions it needs.
+permissions: {}
+
+jobs:
+  rust:
+    name: Rust on ${{ matrix.os }}
+    # Scheduled runs only check the dependencies.
+    if: github.event_name != 'schedule'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # To check out the repository.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache the build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-${{ runner.os }}-
+      # rustup installs the toolchain and the wasm32 target that rust-toolchain.toml names.
+      - name: Install clippy and rustfmt
+        run: rustup component add clippy rustfmt
+      - name: Formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-features -- -D warnings -D clippy::dbg_macro -D clippy::needless_raw_string_hashes
+      - name: Dictionary audit
+        run: cargo run --locked --bin harper-cli -- audit-dictionary harper-core
+      - name: Tests
+        run: cargo test --locked --workspace --all-features
+      - name: WebAssembly build
+        if: runner.os == 'Linux'
+        run: cargo build --locked -p harper-wasm --target wasm32-unknown-unknown
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # To check out the repository.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Asks OSV (https://osv.dev) about every crates.io package in Cargo.lock. A crate
+      # with a published advisory is replaced with native code, not updated.
+      - name: No crate with a published advisory
+        shell: python
+        run: |
+          import json, tomllib, urllib.request
+
+          with open("Cargo.lock", "rb") as lock:
+              packages = tomllib.load(lock)["package"]
+          crates = [(p["name"], p["version"]) for p in packages if p.get("source", "").startswith("registry+")]
+          queries = [{"package": {"ecosystem": "crates.io", "name": name}, "version": version} for name, version in crates]
+          request = urllib.request.Request("https://api.osv.dev/v1/querybatch", json.dumps({"queries": queries}).encode(),
+                                           {"Content-Type": "application/json"})
+          with urllib.request.urlopen(request, timeout=60) as response:
+              results = json.load(response)["results"]
+          if len(results) != len(crates):
+              raise SystemExit(f"OSV answered {len(results)} of {len(crates)} queries")
+          found = [f"{name} {version}: {', '.join(v['id'] for v in result['vulns'])}"
+                   for (name, version), result in zip(crates, results) if result.get("vulns")]
+          for line in found:
+              print(f"::error::{line}")
+          print(f"{len(crates)} crates from crates.io, {len(found)} with a published advisory")
+          raise SystemExit(1 if found else 0)
+      # Compares the crates from outside the repository with the ones the base branch locks.
+      # A new version of a crate already there is not a new crate.
+      - name: No new crates
+        if: github.event_name == 'pull_request'
+        shell: python
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          import os, subprocess, tomllib
+
+          def outside(text):
+              return {p["name"] for p in tomllib.loads(text)["package"] if p.get("source", "").startswith(("registry+", "git+"))}
+
+          base = os.environ["BASE_SHA"]
+          subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", base], check=True)
+          before = outside(subprocess.run(["git", "show", f"{base}:Cargo.lock"], check=True, capture_output=True,
+                                          encoding="utf-8").stdout)
+          with open("Cargo.lock", encoding="utf-8") as lock:
+              after = outside(lock.read())
+          added = sorted(after - before)
+          for name in added:
+              print(f"::error::{name} is a new crate")
+          print(f"Crates from outside the repository: {len(before)} on the base branch, {len(after)} here, {len(added)} new")
+          raise SystemExit(1 if added else 0)

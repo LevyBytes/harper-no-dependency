@@ -16,7 +16,7 @@ fn json_format_is_valid_json() {
         .unwrap();
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(&stdout)
+    let parsed: harper_json::Value = harper_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("invalid JSON output: {e}\nstdout: {stdout}"));
 
     let arr = parsed.as_array().expect("top-level should be an array");
@@ -75,7 +75,7 @@ fn json_format_no_ansi() {
 /// ANSI escapes into JSON `file` fields or compact output paths.
 #[test]
 fn json_directory_paths_no_ansi() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = harper_tempdir::tempdir().unwrap();
     let file_path = dir.path().join("bad.md");
     {
         let mut f = std::fs::File::create(&file_path).unwrap();
@@ -90,7 +90,7 @@ fn json_directory_paths_no_ansi() {
         .unwrap();
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(&stdout)
+    let parsed: harper_json::Value = harper_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("invalid JSON from directory lint: {e}\nstdout: {stdout}"));
 
     let arr = parsed.as_array().expect("top-level should be an array");
@@ -107,7 +107,7 @@ fn json_directory_paths_no_ansi() {
 
 #[test]
 fn compact_directory_paths_no_ansi() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = harper_tempdir::tempdir().unwrap();
     let file_path = dir.path().join("bad.md");
     {
         let mut f = std::fs::File::create(&file_path).unwrap();

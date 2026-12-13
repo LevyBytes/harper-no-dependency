@@ -1,0 +1,10 @@
+[package]
+name = "harper-tempdir"
+version = "3.4.0"
+edition = "2024"
+description = "Temporary folders for Harper's tests, removed when dropped, with no dependencies."
+license = "Apache-2.0"
+repository = "https://github.com/LevyBytes/harper-no-dependency"
+publish = false
+
+[dependencies]

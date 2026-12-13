@@ -66,7 +66,7 @@ const TYPO_ATTEMPTS: usize = 8;
 #[derive(Deserialize)]
 struct RawDoc<'a> {
     #[serde(default)]
-    id: serde_json::Value,
+    id: harper_json::Value,
     #[serde(borrow)]
     text: Cow<'a, str>,
     metadata: RawMetadata<'a>,
@@ -77,7 +77,7 @@ struct RawMetadata<'a> {
     #[serde(borrow, default)]
     license: Cow<'a, str>,
     #[serde(default)]
-    year: serde_json::Value,
+    year: harper_json::Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +155,20 @@ impl SplitMix {
     fn chance(&mut self, probability: f64) -> bool {
         (self.next() as f64 / u64::MAX as f64) < probability
     }
+
+    /// A number in `[0, 1)`.
+    #[cfg(feature = "training")]
+    pub(crate) fn uniform(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// A normally distributed number with mean 0.
+    #[cfg(feature = "training")]
+    pub(crate) fn normal(&mut self, std: f32) -> f32 {
+        let u1 = 1.0 - self.uniform();
+        let u2 = self.uniform();
+        (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos() * std
+    }
 }
 
 fn license_is_usable(license: &str) -> bool {
@@ -172,10 +186,10 @@ fn license_is_usable(license: &str) -> bool {
         && !SHARE_ALIKE.iter().any(|term| license.contains(term))
 }
 
-fn year_of(value: &serde_json::Value) -> Option<u32> {
+fn year_of(value: &harper_json::Value) -> Option<u32> {
     let text = match value {
-        serde_json::Value::String(text) => text.clone(),
-        serde_json::Value::Number(number) => number.to_string(),
+        harper_json::Value::String(text) => text.clone(),
+        harper_json::Value::Number(number) => number.to_string(),
         _ => return None,
     };
 
@@ -215,7 +229,7 @@ fn select<'a>(
     task: &FileTask,
     seed: u64,
 ) -> io::Result<Option<CorpusDocument<'a>>> {
-    let doc: RawDoc = serde_json::from_str(line).map_err(|err| {
+    let doc: RawDoc = harper_json::from_str(line).map_err(|err| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{}:{line_no}: {err}", task.path.display()),
@@ -427,7 +441,7 @@ mod tests {
         text.split_whitespace().map(String::from).collect()
     }
 
-    fn write_gz(path: &Path, lines: &[serde_json::Value]) {
+    fn write_gz(path: &Path, lines: &[harper_json::Value]) {
         let mut gz = GzEncoder::new(File::create(path).unwrap(), Compression::default());
         for line in lines {
             writeln!(gz, "{line}").unwrap();
@@ -435,8 +449,8 @@ mod tests {
         gz.finish().unwrap();
     }
 
-    fn doc(id: &str, license: &str, year: &str) -> serde_json::Value {
-        serde_json::json!({
+    fn doc(id: &str, license: &str, year: &str) -> harper_json::Value {
+        harper_json::json!({
             "id": id,
             "text": "A short text.",
             "metadata": { "license": license, "year": year },
@@ -475,15 +489,15 @@ mod tests {
 
     #[test]
     fn reads_years_from_strings_and_numbers() {
-        assert_eq!(year_of(&serde_json::json!("2016")), Some(2016));
-        assert_eq!(year_of(&serde_json::json!("2016-06-15")), Some(2016));
-        assert_eq!(year_of(&serde_json::json!(1987)), Some(1987));
-        assert_eq!(year_of(&serde_json::Value::Null), None);
+        assert_eq!(year_of(&harper_json::json!("2016")), Some(2016));
+        assert_eq!(year_of(&harper_json::json!("2016-06-15")), Some(2016));
+        assert_eq!(year_of(&harper_json::json!(1987)), Some(1987));
+        assert_eq!(year_of(&harper_json::Value::Null), None);
     }
 
     #[test]
     fn documents_with_other_licenses_are_skipped() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = harper_tempdir::tempdir().unwrap();
         let path = dir.path().join("part.json.gz");
         write_gz(
             &path,
@@ -507,14 +521,14 @@ mod tests {
 
     #[test]
     fn hansard_before_2000_is_skipped() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = harper_tempdir::tempdir().unwrap();
         let path = dir.path().join("part.json.gz");
         write_gz(
             &path,
             &[
                 doc("old", "Open Parliament Licence", "1999-12-31"),
                 doc("new", "Open Parliament Licence", "2000-01-01"),
-                serde_json::json!({
+                harper_json::json!({
                     "id": "no-year",
                     "text": "A short text.",
                     "metadata": { "license": "Open Parliament Licence" },
@@ -530,13 +544,13 @@ mod tests {
 
     #[test]
     fn a_broken_line_names_the_file_and_line() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = harper_tempdir::tempdir().unwrap();
         let path = dir.path().join("part.json.gz");
         write_gz(
             &path,
             &[
                 doc("ok", "Public Domain", "2010"),
-                serde_json::json!("oops"),
+                harper_json::json!("oops"),
             ],
         );
         let task = FileTask {
@@ -553,7 +567,7 @@ mod tests {
 
     #[test]
     fn file_tasks_list_every_subset_in_order() {
-        let corpus = tempfile::tempdir().unwrap();
+        let corpus = harper_tempdir::tempdir().unwrap();
         for subset in GROUPS.iter().flat_map(|group| group.subsets) {
             let dir = corpus.path().join(subset);
             fs::create_dir_all(&dir).unwrap();
@@ -578,7 +592,7 @@ mod tests {
 
     #[test]
     fn a_missing_subset_is_an_error() {
-        let corpus = tempfile::tempdir().unwrap();
+        let corpus = harper_tempdir::tempdir().unwrap();
 
         let error = file_tasks(corpus.path(), 1.0).err().unwrap();
 

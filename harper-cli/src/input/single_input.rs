@@ -12,6 +12,7 @@ use harper_core::{
     Document,
     parsers::{MarkdownOptions, PlainEnglish},
 };
+use harper_html::HtmlParser;
 use harper_ink::InkParser;
 use harper_literate_haskell::LiterateHaskellParser;
 use harper_python::PythonParser;
@@ -149,6 +150,7 @@ impl SingleInputTrait for FileInput {
             Some("py") | Some("pyi") => Box::new(PythonParser::default()),
             Some("adoc") | Some("asciidoc") => Box::new(AsciidocParser::default()),
             Some("txt") => Box::new(PlainEnglish),
+            Some("html" | "htm") => Box::new(HtmlParser::default()),
             _ => {
                 if let Some(comment_parser) =
                     CommentParser::new_from_filename(&self.path, _markdown_options)

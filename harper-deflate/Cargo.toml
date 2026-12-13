@@ -1,0 +1,9 @@
+[package]
+name = "harper-deflate"
+version = "3.4.0"
+edition = "2024"
+description = "DEFLATE compression, decompression and CRC-32 for Harper, with no dependencies."
+license = "Apache-2.0"
+repository = "https://github.com/LevyBytes/harper-no-dependency"
+
+[dependencies]

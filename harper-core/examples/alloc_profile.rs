@@ -49,11 +49,11 @@ static ALLOC: CountingAllocator = CountingAllocator {
 };
 
 // Values duplicated across the WASM harness (harper-wasm/benches/wasm_bench.js)
-// and the criterion bench (benches/spellcheck.rs) so numbers stay comparable.
+// and the spell-check bench (benches/spellcheck.rs) so numbers stay comparable.
 const MAX_EDIT_DISTANCE: u8 = 3;
 const MAX_RESULTS: usize = 200;
 
-// Shared with the criterion bench (../benches/spellcheck.rs) to keep numbers comparable.
+// Shared with the spell-check bench (../benches/spellcheck.rs) to keep numbers comparable.
 static MISSPELLED_MIXED: &str = include_str!("../benches/misspelled_words/mixed.md");
 static MISSPELLED_LOWERCASE: &str = include_str!("../benches/misspelled_words/lowercase.md");
 static MISSPELLED_CAPITALIZED: &str = include_str!("../benches/misspelled_words/capitalized.md");

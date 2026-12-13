@@ -9,6 +9,18 @@ use crate::config::Config;
 use crate::document_state::DocumentState;
 use crate::ignored_lints_io::{load_ignored_lints, save_ignored_lints};
 use crate::io_utils::fileify_path;
+use crate::lsp::jsonrpc::Result as JsonResult;
+use crate::lsp::types::{
+    CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability, CodeActionResponse,
+    ConfigurationItem, Diagnostic, DidChangeConfigurationParams, DidChangeTextDocumentParams,
+    DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, ExecuteCommandOptions,
+    ExecuteCommandParams, FileChangeType, FileSystemWatcher, GlobPattern, InitializeParams,
+    InitializeResult, InitializedParams, MessageType, PublishDiagnosticsParams, Range,
+    Registration, ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri, WatchKind,
+};
+use crate::lsp::{Client, LanguageServer};
 use anyhow::{Context, Result, anyhow};
 use futures::future::join;
 use harper_asciidoc::AsciidocParser;
@@ -24,26 +36,13 @@ use harper_git_commit::GitCommitParser;
 use harper_html::HtmlParser;
 use harper_ink::InkParser;
 use harper_jjdescription::JJDescriptionParser;
+use harper_json::{Value, json};
 use harper_literate_haskell::LiterateHaskellParser;
 use harper_python::PythonParser;
 use harper_stats::{Record, Stats};
 use harper_tex::TeX;
 use harper_typst::Typst;
-use serde_json::{Value, json};
 use tokio::sync::{Mutex, RwLock};
-use tower_lsp_server::jsonrpc::Result as JsonResult;
-use tower_lsp_server::lsp_types::notification::PublishDiagnostics;
-use tower_lsp_server::lsp_types::{
-    CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability, CodeActionResponse,
-    ConfigurationItem, Diagnostic, DidChangeConfigurationParams, DidChangeTextDocumentParams,
-    DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, ExecuteCommandOptions,
-    ExecuteCommandParams, FileChangeType, FileSystemWatcher, GlobPattern, InitializeParams,
-    InitializeResult, InitializedParams, MessageType, PublishDiagnosticsParams, Range,
-    Registration, ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri, WatchKind,
-};
-use tower_lsp_server::{Client, LanguageServer, UriExt};
 use tracing::{error, info, warn};
 
 /// Return harper-ls version
@@ -471,9 +470,7 @@ impl Backend {
             version: None,
         };
 
-        self.client
-            .send_notification::<PublishDiagnostics>(result)
-            .await;
+        self.client.publish_diagnostics(result).await;
     }
 
     /// The async pending diagnostics are discarded and diagnostics are created
@@ -538,7 +535,8 @@ impl Backend {
 
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> JsonResult<InitializeResult> {
-        if let Some(root) = params
+        // Set on every attempt, so a cancelled attempt's root does not outlast a retry.
+        let root = params
             .workspace_folders
             .as_ref()
             // We take the first workspace folder
@@ -549,16 +547,15 @@ impl LanguageServer for Backend {
                 #[allow(deprecated)]
                 params.root_uri.as_ref(),
             )
-            .and_then(|u| u.to_file_path().map(PathBuf::from))
+            .and_then(|u| u.to_file_path())
             // Or failing that, the root_path (which is deprecated in favour of root_uri)
             .or(
                 #[allow(deprecated)]
                 params.root_path.as_deref().map(PathBuf::from),
             )
-        {
-            // Save the workspace root away for use during the configuration step
-            *self.root.write().await = root;
-        }
+            .unwrap_or_else(|| PathBuf::from("."));
+        // Save the workspace root away for use during the configuration step
+        *self.root.write().await = root;
 
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
@@ -587,7 +584,6 @@ impl LanguageServer for Backend {
                         save: Some(TextDocumentSyncSaveOptions::Supported(true)),
                     },
                 )),
-                ..Default::default()
             },
         })
     }
@@ -603,10 +599,10 @@ impl LanguageServer for Backend {
             id: "workspace/didChangeWatchedFiles".to_owned(),
             method: "workspace/didChangeWatchedFiles".to_owned(),
             register_options: Some(
-                serde_json::to_value(DidChangeWatchedFilesRegistrationOptions {
+                harper_json::to_value(&DidChangeWatchedFilesRegistrationOptions {
                     watchers: vec![FileSystemWatcher {
                         glob_pattern: GlobPattern::String("**/*".to_owned()),
-                        kind: Some(WatchKind::Delete),
+                        kind: Some(WatchKind::DELETE),
                     }],
                 })
                 .unwrap(),
@@ -666,7 +662,7 @@ impl LanguageServer for Backend {
         doc_lock.remove(&uri);
         self.abort_pending_diagnostics(&uri).await;
         self.client
-            .send_notification::<PublishDiagnostics>(PublishDiagnosticsParams {
+            .publish_diagnostics(PublishDiagnosticsParams {
                 uri: uri.clone(),
                 diagnostics: vec![],
                 version: None,
@@ -698,7 +694,7 @@ impl LanguageServer for Backend {
         for uri in &uris_to_clear {
             self.abort_pending_diagnostics(uri).await;
             self.client
-                .send_notification::<PublishDiagnostics>(PublishDiagnosticsParams {
+                .publish_diagnostics(PublishDiagnosticsParams {
                     uri: uri.clone(),
                     diagnostics: vec![],
                     version: None,
@@ -711,7 +707,7 @@ impl LanguageServer for Backend {
         let mut string_args = params
             .arguments
             .iter()
-            .map(|v| serde_json::from_value::<String>(v.clone()).unwrap());
+            .map(|v| harper_json::from_value::<String>(v.clone()).unwrap());
 
         let Some(first) = string_args.next() else {
             return Ok(None);
@@ -721,7 +717,7 @@ impl LanguageServer for Backend {
 
         match params.command.as_str() {
             "HarperRecordLint" => {
-                let Ok(kind) = serde_json::from_str(&first) else {
+                let Ok(kind) = harper_json::from_str(&first) else {
                     error!("Unable to deserialize RecordKind.");
                     return Ok(None);
                 };
@@ -830,7 +826,7 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let Ok(lint) = serde_json::from_value(second) else {
+                let Ok(lint) = harper_json::from_value(second) else {
                     error!("Unable to parse lint.");
                     return Ok(None);
                 };
@@ -908,9 +904,7 @@ impl LanguageServer for Backend {
                 version: None,
             };
 
-            self.client
-                .send_notification::<PublishDiagnostics>(result)
-                .await;
+            self.client.publish_diagnostics(result).await;
         }
 
         if self.save_stats().await.is_err() {

@@ -7,8 +7,6 @@ mod upos;
 #[cfg(feature = "training")]
 mod word_counter;
 
-pub use chunker::{
-    BrillChunker, BurnChunker, BurnChunkerCpu, CachedChunker, Chunker, UPOSFreqDict,
-};
+pub use chunker::{BrillChunker, CachedChunker, Chunker, ModelError, NeuralChunker, UPOSFreqDict};
 pub use tagger::{BrillTagger, FreqDict, FreqDictBuilder, Tagger};
 pub use upos::{UPOS, UPOSIter};

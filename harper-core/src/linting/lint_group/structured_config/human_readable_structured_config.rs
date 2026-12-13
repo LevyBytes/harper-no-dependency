@@ -206,8 +206,8 @@ mod tests {
             ],
         };
 
-        let json = serde_json::to_string(&settings).unwrap();
-        let decoded: HumanReadableStructuredConfig = serde_json::from_str(&json).unwrap();
+        let json = harper_json::to_string(&settings).unwrap();
+        let decoded: HumanReadableStructuredConfig = harper_json::from_str(&json).unwrap();
 
         assert_eq!(decoded, settings);
     }

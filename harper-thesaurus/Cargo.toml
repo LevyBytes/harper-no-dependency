@@ -9,7 +9,7 @@ repository = "https://github.com/automattic/harper"
 [dependencies]
 hashbrown = "0.16.0"
 indexmap = "2.13.1"
-ruzstd = "0.9.0"
+harper-deflate = { path = "../harper-deflate", version = "3.4.0" }
 
 [build-dependencies]
-zstd = { version = "0.14.0", default-features = false }
+harper-deflate = { path = "../harper-deflate", version = "3.4.0" }

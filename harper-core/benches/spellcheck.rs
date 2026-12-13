@@ -1,4 +1,4 @@
-use criterion::{
+use harper_bench::{
     BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main, measurement::WallTime,
 };
 use harper_core::spell::{Dictionary, FstDictionary, MergedDictionary, suggest_correct_spelling};
@@ -62,7 +62,7 @@ fn typo_cases<'a>(
     ]
 }
 
-/// Tells Criterion how many words a benchmark case processes.
+/// Tells the benchmark runner how many words a benchmark case processes.
 ///
 /// This makes the output easier to read because results are tied to the number
 /// of words handled, not just to one pass over a particular file.
