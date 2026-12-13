@@ -300,14 +300,14 @@ fn atx_content(bytes: &[u8], after_hashes: usize, end: usize) -> (usize, usize) 
     }
     let content_end = attribute_block(&bytes[start..end]).map_or(end, |open| start + open);
     let text = &bytes[start..content_end];
-    // Only spaces are trimmed; a closing `#` run goes when a space precedes it or it is all
-    // there is.
-    let mut limit = trim_trailing(text, |b| matches!(b, b'\n' | b'\r' | b' '));
+    // Spaces and tabs are trimmed; a closing `#` run goes when a space or tab precedes it or
+    // it is all there is.
+    let mut limit = trim_trailing(text, |b| matches!(b, b'\n' | b'\r' | b' ' | b'\t'));
     let closer = trim_trailing(&text[..limit], |b| b == b'#');
     if closer == 0 {
         limit = 0;
     } else {
-        let spaces = closer - trim_trailing(&text[..closer], |b| b == b' ');
+        let spaces = closer - trim_trailing(&text[..closer], |b| matches!(b, b' ' | b'\t'));
         if spaces > 0 {
             limit = closer - spaces;
         }
@@ -955,16 +955,18 @@ impl Parser<'_> {
                 Kind::FencedCode { c, len, indent, .. } => {
                     let (c, len, indent) = (*c, *len, *indent);
                     let (ind, p) = cur.indent(line);
-                    // At the end of the input, a line of only whitespace short of 4 columns
-                    // closes the fence too.
-                    let at_end = p >= end && end == eol_end && eol_end == bytes.len();
-                    if ind <= 3 && (at_end || closing_fence(&line[p..], c, len)) {
+                    if ind <= 3 && closing_fence(&line[p..], c, len) {
                         self.blocks[leaf].end = eol_end;
                         self.close_top();
                         return;
                     }
                     cur.advance_cols(line, indent.min(ind));
                     let (s, pad) = cur.content(line);
+                    // A last line left empty by the fence's indentation holds nothing.
+                    if s >= end && pad == 0 && eol_end == end {
+                        self.blocks[leaf].end = eol_end;
+                        return;
+                    }
                     let seg = Seg {
                         start: s,
                         end,

@@ -316,19 +316,29 @@ pub fn table_delimiter_row(line: &[u8]) -> Option<Vec<Alignment>> {
     let mut column_start = true;
     let mut alignment = Alignment::None;
     let mut hyphen_in_column = false;
+    // A cell is an optional colon, hyphens, then an optional colon that closes it.
+    let mut closed = false;
     let mut any_hyphen = false;
     while i < line.len() {
         match line[i] {
             b' ' | b'\t' => {}
-            b':' => {
-                alignment = match (column_start, alignment) {
-                    (true, Alignment::None) => Alignment::Left,
-                    (false, Alignment::Left) => Alignment::Center,
-                    (false, Alignment::None) => Alignment::Right,
-                    (_, other) => other,
+            b':' if closed => return None,
+            b':' if hyphen_in_column => {
+                alignment = match alignment {
+                    Alignment::Left => Alignment::Center,
+                    _ => Alignment::Right,
                 };
+                closed = true;
                 column_start = false;
             }
+            b':' => {
+                if alignment != Alignment::None {
+                    return None;
+                }
+                alignment = Alignment::Left;
+                column_start = false;
+            }
+            b'-' if closed => return None,
             b'-' => {
                 column_start = false;
                 hyphen_in_column = true;
@@ -343,6 +353,7 @@ pub fn table_delimiter_row(line: &[u8]) -> Option<Vec<Alignment>> {
                 column_start = true;
                 alignment = Alignment::None;
                 hyphen_in_column = false;
+                closed = false;
             }
             _ => return None,
         }
@@ -629,25 +640,35 @@ pub fn link_label(bytes: &[u8], i: usize) -> Option<(usize, &[u8])> {
     }
     let mut j = i + 1;
     let mut non_blank = false;
+    // The limit is 999 characters; counting as it goes stops an overlong label early.
+    let mut chars = 0usize;
     while let Some(&b) = bytes.get(j) {
         match b {
             b']' => {
                 let inner = &bytes[i + 1..j];
-                return (non_blank && inner.len() <= 999).then_some((j + 1, inner));
+                return non_blank.then_some((j + 1, inner));
             }
             b'[' => return None,
             b'\\' if bytes.get(j + 1).is_some_and(|&n| is_ascii_punctuation(n)) => {
                 non_blank = true;
                 j += 2;
+                chars += 2;
+                if chars > 999 {
+                    return None;
+                }
                 continue;
             }
             _ if !is_ascii_whitespace(b) => non_blank = true,
             _ => {}
         }
-        j += 1;
-        if j - i > 1001 {
-            return None;
+        // UTF-8 continuation bytes do not start a character.
+        if b & 0xc0 != 0x80 {
+            chars += 1;
+            if chars > 999 {
+                return None;
+            }
         }
+        j += 1;
     }
     None
 }

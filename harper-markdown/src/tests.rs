@@ -283,3 +283,57 @@ fn deep_lists_do_not_exhaust_the_stack() {
     let source = format!("{}x\n\n- y\n", "- ".repeat(100_000));
     assert_eq!(parse(&source).len(), 400_006);
 }
+
+fn texts(source: &str) -> Vec<String> {
+    parse(source)
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Text(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn commonmark_details() {
+    // Tabs around an ATX closing run.
+    assert_eq!(texts("# Title\t#\t"), ["Title"]);
+    // A whitespace line at the end of an open fence is code.
+    assert_eq!(texts("```\n  "), ["  "]);
+    // Only spaces before a line ending make a hard break.
+    assert!(!outline("a\t\t\nb").iter().any(|e| e.ends_with("HardBreak")));
+    assert!(outline("a  \nb").iter().any(|e| e.ends_with("HardBreak")));
+    // An autolink inside link text leaves the outer brackets as text.
+    let links = parse("[see <http://x.y>](/guide)")
+        .into_iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::Link { .. })))
+        .count();
+    assert_eq!(links, 1);
+    // An empty wiki label shows nothing, and the text after it comes once.
+    assert_eq!(texts("[[Page|]] tail"), [" tail"]);
+    // Colons only at the edges of a delimiter cell.
+    assert!(
+        !outline("| a | b |\n| -:- | --- |\n")
+            .iter()
+            .any(|e| e.ends_with("+Table"))
+    );
+    assert!(
+        outline("| a | b |\n| :-: | -: |\n")
+            .iter()
+            .any(|e| e.ends_with("+Table"))
+    );
+    // A 500 character label of two byte characters is within the 999 character limit.
+    let label = "\u{e9}".repeat(500);
+    let source = format!("[{label}]: /u\n\n[{label}]");
+    assert!(
+        parse(&source)
+            .iter()
+            .any(|(e, _)| matches!(e, Event::Start(Tag::Link { .. })))
+    );
+    let long = "a".repeat(1000);
+    assert!(
+        !parse(&format!("[{long}]: /u\n\n[{long}]"))
+            .iter()
+            .any(|(e, _)| matches!(e, Event::Start(Tag::Link { .. })))
+    );
+}

@@ -242,14 +242,17 @@ impl<'a, 'b> Inline<'a, 'b> {
                         self.push_text(text_start, i - 1);
                         self.push(Kind::HardBreak { backslash: true }, i - 1, i + 1);
                     } else {
-                        let spaces = text[..i]
+                        // Trailing spaces and tabs are trimmed, but only spaces right before
+                        // the line ending make a hard break.
+                        let blank = text[..i]
                             .iter()
                             .rev()
                             .take_while(|&&b| b == b' ' || b == b'\t')
                             .count();
-                        self.push_text(text_start, i - spaces);
+                        let spaces = text[..i].iter().rev().take_while(|&&b| b == b' ').count();
+                        self.push_text(text_start, i - blank);
                         if spaces >= 2 {
-                            self.push(Kind::HardBreak { backslash: false }, i - spaces, i + 1);
+                            self.push(Kind::HardBreak { backslash: false }, i - blank, i + 1);
                         } else {
                             self.push(Kind::SoftBreak, i, i + 1);
                         }
@@ -466,6 +469,9 @@ impl<'a, 'b> Inline<'a, 'b> {
                             self.nodes[n].end = end;
                             self.nodes[n].next = after;
                             self.nodes[n].child = Some(child);
+                            // A link may not contain another link, autolinks included.
+                            disable(&mut links);
+                            disable(&mut wikilinks);
                             prev = Some(n);
                             cur = after;
                             continue;
@@ -766,9 +772,14 @@ impl<'a, 'b> Inline<'a, 'b> {
                     return None;
                 }
                 let rest = body_start + p + 1;
-                let node = self.skip_to(Some(body), rest)?;
-                self.nodes[node].start = rest;
-                (node, target)
+                // An empty label shows nothing; it has no node of its own to start at.
+                if rest >= body_end {
+                    (None, target)
+                } else {
+                    let node = self.skip_to(Some(body), rest)?;
+                    self.nodes[node].start = rest;
+                    (Some(node), target)
+                }
             }
             None => {
                 let target = String::from_utf8_lossy(text).into_owned();
@@ -783,7 +794,7 @@ impl<'a, 'b> Inline<'a, 'b> {
                     next: None,
                     child: None,
                 });
-                (node, target)
+                (Some(node), target)
             }
         };
         if let Some(p) = prev {
@@ -798,7 +809,7 @@ impl<'a, 'b> Inline<'a, 'b> {
         } else {
             Kind::Link(kind, target, String::new())
         };
-        self.nodes[opener].child = Some(shown_node);
+        self.nodes[opener].child = shown_node;
         let after_second = self.nodes[close].next.and_then(|x| self.nodes[x].next);
         self.nodes[opener].next = after_second;
         self.nodes[opener].end = body_end + 2;
