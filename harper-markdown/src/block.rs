@@ -607,16 +607,23 @@ impl Parser<'_> {
         lines_taken.min(segs.len())
     }
 
-    fn ends_with_blank(&self, block: usize) -> bool {
-        let b = &self.blocks[block];
-        if b.last_line_blank {
-            return true;
-        }
-        match b.kind {
-            Kind::List { .. } | Kind::Item { .. } | Kind::Definition { .. } => self
-                .last_child(block)
-                .is_some_and(|c| self.ends_with_blank(c)),
-            _ => false,
+    /// Whether a block, or the last child of a list, item or definition, down the chain,
+    /// ends with a blank line. Walked with a loop, so nesting depth does not use the stack.
+    fn ends_with_blank(&self, mut block: usize) -> bool {
+        loop {
+            let b = &self.blocks[block];
+            if b.last_line_blank {
+                return true;
+            }
+            match b.kind {
+                Kind::List { .. } | Kind::Item { .. } | Kind::Definition { .. } => {
+                    match self.last_child(block) {
+                        Some(child) => block = child,
+                        None => return false,
+                    }
+                }
+                _ => return false,
+            }
         }
     }
 

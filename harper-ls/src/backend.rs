@@ -535,7 +535,8 @@ impl Backend {
 
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> JsonResult<InitializeResult> {
-        if let Some(root) = params
+        // Set on every attempt, so a cancelled attempt's root does not outlast a retry.
+        let root = params
             .workspace_folders
             .as_ref()
             // We take the first workspace folder
@@ -552,10 +553,9 @@ impl LanguageServer for Backend {
                 #[allow(deprecated)]
                 params.root_path.as_deref().map(PathBuf::from),
             )
-        {
-            // Save the workspace root away for use during the configuration step
-            *self.root.write().await = root;
-        }
+            .unwrap_or_else(|| PathBuf::from("."));
+        // Save the workspace root away for use during the configuration step
+        *self.root.write().await = root;
 
         Ok(InitializeResult {
             server_info: Some(ServerInfo {

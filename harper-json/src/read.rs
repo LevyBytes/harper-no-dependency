@@ -41,17 +41,28 @@ impl<'de> Deserializer<'de> {
 
     /// The line and column of the current position, both counting from 1.
     pub fn line_column(&self) -> (usize, usize) {
-        let before = &self.input[..self.position.min(self.input.len())];
+        self.line_column_at(self.position)
+    }
+
+    fn line_column_at(&self, position: usize) -> (usize, usize) {
+        let position = position.min(self.input.len());
+        let before = &self.input[..position];
         let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
         let line_start = before
             .iter()
             .rposition(|&b| b == b'\n')
             .map_or(0, |i| i + 1);
-        (line, self.position - line_start + 1)
+        (line, position - line_start + 1)
     }
 
     fn error(&self, message: &str) -> Error {
-        let (line, column) = self.line_column();
+        self.error_at(self.position, message)
+    }
+
+    /// An error at an earlier position; finding its line and column scans the input, so it is
+    /// made only once something has failed.
+    fn error_at(&self, position: usize, message: &str) -> Error {
+        let (line, column) = self.line_column_at(position);
         Error::at(message, line, column)
     }
 
@@ -425,7 +436,16 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de> {
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.parse_float(visitor)
+        // Parsed straight to f32, since rounding to f64 first can round the result twice.
+        if !matches!(self.next_significant()?, b'-' | b'0'..=b'9') {
+            return de::Deserializer::deserialize_any(self, visitor);
+        }
+        let (text, _) = self.scan_number()?;
+        let value: f32 = text.parse().map_err(|_| self.error("invalid number"))?;
+        if !value.is_finite() {
+            return Err(self.error("number out of range"));
+        }
+        visitor.visit_f32(value)
     }
 
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
@@ -506,9 +526,11 @@ struct Key<'a, 'de> {
 }
 
 impl<'de> Key<'_, 'de> {
-    fn text(self) -> Result<(Text<'de>, Error)> {
-        let error = self.de.error("invalid key");
-        Ok((self.de.parse_string()?, error))
+    /// The key's text and where it starts.
+    fn text(&mut self) -> Result<(Text<'de>, usize)> {
+        self.de.skip_whitespace();
+        let start = self.de.position;
+        Ok((self.de.parse_string()?, start))
     }
 }
 
@@ -522,8 +544,11 @@ fn text_str<'a>(text: &'a Text<'_>) -> &'a str {
 macro_rules! key_number {
     ($($method:ident => $visit:ident : $t:ty),* $(,)?) => {$(
         fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-            let (text, error) = self.text()?;
-            let value: $t = text_str(&text).parse().map_err(|_| error)?;
+            let mut key = self;
+            let (text, start) = key.text()?;
+            let value: $t = text_str(&text)
+                .parse()
+                .map_err(|_| key.de.error_at(start, "invalid key"))?;
             visitor.$visit(value)
         }
     )*};

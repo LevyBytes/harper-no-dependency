@@ -227,19 +227,13 @@ impl<'a> Emitter<'a, '_> {
         let open = |out: &mut Vec<(Event<'a>, Range<usize>)>,
                     stack: &mut Vec<Step<'a>>,
                     tag: Option<Tag<'a>>,
-                    children: &mut dyn Iterator<Item = usize>,
+                    children: &mut dyn DoubleEndedIterator<Item = usize>,
                     child_tight: bool| {
             if let Some(tag) = tag {
                 out.push((Event::Start(tag.clone()), range.clone()));
                 stack.push(Step::Exit(Event::End(tag), range.clone()));
             }
-            let children: Vec<usize> = children.collect();
-            stack.extend(
-                children
-                    .into_iter()
-                    .rev()
-                    .map(|child| Step::Enter(child, child_tight)),
-            );
+            stack.extend(children.rev().map(|child| Step::Enter(child, child_tight)));
         };
         let all = || b.children.iter().copied();
         match &b.kind {
@@ -351,9 +345,11 @@ impl<'a> Emitter<'a, '_> {
                                         let from = out.len();
                                         self.inline(&[seg], out);
                                         // A pipe escaped to stay in its cell is a plain pipe,
-                                        // in code spans too.
+                                        // in code spans and math too.
                                         for (event, _) in &mut out[from..] {
-                                            if let Event::Code(text) = event
+                                            if let Event::Code(text)
+                                            | Event::InlineMath(text)
+                                            | Event::DisplayMath(text) = event
                                                 && text.contains("\\|")
                                             {
                                                 *text = Cow::Owned(text.replace("\\|", "|"));

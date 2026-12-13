@@ -12,6 +12,17 @@ export const maxWeirpackFileBytes = 64 * 1024 * 1024;
 export const maxWeirpackTotalBytes = 256 * 1024 * 1024;
 export const maxWeirpackFiles = 65534;
 
+/** Whether Harper's reader decodes this file, and so charges it to the size limits; it skips
+ * any other file. */
+function isReadByHarper(name: string): boolean {
+	return (
+		name === manifestFilename ||
+		name.endsWith('.weir') ||
+		name === 'dictionary.dict' ||
+		name === 'annotations.json'
+	);
+}
+
 /** Convert a Weirpack file system into a real Weirpack binary by compressing and serializing them into a byte array.
  *
  * For clarity on what a Weirpack is, read [the Weir documentation.](https://writewithharper.com/docs/weir#Weirpacks) */
@@ -27,6 +38,10 @@ export function packWeirpackFiles(files: Map<string, string>): Uint8Array {
 	let total = 0;
 	for (const [name, content] of files.entries()) {
 		const bytes = strToU8(content);
+		entries[name] = bytes;
+		if (!isReadByHarper(name)) {
+			continue;
+		}
 		if (bytes.length > maxWeirpackFileBytes) {
 			throw new Error(`${name} is larger than ${maxWeirpackFileBytes / 1024 / 1024} MiB`);
 		}
@@ -36,7 +51,6 @@ export function packWeirpackFiles(files: Map<string, string>): Uint8Array {
 				`The Weirpack's files are larger than ${maxWeirpackTotalBytes / 1024 / 1024} MiB together`,
 			);
 		}
-		entries[name] = bytes;
 	}
 
 	return zipSync(entries, { level: 6 });

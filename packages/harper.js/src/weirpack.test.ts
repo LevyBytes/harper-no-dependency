@@ -39,6 +39,14 @@ describe('weirpack helpers', () => {
 		expect(() => packWeirpackFiles(files)).toThrow('dictionary.dict is larger than 64 MiB');
 	});
 
+	test('packWeirpackFiles does not charge files Harper skips', () => {
+		const files = new Map([
+			['manifest.json', '{}'],
+			['notes.txt', 'a'.repeat(maxWeirpackFileBytes + 1)],
+		]);
+		expect(() => packWeirpackFiles(files)).not.toThrow();
+	});
+
 	test('unpackWeirpackBytes requires a manifest.json file', () => {
 		const bytes = zipSync({
 			'Rule.weir': strToU8('expr main test'),

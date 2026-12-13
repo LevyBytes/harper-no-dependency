@@ -320,3 +320,18 @@ fn io_errors_keep_their_kind() {
     let syntax: std::io::Error = from_str::<Value>("{").unwrap_err().into();
     assert_eq!(syntax.kind(), std::io::ErrorKind::InvalidData);
 }
+
+#[test]
+fn f32_is_parsed_directly() {
+    // Just above the midpoint between 1 and the next f32: rounded to f64 first, it lands on
+    // the midpoint and then ties to 1, while the nearest f32 is the one above.
+    let text = "1.000000059604644776257986737988403547205962240695953369140625";
+    assert_eq!(from_str::<f32>(text).unwrap(), f32::from_bits(0x3f80_0001));
+    assert!(from_str::<f32>("1e39").is_err());
+}
+
+#[test]
+fn invalid_keys_report_where_they_start() {
+    let error = from_str::<HashMap<u8, bool>>("{\n  \"300\": true}").unwrap_err();
+    assert_eq!((error.line(), error.column()), (2, 3));
+}

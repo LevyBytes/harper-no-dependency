@@ -265,3 +265,21 @@ fn padded_table_cells_are_limited() {
         .count();
     assert_eq!(rows, (1 << 18) / (columns - 1));
 }
+
+#[test]
+fn escaped_pipes_in_table_math() {
+    let math: Vec<String> = parse("| $a\\|b$ |\n|---|\n")
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::InlineMath(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(math, ["a|b"]);
+}
+
+#[test]
+fn deep_lists_do_not_exhaust_the_stack() {
+    let source = format!("{}x\n\n- y\n", "- ".repeat(100_000));
+    assert_eq!(parse(&source).len(), 400_006);
+}

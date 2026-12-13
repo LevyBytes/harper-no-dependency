@@ -6,8 +6,8 @@ description: Find the parts of writewithharper.com that come from the Harper rep
 # Website
 
 [writewithharper.com](https://writewithharper.com) is a WordPress site. Its theme and plugins are not in this repository.
-What the site takes from this repository is the documentation, the editor and Weir Studio.
-It takes each of them from a published release, so a change merged into `master` appears on the site with the next release.
+What the site takes from Harper's repository is the documentation, the editor and Weir Studio.
+It takes each of them from a published release of Harper (`Automattic/harper`); this repository publishes nothing to the site, so a change merged here does not appear on it.
 
 Make sure you read the [introduction to contributing](./introduction.md) and [committing](./committing.md) guides before opening a pull request.
 
@@ -33,7 +33,7 @@ The Harper documentation (available on this site) is in the `docs` folder at the
 Each page is one Markdown file: `docs/integrations/obsidian.md` is published at `/docs/integrations/obsidian`.
 
 The website shows the docs as they are in the latest release, so that they describe the version people have installed.
-A change to `docs` on `master` therefore appears on the website with the next release.
+A change to `docs` in this repository does not reach the website.
 Adding a file adds a page, and deleting a file removes its page.
 
 The docs are plain Markdown, as on GitHub, with no HTML and no Svelte.
