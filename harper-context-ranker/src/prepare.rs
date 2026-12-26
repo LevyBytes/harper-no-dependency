@@ -283,7 +283,7 @@ pub fn prepare(
     }
 
     let words = build_vocabulary(&tasks, speller, vocab_size, seed)?;
-    fs::write(output.join("vocab.json"), serde_json::to_vec(&words)?)?;
+    fs::write(output.join("vocab.json"), harper_json::to_vec(&words)?)?;
     eprintln!("vocabulary has {} words", words.len());
 
     let vocab = word_ids(&words);
@@ -301,7 +301,7 @@ pub fn prepare(
         Ok::<(), io::Error>(())
     })?;
 
-    let summary = serde_json::json!({
+    let summary = harper_json::json!({
         "scale": scale,
         "seed": seed,
         "documents": stats.documents.load(Ordering::Relaxed),
@@ -314,7 +314,7 @@ pub fn prepare(
     });
     fs::write(
         output.join("prepare-stats.json"),
-        serde_json::to_vec_pretty(&summary)?,
+        harper_json::to_vec_pretty(&summary)?,
     )?;
     println!("{summary}");
 
@@ -323,11 +323,10 @@ pub fn prepare(
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File};
-    use std::io::Write;
+    use std::fs;
     use std::path::Path;
 
-    use flate2::{Compression, write::GzEncoder};
+    use harper_deflate::{Level, gzip};
     use hashbrown::HashSet;
 
     use super::{SentenceWord, Speller, prepare};
@@ -457,17 +456,17 @@ mod tests {
             let subset_dir = dir.join(subset);
             fs::create_dir_all(&subset_dir).unwrap();
 
-            let file = File::create(subset_dir.join(file_name(subset))).unwrap();
-            let mut gz = GzEncoder::new(file, Compression::default());
+            let mut lines = String::new();
             for (i, text) in texts.iter().enumerate() {
-                let line = serde_json::json!({
+                let line = harper_json::json!({
                     "id": format!("{subset}-{i}"),
                     "text": text,
                     "metadata": { "license": "Public Domain", "year": "2010" },
                 });
-                writeln!(gz, "{line}").unwrap();
+                lines += &format!("{line}\n");
             }
-            gz.finish().unwrap();
+            let path = subset_dir.join(file_name(subset));
+            fs::write(path, gzip(lines.as_bytes(), Level::Fast)).unwrap();
         }
     }
 
@@ -502,12 +501,12 @@ mod tests {
     struct Prepared {
         words: Vec<String>,
         examples: Vec<RankerExample>,
-        stats: serde_json::Value,
+        stats: harper_json::Value,
     }
 
     fn prepare_texts(texts: &[&str], speller: &FakeSpeller) -> Prepared {
-        let corpus = tempfile::tempdir().unwrap();
-        let output = tempfile::tempdir().unwrap();
+        let corpus = harper_tempdir::tempdir().unwrap();
+        let output = harper_tempdir::tempdir().unwrap();
         write_corpus(corpus.path(), texts, unique_name);
 
         prepare(corpus.path(), output.path(), speller, 1e9, 500, 1).unwrap();
@@ -518,7 +517,7 @@ mod tests {
                 .iter()
                 .flat_map(|split| read_examples(output.path().join(split.dir_name())).unwrap())
                 .collect(),
-            stats: serde_json::from_slice(
+            stats: harper_json::from_slice(
                 &fs::read(output.path().join("prepare-stats.json")).unwrap(),
             )
             .unwrap(),
@@ -531,9 +530,9 @@ mod tests {
 
     #[test]
     fn prepare_writes_the_same_examples_every_time() {
-        let corpus = tempfile::tempdir().unwrap();
-        let first = tempfile::tempdir().unwrap();
-        let second = tempfile::tempdir().unwrap();
+        let corpus = harper_tempdir::tempdir().unwrap();
+        let first = harper_tempdir::tempdir().unwrap();
+        let second = harper_tempdir::tempdir().unwrap();
         let speller = FakeSpeller::new(&TEXTS);
         write_corpus(corpus.path(), &TEXTS, unique_name);
 
@@ -627,8 +626,8 @@ mod tests {
 
     #[test]
     fn files_that_would_share_a_shard_are_an_error() {
-        let corpus = tempfile::tempdir().unwrap();
-        let output = tempfile::tempdir().unwrap();
+        let corpus = harper_tempdir::tempdir().unwrap();
+        let output = harper_tempdir::tempdir().unwrap();
         write_corpus(corpus.path(), &TEXTS, |_| "part-0.json.gz".to_string());
 
         let speller = FakeSpeller::new(&TEXTS);
@@ -637,8 +636,8 @@ mod tests {
 
     #[test]
     fn a_missing_corpus_is_an_error() {
-        let corpus = tempfile::tempdir().unwrap();
-        let output = tempfile::tempdir().unwrap();
+        let corpus = harper_tempdir::tempdir().unwrap();
+        let output = harper_tempdir::tempdir().unwrap();
 
         let speller = FakeSpeller::new(&TEXTS);
         assert!(prepare(corpus.path(), output.path(), &speller, 1.0, 500, 1).is_err());

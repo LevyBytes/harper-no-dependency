@@ -1,4 +1,4 @@
-use lru::LruCache;
+use harper_collections::LruCache;
 use std::hash::Hash;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;

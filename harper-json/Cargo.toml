@@ -1,0 +1,13 @@
+[package]
+name = "harper-json"
+version = "3.4.0"
+edition = "2024"
+description = "JSON reading and writing through serde for Harper, without serde_json."
+license = "Apache-2.0"
+repository = "https://github.com/LevyBytes/harper-no-dependency"
+
+[dependencies]
+serde = "1.0.228"
+
+[dev-dependencies]
+serde = { version = "1.0.228", features = ["derive"] }

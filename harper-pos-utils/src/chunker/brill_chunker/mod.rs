@@ -56,7 +56,7 @@ impl Chunker for BrillChunker {
 }
 
 #[cfg(feature = "training")]
-type CandidateArgs = (Vec<String>, Vec<Option<UPOS>>, Vec<bool>);
+use crate::chunker::np_extraction::FlaggedWords;
 
 #[cfg(feature = "training")]
 impl BrillChunker {
@@ -108,8 +108,9 @@ impl BrillChunker {
     /// How many to select is given by the `candidate_selection_chance`. A higher chance means a
     /// longer training time.
     fn epoch(&mut self, training_files: &[impl AsRef<Path>], candidate_selection_chance: f32) {
+        use crate::chunker::np_extraction::flag_noun_phrases;
         use crate::conllu_utils::iter_sentences_in_conllu;
-        use rs_conllu::Sentence;
+        use crate::random::Random;
         use std::time::Instant;
 
         assert!((0.0..=1.0).contains(&candidate_selection_chance));
@@ -117,52 +118,11 @@ impl BrillChunker {
         let mut total_tokens = 0;
         let mut error_counter = 0;
 
-        let sentences: Vec<Sentence> = training_files
+        let sentences_flagged: Vec<FlaggedWords> = training_files
             .iter()
             .flat_map(iter_sentences_in_conllu)
+            .map(|sent| flag_noun_phrases(&sent))
             .collect();
-        let mut sentences_flagged: Vec<CandidateArgs> = Vec::new();
-
-        for sent in &sentences {
-            use hashbrown::HashSet;
-
-            use crate::chunker::np_extraction::locate_noun_phrases_in_sent;
-
-            let mut toks: Vec<String> = Vec::new();
-            let mut tags = Vec::new();
-
-            for token in &sent.tokens {
-                let form = token.form.clone();
-                if let Some(last) = toks.last_mut() {
-                    match form.as_str() {
-                        "sn't" | "n't" | "'ll" | "'ve" | "'re" | "'d" | "'m" | "'s" => {
-                            last.push_str(&form);
-                            continue;
-                        }
-                        _ => {}
-                    }
-                }
-                toks.push(form);
-                tags.push(token.upos.and_then(UPOS::from_conllu));
-            }
-
-            let actual = locate_noun_phrases_in_sent(sent);
-            let actual_flat = actual.into_iter().fold(HashSet::new(), |mut a, b| {
-                a.extend(b.into_iter());
-                a
-            });
-
-            let mut actual_seq = Vec::new();
-
-            for el in actual_flat {
-                if el >= actual_seq.len() {
-                    actual_seq.resize(el + 1, false);
-                }
-                actual_seq[el] = true;
-            }
-
-            sentences_flagged.push((toks, tags, actual_seq));
-        }
 
         let mut relevant_words = WordCounter::default();
 
@@ -191,13 +151,10 @@ impl BrillChunker {
         }
 
         let all_candidates = Patch::generate_candidate_patches(&relevant_words);
-        let mut pruned_candidates: Vec<Patch> = rand::seq::IndexedRandom::sample(
-            all_candidates.as_slice(),
-            &mut rand::rng(),
+        let mut pruned_candidates: Vec<Patch> = Random::unseeded().sample(
+            &all_candidates,
             (all_candidates.len() as f32 * candidate_selection_chance) as usize,
-        )
-        .cloned()
-        .collect();
+        );
 
         let start = Instant::now();
 
@@ -235,7 +192,7 @@ impl BrillChunker {
     fn score_candidate(
         &self,
         candidate: Patch,
-        sentences_flagged: &[CandidateArgs],
+        sentences_flagged: &[FlaggedWords],
         base_flags: &[Vec<bool>],
     ) -> usize {
         let mut tagger = BrillChunker::new(UPOSFreqDict::default());
@@ -271,5 +228,55 @@ impl BrillChunker {
         }
 
         chunker
+    }
+}
+
+#[cfg(all(test, feature = "training"))]
+mod tests {
+    use harper_tempdir::tempdir;
+
+    use super::BrillChunker;
+    use crate::{Chunker, UPOS};
+
+    /// Numerals are more often outside a noun phrase than in one. Spaces stand for the tabs of
+    /// the format.
+    const TREEBANK: &str = "\
+1 Two two NUM _ _ 2 nummod _ _
+2 cats cat NOUN _ _ 3 nsubj _ _
+3 sleep sleep VERB _ _ 0 root _ _
+4 . . PUNCT _ _ 3 punct _ _
+
+1 I I PRON _ _ 2 nsubj _ _
+2 saw see VERB _ _ 0 root _ _
+3 two two NUM _ _ 2 obj _ _
+4 . . PUNCT _ _ 2 punct _ _
+
+1 She she PRON _ _ 2 nsubj _ _
+2 has have VERB _ _ 0 root _ _
+3 three three NUM _ _ 2 obj _ _
+4 . . PUNCT _ _ 2 punct _ _
+";
+
+    #[test]
+    fn training_corrects_a_noun_phrase() {
+        use UPOS::{NOUN, NUM, PUNCT, VERB};
+
+        let folder = tempdir().unwrap();
+        let treebank = folder.path().join("treebank.conllu");
+        std::fs::write(&treebank, TREEBANK.replace(' ', "\t")).unwrap();
+        let sentence = ["Two", "cats", "sleep", "."].map(str::to_owned);
+        let tags = [Some(NUM), Some(NOUN), Some(VERB), Some(PUNCT)];
+
+        let untrained = BrillChunker::train(&[&treebank], 0, 1.0);
+        assert_eq!(
+            untrained.chunk_sentence(&sentence, &tags),
+            [false, true, false, false]
+        );
+
+        let trained = BrillChunker::train(&[&treebank], 1, 1.0);
+        assert_eq!(
+            trained.chunk_sentence(&sentence, &tags),
+            [true, true, false, false]
+        );
     }
 }

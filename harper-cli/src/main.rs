@@ -27,7 +27,7 @@ use harper_core::{
     weir::WeirLinter,
 };
 #[cfg(feature = "training")]
-use harper_pos_utils::{BrillChunker, BrillTagger, BurnChunkerCpu};
+use harper_pos_utils::{BrillChunker, BrillTagger, NeuralChunker};
 use harper_stats::Stats;
 
 mod annotate;
@@ -181,7 +181,7 @@ enum Args {
         datasets: Vec<PathBuf>,
     },
     #[cfg(feature = "training")]
-    TrainBurnChunker {
+    TrainNeuralChunker {
         #[arg(short, long)]
         lr: f64,
         // The number of embedding dimensions
@@ -650,7 +650,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         #[cfg(feature = "training")]
-        Args::TrainBurnChunker {
+        Args::TrainNeuralChunker {
             datasets,
             test_file,
             epochs,
@@ -660,7 +660,7 @@ fn main() -> anyhow::Result<()> {
             dim: embed_dim,
         } => {
             let chunker =
-                BurnChunkerCpu::train_cpu(&datasets, &test_file, embed_dim, dropout, epochs, lr);
+                NeuralChunker::train(&datasets, &test_file, embed_dim, dropout, epochs, lr)?;
             chunker.save_to(output);
 
             Ok(())
