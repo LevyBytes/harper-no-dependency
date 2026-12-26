@@ -64,7 +64,7 @@ impl FreqDictBuilder {
 
         for sent in iter_sentences_in_conllu(path) {
             for token in sent.tokens {
-                if let Some(upos) = token.upos.and_then(UPOS::from_conllu) {
+                if let Some(upos) = token.upos {
                     self.inc(&token.form, &upos)
                 }
             }

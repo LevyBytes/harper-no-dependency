@@ -1,8 +1,7 @@
 use std::path::Path;
 use std::{borrow::Cow, io::Read, path::PathBuf};
 
-use enum_dispatch::enum_dispatch;
-use strum_macros::EnumTryAs;
+use harper_error::bail;
 
 use harper_asciidoc::AsciidocParser;
 use harper_comments::CommentParser;
@@ -21,7 +20,6 @@ use super::InputTrait;
 
 /// An input of a single source. This would not include a directory for instance, which may have
 /// multiple (file) sources.
-#[enum_dispatch]
 pub(crate) trait SingleInputTrait: InputTrait {
     /// Loads the contained file/string into a conventional format. Returns a `Result` containing
     /// a tuple of a `Document` and its corresponding source text as a string.
@@ -29,7 +27,7 @@ pub(crate) trait SingleInputTrait: InputTrait {
         &self,
         markdown_options: MarkdownOptions,
         dictionary: &dyn Dictionary,
-    ) -> anyhow::Result<(Document, Cow<'_, str>)> {
+    ) -> harper_error::Result<(Document, Cow<'_, str>)> {
         self.load_with_parser(&self.get_parser(markdown_options), dictionary)
     }
 
@@ -40,7 +38,7 @@ pub(crate) trait SingleInputTrait: InputTrait {
         &self,
         parser: &dyn Parser,
         dictionary: &dyn Dictionary,
-    ) -> anyhow::Result<(Document, Cow<'_, str>)> {
+    ) -> harper_error::Result<(Document, Cow<'_, str>)> {
         let text = self.get_content()?;
         Ok((Document::new(&text, &parser, &dictionary), text))
     }
@@ -51,11 +49,10 @@ pub(crate) trait SingleInputTrait: InputTrait {
     }
 
     /// Get/load the raw content of this input.
-    fn get_content(&self) -> anyhow::Result<Cow<'_, str>>;
+    fn get_content(&self) -> harper_error::Result<Cow<'_, str>>;
 }
 
-#[derive(Clone, EnumTryAs)]
-#[enum_dispatch(SingleInputTrait, InputTrait)]
+#[derive(Clone)]
 pub(crate) enum SingleInput {
     /// Read from a file.
     File(FileInput),
@@ -64,7 +61,63 @@ pub(crate) enum SingleInput {
     /// Read from standard input.
     Stdin(StdinInput),
 }
+impl SingleInputTrait for SingleInput {
+    fn load(
+        &self,
+        markdown_options: MarkdownOptions,
+        dictionary: &dyn Dictionary,
+    ) -> harper_error::Result<(Document, Cow<'_, str>)> {
+        self.inner().load(markdown_options, dictionary)
+    }
+
+    fn load_with_parser(
+        &self,
+        parser: &dyn Parser,
+        dictionary: &dyn Dictionary,
+    ) -> harper_error::Result<(Document, Cow<'_, str>)> {
+        self.inner().load_with_parser(parser, dictionary)
+    }
+
+    fn get_parser(&self, markdown_options: MarkdownOptions) -> Box<dyn Parser> {
+        self.inner().get_parser(markdown_options)
+    }
+
+    fn get_content(&self) -> harper_error::Result<Cow<'_, str>> {
+        self.inner().get_content()
+    }
+}
+impl InputTrait for SingleInput {
+    fn get_identifier(&self) -> Cow<'_, str> {
+        self.inner().get_identifier()
+    }
+}
+impl From<FileInput> for SingleInput {
+    fn from(input: FileInput) -> Self {
+        Self::File(input)
+    }
+}
+impl From<StdinInput> for SingleInput {
+    fn from(input: StdinInput) -> Self {
+        Self::Stdin(input)
+    }
+}
 impl SingleInput {
+    /// The input of whichever kind.
+    fn inner(&self) -> &dyn SingleInputTrait {
+        match self {
+            Self::File(input) => input,
+            Self::Text(input) => input,
+            Self::Stdin(input) => input,
+        }
+    }
+
+    pub(crate) fn as_file(&self) -> Option<&FileInput> {
+        match self {
+            Self::File(input) => Some(input),
+            _ => None,
+        }
+    }
+
     /// Parse a string into a [`SingleInput`], trying to automatically detect the input
     /// type based on its contents.
     ///
@@ -106,12 +159,12 @@ impl FileInput {
 
     /// Try to create a `FileInput` from the given path. If the path does not point to a valid
     /// file, this will fail.
-    pub(crate) fn try_from_path(path: &Path) -> anyhow::Result<Self> {
+    pub(crate) fn try_from_path(path: &Path) -> harper_error::Result<Self> {
         let metadata = std::fs::metadata(path);
         if metadata?.is_file() {
             Ok(Self::from_path_unchecked(path))
         } else {
-            anyhow::bail!(
+            bail!(
                 "Failed to parse '{}' as {}",
                 path.to_string_lossy(),
                 std::any::type_name::<Self>()
@@ -129,7 +182,7 @@ impl FileInput {
 }
 impl SingleInputTrait for FileInput {
     /// Read content from the file.
-    fn get_content(&self) -> anyhow::Result<Cow<'_, str>> {
+    fn get_content(&self) -> harper_error::Result<Cow<'_, str>> {
         Ok(std::fs::read_to_string(&self.path)?.into())
     }
 
@@ -181,7 +234,7 @@ pub(crate) struct TextInput {
     text: String,
 }
 impl SingleInputTrait for TextInput {
-    fn get_content(&self) -> anyhow::Result<Cow<'_, str>> {
+    fn get_content(&self) -> harper_error::Result<Cow<'_, str>> {
         Ok(Cow::from(&self.text))
     }
 }
@@ -195,7 +248,7 @@ impl InputTrait for TextInput {
 #[derive(Clone)]
 pub(crate) struct StdinInput;
 impl SingleInputTrait for StdinInput {
-    fn get_content(&self) -> anyhow::Result<Cow<'_, str>> {
+    fn get_content(&self) -> harper_error::Result<Cow<'_, str>> {
         let mut buf = String::new();
         std::io::stdin().lock().read_to_string(&mut buf)?;
         Ok(Cow::from(buf))

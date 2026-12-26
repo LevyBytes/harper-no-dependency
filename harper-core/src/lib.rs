@@ -23,6 +23,8 @@ mod number;
 mod offsets;
 pub mod parsers;
 pub mod patterns;
+#[cfg(test)]
+mod property;
 mod punctuation;
 mod regular_nouns;
 mod render_markdown;
@@ -57,7 +59,7 @@ pub use irregular_nouns::IrregularNouns;
 pub use irregular_verbs::IrregularVerbs;
 use linting::Lint;
 pub use mask::{Mask, Masker, RegexMasker};
-pub use number::{Number, OrdinalSuffix};
+pub use number::{Number, OrderedFloat, OrdinalSuffix};
 pub use punctuation::{Punctuation, Quote};
 pub use regular_nouns::{get_plurals, get_singulars};
 pub use span::Span;
@@ -206,9 +208,9 @@ mod tests {
     use std::hash::{Hash, Hasher};
 
     use itertools::Itertools;
-    use quickcheck_macros::quickcheck;
 
     use crate::linting::{Lint, create_test_pool};
+    use crate::property::{Random, check};
     use crate::remove_overlaps_map;
     use crate::spell::FstDictionary;
     use crate::{
@@ -278,30 +280,32 @@ mod tests {
         assert_eq!(lints.len(), 1);
     }
 
-    #[quickcheck]
-    fn overlap_removals_have_equivalent_behavior(s: String) {
-        let doc = Document::new_plain_english_curated(&s);
-        let linter = test_linter();
-
-        let mut lint_map = linter.run_with_inner(|l| l.organized_lints(&doc));
-        let mut lint_flat: Vec<_> = lint_map.values().flatten().cloned().collect();
-
-        remove_overlaps_map(&mut lint_map);
-        remove_overlaps(&mut lint_flat);
-
-        let post_removal_flat: Vec<_> = lint_map.values().flatten().cloned().collect();
-
+    #[test]
+    fn overlap_removals_have_equivalent_behavior() {
         fn hash_lint(lint: &Lint) -> u64 {
             let mut hasher = DefaultHasher::new();
             lint.hash(&mut hasher);
             hasher.finish()
         }
 
-        // We want to ignore ordering, so let us hash these first and sort them.
-        let lint_flat_hashes: Vec<_> = lint_flat.iter().map(hash_lint).sorted().collect();
-        let post_removal_flat_hashes: Vec<_> =
-            post_removal_flat.iter().map(hash_lint).sorted().collect();
+        check(Random::text, |text| {
+            let doc = Document::new_plain_english_curated(text);
+            let linter = test_linter();
 
-        assert_eq!(post_removal_flat_hashes, lint_flat_hashes);
+            let mut lint_map = linter.run_with_inner(|l| l.organized_lints(&doc));
+            let mut lint_flat: Vec<_> = lint_map.values().flatten().cloned().collect();
+
+            remove_overlaps_map(&mut lint_map);
+            remove_overlaps(&mut lint_flat);
+
+            let post_removal_flat: Vec<_> = lint_map.values().flatten().cloned().collect();
+
+            // We want to ignore ordering, so let us hash these first and sort them.
+            let lint_flat_hashes: Vec<_> = lint_flat.iter().map(hash_lint).sorted().collect();
+            let post_removal_flat_hashes: Vec<_> =
+                post_removal_flat.iter().map(hash_lint).sorted().collect();
+
+            assert_eq!(post_removal_flat_hashes, lint_flat_hashes);
+        });
     }
 }

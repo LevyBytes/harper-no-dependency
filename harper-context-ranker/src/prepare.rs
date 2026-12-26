@@ -323,11 +323,10 @@ pub fn prepare(
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File};
-    use std::io::Write;
+    use std::fs;
     use std::path::Path;
 
-    use flate2::{Compression, write::GzEncoder};
+    use harper_deflate::{Level, gzip};
     use hashbrown::HashSet;
 
     use super::{SentenceWord, Speller, prepare};
@@ -457,17 +456,17 @@ mod tests {
             let subset_dir = dir.join(subset);
             fs::create_dir_all(&subset_dir).unwrap();
 
-            let file = File::create(subset_dir.join(file_name(subset))).unwrap();
-            let mut gz = GzEncoder::new(file, Compression::default());
+            let mut lines = String::new();
             for (i, text) in texts.iter().enumerate() {
                 let line = harper_json::json!({
                     "id": format!("{subset}-{i}"),
                     "text": text,
                     "metadata": { "license": "Public Domain", "year": "2010" },
                 });
-                writeln!(gz, "{line}").unwrap();
+                lines += &format!("{line}\n");
             }
-            gz.finish().unwrap();
+            let path = subset_dir.join(file_name(subset));
+            fs::write(path, gzip(lines.as_bytes(), Level::Fast)).unwrap();
         }
     }
 

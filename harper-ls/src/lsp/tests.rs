@@ -8,6 +8,8 @@ use tokio::io::{
 use super::jsonrpc::Result;
 use super::types::*;
 use super::{Client, LanguageServer, serve};
+use crate::backend::Backend;
+use crate::config::Config;
 
 /// A server that answers simply, to exercise the protocol around it.
 struct Probe {
@@ -116,10 +118,16 @@ impl Peer {
 }
 
 fn start() -> (Peer, tokio::task::JoinHandle<()>) {
+    start_with(|client| Probe { client })
+}
+
+fn start_with<S: LanguageServer>(
+    build: impl FnOnce(Client) -> S + Send + 'static,
+) -> (Peer, tokio::task::JoinHandle<()>) {
     let (client_side, server_side) = tokio::io::duplex(1 << 16);
     let (server_read, server_write) = tokio::io::split(server_side);
     let (client_read, client_write) = tokio::io::split(client_side);
-    let served = tokio::spawn(serve(server_read, server_write, |client| Probe { client }));
+    let served = tokio::spawn(serve(server_read, server_write, build));
     let peer = Peer {
         writer: client_write,
         reader: BufReader::new(client_read),
@@ -410,4 +418,38 @@ fn wire_shapes() {
     let event: FileEvent =
         harper_json::from_value(json!({"uri": "file:///a.md", "type": 3})).unwrap();
     assert_eq!(event.typ, FileChangeType::DELETED);
+}
+
+/// A request whose handler panics gets no answer at all.
+#[tokio::test]
+async fn commands_with_bad_arguments_are_answered() {
+    let (mut peer, _) = start_with(|client| Backend::new(client, Config::default()));
+    let response = peer.request(1, "initialize", json!({})).await;
+    assert_eq!(response["result"]["serverInfo"]["name"], "harper-ls");
+
+    let mut id = 1;
+    for command in [
+        "HarperAddToUserDict",
+        "HarperAddToWSDict",
+        "HarperAddToFileDict",
+    ] {
+        for arguments in [
+            json!([5]),
+            json!(["word", 5]),
+            json!(["word", "no address"]),
+        ] {
+            id += 1;
+            let params = json!({"command": command, "arguments": arguments});
+            let response = tokio::time::timeout(
+                Duration::from_secs(5),
+                peer.request(id, "workspace/executeCommand", params),
+            )
+            .await
+            .expect("the command is answered");
+
+            assert_eq!(response["id"], id);
+            assert_eq!(response["result"], Value::Null);
+            assert!(response.get("error").is_none());
+        }
+    }
 }

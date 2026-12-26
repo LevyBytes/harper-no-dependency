@@ -3,9 +3,38 @@
 use std::collections::VecDeque;
 
 use hashbrown::HashSet;
-use rs_conllu::{Sentence, Token, TokenID, UPOS};
 
-pub fn locate_noun_phrases_in_sent(sent: &Sentence) -> Vec<HashSet<usize>> {
+use crate::UPOS;
+use crate::conllu_utils::{Sentence, Token};
+
+/// The words of a sentence as Harper reads them, their parts of speech, and whether each is part of a
+/// noun phrase.
+pub type FlaggedWords = (Vec<String>, Vec<Option<UPOS>>, Vec<bool>);
+
+pub fn flag_noun_phrases(sent: &Sentence) -> FlaggedWords {
+    let flags = flag_tokens(sent);
+    let mut flagged = FlaggedWords::default();
+
+    for word in sent.words() {
+        flagged.0.push(word.form);
+        flagged.1.push(word.upos);
+        flagged.2.push(flags[word.parts].contains(&true));
+    }
+
+    flagged
+}
+
+/// Whether each of the sentence's tokens is part of a noun phrase.
+pub fn flag_tokens(sent: &Sentence) -> Vec<bool> {
+    let mut flags = vec![false; sent.tokens.len()];
+    for index in locate_noun_phrases_in_sent(sent).into_iter().flatten() {
+        flags[index] = true;
+    }
+
+    flags
+}
+
+fn locate_noun_phrases_in_sent(sent: &Sentence) -> Vec<HashSet<usize>> {
     let mut found_noun_phrases = Vec::new();
 
     for (i, token) in sent.tokens.iter().enumerate() {
@@ -72,28 +101,12 @@ fn is_root_upos(upos: UPOS) -> bool {
 }
 
 /// Get the indices of the children of a given node.
-fn get_children(sent: &Sentence, of_node: usize) -> Vec<usize> {
-    let mut children = Vec::new();
-
-    for (index, token) in sent.tokens.iter().enumerate() {
-        if index == of_node {
-            continue;
-        }
-
-        if let Some(head) = token.head {
-            let is_child = match head {
-                TokenID::Single(i) => i != 0 && i - 1 == of_node,
-                TokenID::Range(start, end) => (start - 1..end - 1).contains(&of_node),
-                TokenID::Empty(_, _) => false,
-            };
-
-            if is_child {
-                children.push(index)
-            }
-        }
-    }
-
-    children
+fn get_children(sent: &Sentence, of_node: usize) -> impl Iterator<Item = usize> {
+    sent.tokens
+        .iter()
+        .enumerate()
+        .filter(move |(_, token)| token.head == Some(of_node + 1))
+        .map(|(index, _)| index)
 }
 
 fn is_noun_phrase_constituent(token: &Token) -> bool {
@@ -105,4 +118,37 @@ fn is_noun_phrase_constituent(token: &Token) -> bool {
         deprel.as_str(),
         "det" | "amod" | "nummod" | "compound" | "fixed" | "flat" | "acl" | "aux:pass"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flag_noun_phrases, flag_tokens};
+    use crate::UPOS::{ADJ, AUX, NOUN, PRON, PUNCT, VERB};
+    use crate::conllu_utils::tests::read_spaced;
+
+    #[test]
+    fn flags_the_words_of_noun_phrases() {
+        let sentences = read_spaced(
+            "1 They they PRON _ _ 4 nsubj _ _\n\
+             2-3 don't _ _ _ _ _ _ _ _\n\
+             2 do do AUX _ _ 4 aux _ _\n\
+             3 n't not PART _ _ 4 advmod _ _\n\
+             4 like like VERB _ _ 0 root _ _\n\
+             4.1 any any DET _ _ _ _ _ _\n\
+             5 big big ADJ _ _ 6 amod _ _\n\
+             6 dogs dog NOUN _ _ 4 obj _ _\n\
+             7 . . PUNCT _ _ 4 punct _ _\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            flag_tokens(&sentences[0]),
+            [true, false, false, false, true, true, false]
+        );
+
+        let (words, tags, flags) = flag_noun_phrases(&sentences[0]);
+        assert_eq!(words, ["They", "don't", "like", "big", "dogs", "."]);
+        assert_eq!(tags, [PRON, AUX, VERB, ADJ, NOUN, PUNCT].map(Some));
+        assert_eq!(flags, [true, false, false, true, true, false]);
+    }
 }

@@ -1,5 +1,7 @@
 //! DEFLATE decoding, RFC 1951 section 3.2.
 
+use std::io::{self, BufRead, Read};
+
 use crate::Error;
 use crate::huffman::DecodeTable;
 use crate::tables::{
@@ -8,44 +10,72 @@ use crate::tables::{
 };
 
 /// Reads bits from the least significant bit of each byte onwards.
-struct BitReader<'a> {
-    data: &'a [u8],
-    /// The next byte to load into `buffer`.
-    position: usize,
+pub struct BitReader<R> {
+    input: R,
     buffer: u64,
     /// How many bits of `buffer` are valid.
     count: u32,
-    /// How many zero bits were added past the end of `data` while peeking.
+    /// How many zero bits were added past the end of the input while peeking.
     padding: u32,
+    /// Why the input could not be read. It then counts as ended.
+    failure: Option<io::Error>,
 }
 
-impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
+impl<R: BufRead> BitReader<R> {
+    pub fn new(input: R) -> Self {
         Self {
-            data,
-            position: 0,
+            input,
             buffer: 0,
             count: 0,
             padding: 0,
+            failure: None,
         }
     }
 
-    /// Makes sure at least 32 bits are buffered, padding with zeros past the end of the data.
+    /// Makes sure at least 32 bits are buffered, padding with zeros past the end of the input.
     fn refill(&mut self) {
         while self.count <= 56 {
-            let byte = match self.data.get(self.position) {
-                Some(&byte) => {
-                    self.position += 1;
-                    byte
-                }
-                None => {
-                    self.padding += 8;
-                    0
-                }
-            };
-            self.buffer |= u64::from(byte) << self.count;
+            match self.next_byte() {
+                Some(byte) => self.buffer |= u64::from(byte) << self.count,
+                None => self.padding += 8,
+            }
             self.count += 8;
         }
+    }
+
+    /// The next byte of the input, or nothing from its end on.
+    fn next_byte(&mut self) -> Option<u8> {
+        while self.padding == 0 {
+            match self.input.fill_buf() {
+                Ok(available) => {
+                    let byte = *available.first()?;
+                    self.input.consume(1);
+                    return Some(byte);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => {
+                    self.failure = Some(error);
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
+    /// Takes the reason why the input could not be read, for the caller of a function that found
+    /// the data to end early.
+    pub fn take_failure(&mut self) -> Option<io::Error> {
+        self.failure.take()
+    }
+
+    /// Whether the input ends here, after [`Self::align_to_byte`].
+    pub fn has_ended(&mut self) -> Result<bool, Error> {
+        self.refill();
+        let has_ended = self.count <= self.padding;
+        if has_ended && self.failure.is_some() {
+            return Err(Error::UnexpectedEnd);
+        }
+        Ok(has_ended)
     }
 
     fn peek(&mut self, bits: u8) -> u32 {
@@ -65,7 +95,7 @@ impl<'a> BitReader<'a> {
         Ok(())
     }
 
-    fn bits(&mut self, bits: u8) -> Result<u32, Error> {
+    pub fn bits(&mut self, bits: u8) -> Result<u32, Error> {
         if bits == 0 {
             return Ok(0);
         }
@@ -75,7 +105,7 @@ impl<'a> BitReader<'a> {
     }
 
     /// Drops the bits left in the current byte.
-    fn align_to_byte(&mut self) {
+    pub fn align_to_byte(&mut self) {
         let drop = self.count % 8;
         self.buffer >>= drop;
         self.count -= drop;
@@ -94,14 +124,15 @@ impl<'a> BitReader<'a> {
             self.count -= 8;
             remaining -= 1;
         }
-        let end = self.position + remaining;
-        let slice = self
-            .data
-            .get(self.position..end)
-            .ok_or(Error::UnexpectedEnd)?;
-        out.extend_from_slice(slice);
-        self.position = end;
-        Ok(())
+        let mut rest = self.input.by_ref().take(remaining as u64);
+        match rest.read_to_end(out) {
+            Ok(read) if read == remaining => Ok(()),
+            Ok(_) => Err(Error::UnexpectedEnd),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(Error::UnexpectedEnd)
+            }
+        }
     }
 
     fn decode(&mut self, table: &DecodeTable) -> Result<usize, Error> {
@@ -123,41 +154,115 @@ pub fn inflate_limited(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let mut reader = BitReader::new(data);
     let mut out = Vec::with_capacity(data.len().saturating_mul(3).min(limit));
 
-    loop {
-        let last = reader.bits(1)? == 1;
-        match reader.bits(2)? {
-            0 => stored_block(&mut reader, &mut out, limit)?,
-            1 => {
-                let literals = DecodeTable::new(&fixed_literal_lengths())?;
-                let distances = DecodeTable::new(&fixed_distance_lengths())?;
-                compressed_block(&mut reader, &mut out, &literals, &distances, limit)?;
+    Inflater::default().decode(&mut reader, &mut out, usize::MAX, limit)?;
+    Ok(out)
+}
+
+/// The place in a DEFLATE stream where decoding stopped.
+#[derive(Default)]
+pub struct Inflater {
+    block: Block,
+    /// Whether the current block is the final one.
+    last: bool,
+}
+
+#[derive(Default)]
+enum Block {
+    /// The next block has not started yet.
+    #[default]
+    Header,
+    Stored {
+        /// How many of its bytes are still to come.
+        remaining: usize,
+    },
+    Compressed {
+        literals: DecodeTable,
+        distances: DecodeTable,
+    },
+}
+
+impl Inflater {
+    /// Decodes into `out` until the stream ends or `out` holds at least `enough` bytes, and returns
+    /// whether the stream has ended. Fails once `out` would pass `limit` bytes.
+    ///
+    /// Back references look into `out`, so between calls it must keep the last 32 KiB. The last
+    /// match can go past `enough`.
+    pub fn decode(
+        &mut self,
+        reader: &mut BitReader<impl BufRead>,
+        out: &mut Vec<u8>,
+        enough: usize,
+        limit: usize,
+    ) -> Result<bool, Error> {
+        loop {
+            match &mut self.block {
+                Block::Header => {
+                    if self.last {
+                        return Ok(true);
+                    }
+                    self.last = reader.bits(1)? == 1;
+                    self.block = match reader.bits(2)? {
+                        0 => Block::Stored {
+                            remaining: stored_length(reader, out.len(), limit)?,
+                        },
+                        1 => Block::Compressed {
+                            literals: DecodeTable::new(&fixed_literal_lengths())?,
+                            distances: DecodeTable::new(&fixed_distance_lengths())?,
+                        },
+                        2 => {
+                            let (literals, distances) = dynamic_tables(reader)?;
+                            Block::Compressed {
+                                literals,
+                                distances,
+                            }
+                        }
+                        _ => return Err(Error::InvalidBlockType),
+                    };
+                }
+                Block::Stored { remaining } => {
+                    let length = enough.saturating_sub(out.len()).min(*remaining);
+                    reader.bytes(length, out)?;
+                    *remaining -= length;
+                    if *remaining > 0 {
+                        return Ok(false);
+                    }
+                    self.block = Block::Header;
+                }
+                Block::Compressed {
+                    literals,
+                    distances,
+                } => {
+                    if !compressed_block(reader, out, literals, distances, enough, limit)? {
+                        return Ok(false);
+                    }
+                    self.block = Block::Header;
+                }
             }
-            2 => {
-                let (literals, distances) = dynamic_tables(&mut reader)?;
-                compressed_block(&mut reader, &mut out, &literals, &distances, limit)?;
-            }
-            _ => return Err(Error::InvalidBlockType),
-        }
-        if last {
-            return Ok(out);
         }
     }
 }
 
-fn stored_block(reader: &mut BitReader, out: &mut Vec<u8>, limit: usize) -> Result<(), Error> {
+/// Reads the length of a stored block, which goes after `written` bytes of output.
+fn stored_length(
+    reader: &mut BitReader<impl BufRead>,
+    written: usize,
+    limit: usize,
+) -> Result<usize, Error> {
     reader.align_to_byte();
     let length = reader.bits(16)?;
     let complement = reader.bits(16)?;
     if length != (!complement & 0xffff) {
         return Err(Error::StoredLengthMismatch);
     }
-    if out.len() + length as usize > limit {
+    if written + length as usize > limit {
         return Err(Error::OutputTooLarge);
     }
-    reader.bytes(length as usize, out)
+    Ok(length as usize)
 }
 
-fn dynamic_tables(reader: &mut BitReader) -> Result<(DecodeTable, DecodeTable), Error> {
+fn dynamic_tables(
+    reader: &mut BitReader<impl BufRead>,
+) -> Result<(DecodeTable, DecodeTable), Error> {
     let literal_count = reader.bits(5)? as usize + 257;
     let distance_count = reader.bits(5)? as usize + 1;
     let code_length_count = reader.bits(4)? as usize + 4;
@@ -200,14 +305,17 @@ fn dynamic_tables(reader: &mut BitReader) -> Result<(DecodeTable, DecodeTable), 
     Ok((literals, distances))
 }
 
+/// Decodes until the block ends or `out` holds at least `enough` bytes, and returns whether the
+/// block has ended.
 fn compressed_block(
-    reader: &mut BitReader,
+    reader: &mut BitReader<impl BufRead>,
     out: &mut Vec<u8>,
     literals: &DecodeTable,
     distances: &DecodeTable,
+    enough: usize,
     limit: usize,
-) -> Result<(), Error> {
-    loop {
+) -> Result<bool, Error> {
+    while out.len() < enough {
         let symbol = reader.decode(literals)?;
         match symbol {
             0..=255 => {
@@ -216,7 +324,7 @@ fn compressed_block(
                 }
                 out.push(symbol as u8);
             }
-            END_OF_BLOCK => return Ok(()),
+            END_OF_BLOCK => return Ok(true),
             257..=285 => {
                 let index = symbol - 257;
                 let length =
@@ -246,4 +354,5 @@ fn compressed_block(
             _ => return Err(Error::InvalidSymbol),
         }
     }
+    Ok(false)
 }

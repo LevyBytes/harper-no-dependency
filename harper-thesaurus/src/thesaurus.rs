@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
+use harper_collections::IndexMap;
 use hashbrown::HashMap;
-use indexmap::IndexSet;
 
 static COMPRESSED_THESAURUS: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/compressed-thesaurus.deflate"));
@@ -31,12 +31,12 @@ pub struct Thesaurus {
     /// [`Self::deduped_word_set`].
     entries: HashMap<usize, Vec<usize>>,
     /// Contains (and holds ownership of) all words that occur in the thesaurus, deduped.
-    deduped_word_set: IndexSet<String>,
+    deduped_word_set: DedupedWordSet,
 }
 impl Thesaurus {
     fn new() -> Thesaurus {
         let mut entries = HashMap::new();
-        let mut deduped_word_set = IndexSet::<String>::new();
+        let mut deduped_word_set = DedupedWordSet::new();
 
         let raw_thesaurus_text = harper_deflate::inflate(COMPRESSED_THESAURUS)
             .expect("Compressed thesaurus is a valid DEFLATE stream");
@@ -73,6 +73,7 @@ impl Thesaurus {
                     self.deduped_word_set
                         .get_index(*word_idx)
                         .expect("Deduped word set contains all words in thesaurus")
+                        .0
                 })
                 .collect(),
         )
@@ -90,19 +91,22 @@ impl Thesaurus {
     }
 }
 
+/// The words are its keys.
+type DedupedWordSet = IndexMap<String, ()>;
+
 trait DedupedWordSetExt {
     /// Gets or insert the provided word.
     ///
     /// Returns the index of the word.
     fn get_or_insert_word(&mut self, word: &str) -> usize;
 }
-impl DedupedWordSetExt for IndexSet<String> {
+impl DedupedWordSetExt for DedupedWordSet {
     fn get_or_insert_word(&mut self, word: &str) -> usize {
         if let Some(idx) = self.get_index_of(word) {
             idx
         } else {
             // Avoid cloning unless we're inserting a new word.
-            self.insert_full(word.to_owned()).0
+            self.insert_full(word.to_owned(), ()).0
         }
     }
 }

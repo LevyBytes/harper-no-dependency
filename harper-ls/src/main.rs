@@ -1,23 +1,21 @@
 #![doc = include_str!("../README.md")]
 
-use std::io::stderr;
-
 use config::Config;
 use tokio::net::TcpListener;
 mod backend;
 mod config;
 mod diagnostics;
 mod document_state;
+mod glob;
 
 mod ignored_lints_io;
 mod io_utils;
+mod log;
 mod lsp;
 mod pos_conv;
 
 use backend::Backend;
 use clap::Parser;
-use tracing::Level;
-use tracing_subscriber::FmtSubscriber;
 
 static DEFAULT_ADDRESS: &str = "127.0.0.1:4000";
 
@@ -33,18 +31,10 @@ struct Args {
     stdio: bool,
 }
 
-// Setting worker threads to four means the process will use about five threads total
+// Setting worker threads to one means the process will use about two threads total
 // This is because worker threads do not include blocking threads
 #[tokio::main(worker_threads = 1)]
-async fn main() -> anyhow::Result<()> {
-    let subscriber = FmtSubscriber::builder()
-        .map_writer(move |_| stderr)
-        .with_ansi(false)
-        .with_max_level(Level::WARN)
-        .finish();
-
-    tracing::subscriber::set_global_default(subscriber)?;
-
+async fn main() -> harper_error::Result<()> {
     let args = Args::parse();
     let config = Config::default();
 

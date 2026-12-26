@@ -2,6 +2,8 @@ mod chunker;
 #[cfg(feature = "training")]
 mod conllu_utils;
 mod patch_criteria;
+#[cfg(feature = "training")]
+mod random;
 mod tagger;
 mod upos;
 #[cfg(feature = "training")]

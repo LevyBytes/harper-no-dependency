@@ -1,7 +1,8 @@
 use itertools::Itertools;
-use ordered_float::OrderedFloat;
 
-use harper_core::{DictWordMetadata, Document, NounData, Number, Punctuation, TokenKind};
+use harper_core::{
+    DictWordMetadata, Document, NounData, Number, OrderedFloat, Punctuation, TokenKind,
+};
 use harper_typst::Typst;
 
 #[test]

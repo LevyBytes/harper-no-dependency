@@ -1,12 +1,13 @@
 //! Performance timing for Typst.
 //!
-//! Changed for Harper: events are written as JSON with `harper-json` instead of `serde_json`.
+//! Changed for Harper: events are written as JSON with `harper-json` instead of `serde_json`,
+//! and kept behind the standard library's `Mutex` instead of the one from `parking_lot`.
 
 use std::io::Write;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use parking_lot::Mutex;
 use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
 
@@ -65,6 +66,14 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 /// The list of collected events.
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 
+/// Locks the list of collected events.
+///
+/// A panic elsewhere while the lock was held leaves the list whole, so a
+/// poisoned lock is used like any other.
+fn lock_events() -> MutexGuard<'static, Vec<Event>> {
+    EVENTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Enable the timer.
 #[inline]
 pub fn enable() {
@@ -90,7 +99,7 @@ pub fn is_enabled() -> bool {
 /// Clears the recorded events.
 #[inline]
 pub fn clear() {
-    EVENTS.lock().clear();
+    lock_events().clear();
 }
 
 /// Export data as JSON for Chrome's tracing tool.
@@ -119,7 +128,7 @@ pub fn export_json<W: Write>(
         line: u32,
     }
 
-    let lock = EVENTS.lock();
+    let lock = lock_events();
     let events = lock.as_slice();
 
     let mut serializer = harper_json::Serializer::new(writer);
@@ -179,7 +188,7 @@ impl TimingScope {
     fn new_impl(name: &'static str, span: Option<NonZeroU64>) -> Self {
         let (thread_id, timestamp) =
             THREAD_DATA.with(|data| (data.id, Timestamp::now_with(data)));
-        EVENTS.lock().push(Event {
+        lock_events().push(Event {
             kind: EventKind::Start,
             timestamp,
             name,
@@ -193,7 +202,7 @@ impl TimingScope {
 impl Drop for TimingScope {
     fn drop(&mut self) {
         let timestamp = Timestamp::now();
-        EVENTS.lock().push(Event {
+        lock_events().push(Event {
             kind: EventKind::End,
             timestamp,
             name: self.name,

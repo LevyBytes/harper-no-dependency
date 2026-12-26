@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use anyhow::Result;
 use harper_core::IgnoredLints;
+use harper_error::Result;
 use tokio::{
     fs::{self, File},
     io::{AsyncReadExt, AsyncWriteExt, BufReader, BufWriter},

@@ -3,7 +3,7 @@ mod structured_config;
 
 use std::{collections::BTreeMap, hash::BuildHasher, num::NonZero, sync::Arc};
 
-use {foldhash::quality::RandomState, hashbrown::HashMap, lru::LruCache};
+use {foldhash::quality::RandomState, harper_collections::LruCache, hashbrown::HashMap};
 
 // Individual Linters
 use super::a_bit_of_plural::ABitOfPlural;

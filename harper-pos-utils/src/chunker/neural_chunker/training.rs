@@ -10,36 +10,12 @@ use hashbrown::HashMap;
 
 use super::{Gate, Lstm, Matrix, ModelError, NeuralChunker, UNK_IDX, error, sigmoid};
 use crate::UPOS;
+use crate::random::Random;
 
 /// The width of each tag's embedding.
 const TAG_DIMENSIONS: usize = 8;
 /// Rows in the tag embedding: room for every tag, shifted by two.
 const TAG_ROWS: usize = 20;
-
-/// A seeded source of random numbers, so that training runs are repeatable.
-struct Random(u64);
-
-impl Random {
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    /// A number in `[0, 1)`.
-    fn uniform(&mut self) -> f32 {
-        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
-    }
-
-    /// A normally distributed number with mean 0.
-    fn normal(&mut self, std: f32) -> f32 {
-        let u1 = 1.0 - self.uniform();
-        let u2 = self.uniform();
-        (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos() * std
-    }
-}
 
 impl Matrix {
     fn filled(rows: usize, cols: usize, mut value: impl FnMut() -> f32) -> Self {
@@ -472,7 +448,7 @@ impl NeuralChunker {
         let extracted = extract_sentences(training_files);
 
         println!("Preparing model and training config...");
-        let mut random = Random(0x6861_7270_6572);
+        let mut random = Random::new(0x6861_7270_6572);
         let mut model = Self::initial(extracted.vocab, embed_dim, &mut random);
         let train: Vec<Sentence> = extracted
             .sentences
@@ -732,43 +708,16 @@ struct Extracted {
 /// The sentences of CoNLL-U files, with contractions joined to the word before them, and each
 /// word marked by whether it is part of a noun phrase.
 fn extract_sentences(files: &[impl AsRef<Path>]) -> Extracted {
-    use crate::chunker::np_extraction::locate_noun_phrases_in_sent;
+    use crate::chunker::np_extraction::flag_noun_phrases;
     use crate::conllu_utils::iter_sentences_in_conllu;
 
     let mut vocab: HashMap<String, usize> = HashMap::new();
     vocab.insert("<UNK>".into(), UNK_IDX);
     let mut sentences = Vec::new();
 
-    const CONTRACTIONS: &[&str] = &["sn't", "n't", "'ll", "'ve", "'re", "'d", "'m", "'s"];
-
     for file in files {
         for sent in iter_sentences_in_conllu(file) {
-            let spans = locate_noun_phrases_in_sent(&sent);
-
-            let mut original_mask = vec![false; sent.tokens.len()];
-            for span in spans {
-                for i in span {
-                    original_mask[i] = true;
-                }
-            }
-
-            let mut toks: Vec<String> = Vec::new();
-            let mut tags: Vec<Option<UPOS>> = Vec::new();
-            let mut mask: Vec<bool> = Vec::new();
-
-            for (idx, tok) in sent.tokens.iter().enumerate() {
-                let is_contraction = CONTRACTIONS.contains(&&tok.form[..]);
-                if is_contraction && !toks.is_empty() {
-                    let prev_tok = toks.pop().unwrap();
-                    let prev_mask = mask.pop().unwrap();
-                    toks.push(format!("{prev_tok}{}", tok.form));
-                    mask.push(prev_mask || original_mask[idx]);
-                } else {
-                    toks.push(tok.form.clone());
-                    tags.push(tok.upos.and_then(UPOS::from_conllu));
-                    mask.push(original_mask[idx]);
-                }
-            }
+            let (toks, tags, mask) = flag_noun_phrases(&sent);
 
             for t in &toks {
                 if !vocab.contains_key(t) {
@@ -802,7 +751,7 @@ mod tests {
             .enumerate()
             .map(|(i, w)| (w.to_string(), i))
             .collect();
-        let mut random = Random(7);
+        let mut random = Random::new(7);
         NeuralChunker::initial(vocab, 3, &mut random)
     }
 

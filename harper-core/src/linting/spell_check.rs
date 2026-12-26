@@ -1,6 +1,6 @@
 use std::num::NonZero;
 
-use lru::LruCache;
+use harper_collections::LruCache;
 use smallvec::ToSmallVec;
 
 #[cfg(feature = "context-ranking")]

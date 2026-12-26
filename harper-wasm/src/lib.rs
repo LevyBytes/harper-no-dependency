@@ -2,6 +2,7 @@
 
 #[cfg(feature = "bench")]
 mod bench;
+mod console;
 
 use std::collections::HashMap;
 use std::convert::Into;
@@ -28,10 +29,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 /// Set up the WebAssembly module's logging.
 #[wasm_bindgen(start)]
 pub fn setup() {
-    console_error_panic_hook::set_once();
-
-    // If `setup` gets called more than once, we want to allow this error to fall through.
-    let _ = tracing_wasm::try_set_as_global_default();
+    console::set_panic_hook();
 }
 
 macro_rules! make_serialize_fns_for {
@@ -325,7 +323,9 @@ impl Linter {
 
         if let Some(regex) = regex_mask {
             let Some(masker) = RegexMasker::new(regex.as_str(), true) else {
-                tracing::warn!("Ignoring lint request because the regex mask is invalid: {regex}");
+                console::warn(&format!(
+                    "Ignoring lint request because the regex mask is invalid: {regex}"
+                ));
                 return None;
             };
 
@@ -783,19 +783,72 @@ pub struct OrganizedGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    use std::hint::black_box;
+    use std::sync::Barrier;
 
-    /// Get memory usage for the process with the given PID, in bytes.
-    ///
-    /// This will fail if the requested process does not exist.
+    /// The system's allocator, counting the bytes each thread has allocated and not yet freed.
+    /// Other tests run at the same time in threads of their own, so a count for the whole
+    /// process would include theirs.
+    struct CountingAllocator;
+
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    thread_local! {
+        // Set at compile time and without a destructor, so the allocator can use it whatever
+        // the thread is doing.
+        static LIVE_BYTES: Cell<isize> = const { Cell::new(0) };
+    }
+
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let memory = unsafe { System.alloc(layout) };
+            if !memory.is_null() {
+                LIVE_BYTES.set(LIVE_BYTES.get().wrapping_add(layout.size() as isize));
+            }
+            memory
+        }
+
+        unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(memory, layout) };
+            LIVE_BYTES.set(LIVE_BYTES.get().wrapping_sub(layout.size() as isize));
+        }
+    }
+
+    /// Get the memory in use that was allocated by this thread, in bytes.
     #[must_use]
-    fn get_mem_usage_of_process(sys: &mut System, pid: Pid) -> Option<u64> {
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            false,
-            ProcessRefreshKind::nothing().with_memory(),
-        );
-        sys.process(pid).map(|process| process.memory())
+    fn get_mem_usage_of_thread() -> isize {
+        LIVE_BYTES.get()
+    }
+
+    #[test]
+    fn mem_usage_follows_this_thread() {
+        const SIZE: usize = 1 << 20;
+
+        let before = get_mem_usage_of_thread();
+        let buffer = black_box(vec![1u8; SIZE]);
+        assert_eq!(get_mem_usage_of_thread() - before, SIZE as isize);
+        drop(buffer);
+        assert_eq!(get_mem_usage_of_thread(), before);
+
+        let barrier = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let elsewhere = black_box(vec![1u8; SIZE]);
+                barrier.wait();
+                // Hold the memory until the other thread has looked.
+                barrier.wait();
+                drop(elsewhere);
+            });
+
+            let before = get_mem_usage_of_thread();
+            barrier.wait();
+            let after = get_mem_usage_of_thread();
+            barrier.wait();
+            assert!(after - before < SIZE as isize);
+        });
     }
 
     /// If a word from another dialect is added to the user dictionary, it should be considered
@@ -813,11 +866,28 @@ mod tests {
     }
 
     #[test]
-    fn no_memory_leak_with_repeated_lints() {
-        let pid = Pid::from_u32(std::process::id());
-        let mut sys = System::new();
+    fn an_invalid_regex_mask_gives_no_lints() {
+        let mut linter = Linter::new(Dialect::American);
+        let mut count = |regex_mask: Option<&str>| {
+            linter
+                .lint(
+                    "This text contains errorz.".to_string(),
+                    Language::Plain,
+                    false,
+                    regex_mask.map(str::to_string),
+                    true,
+                    false,
+                )
+                .len()
+        };
 
-        let mut prev_memory_usage = get_mem_usage_of_process(&mut sys, pid).unwrap();
+        assert_eq!(count(None), 1);
+        assert_eq!(count(Some("(")), 0);
+    }
+
+    #[test]
+    fn no_memory_leak_with_repeated_lints() {
+        let mut prev_memory_usage = get_mem_usage_of_thread();
 
         if (0..10).all(|_| {
             // Run a few times.
@@ -835,8 +905,8 @@ mod tests {
 
                 assert!(results.is_empty())
             }
-            // Check if our process' memory usage increased.
-            let curr_memory_usage = get_mem_usage_of_process(&mut sys, pid).unwrap();
+            // Check if our thread's memory usage increased.
+            let curr_memory_usage = get_mem_usage_of_thread();
             let memory_usage_increased = curr_memory_usage > prev_memory_usage;
             prev_memory_usage = curr_memory_usage;
             memory_usage_increased

@@ -145,25 +145,21 @@ impl Uri {
     }
 
     /// The local path the URI names. The scheme is not checked. On Windows,
-    /// `file:///C:/notes.md` names `C:/notes.md` and `file://server/share` names
-    /// `server:/share`.
+    /// `file:///C:/notes.md` names `C:/notes.md` and `file://server/share/notes.md` names
+    /// `\\server\share\notes.md`.
     pub fn to_file_path(&self) -> Option<PathBuf> {
         let path = percent_decode(self.raw_path());
         if path.is_empty() {
             return None;
         }
         if cfg!(windows) {
-            let host = self.host().unwrap_or_default();
-            if host.is_empty() {
+            let host = percent_decode(self.host().unwrap_or_default());
+            let has_drive = path.get(2..3) == Some(":");
+            if host.is_empty() || (host.eq_ignore_ascii_case("localhost") && has_drive) {
                 // `file:///c:/...` has a slash before the drive letter.
                 return Some(PathBuf::from(path.get(1..)?));
             }
-            return Some(
-                std::path::Path::new(&format!("{host}:"))
-                    .components()
-                    .chain(std::path::Path::new(&path).components())
-                    .collect(),
-            );
+            return Some(PathBuf::from(format!("//{host}{path}").replace('/', "\\")));
         }
         Some(PathBuf::from(path))
     }
@@ -227,6 +223,20 @@ mod tests {
     fn file_paths() {
         let uri: Uri = "file:///c%3A/Users/a%20b.md".parse().unwrap();
         assert_eq!(uri.to_file_path(), Some(PathBuf::from("c:/Users/a b.md")));
+
+        let uri: Uri = "file://localhost/c:/Users/a.md".parse().unwrap();
+        assert_eq!(uri.to_file_path(), Some(PathBuf::from("c:/Users/a.md")));
+
+        let uri: Uri = "file://localhost/share/a.md".parse().unwrap();
+        assert_eq!(
+            uri.to_file_path(),
+            Some(PathBuf::from(r"\\localhost\share\a.md"))
+        );
+
+        let uri: Uri = "file://wsl%24/Ubuntu/home/a%20b.md".parse().unwrap();
+        let path = uri.to_file_path().unwrap();
+        assert_eq!(path.to_str(), Some(r"\\wsl$\Ubuntu\home\a b.md"));
+        assert!(path.is_absolute());
     }
 
     #[test]

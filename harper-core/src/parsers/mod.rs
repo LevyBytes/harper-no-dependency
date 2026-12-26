@@ -8,7 +8,6 @@ mod oops_all_headings;
 mod org_mode;
 mod plain_english;
 
-use blanket::blanket;
 pub use collapse_identifiers::CollapseIdentifiers;
 pub use isolate_english::IsolateEnglish;
 pub use markdown::{Markdown, MarkdownOptions};
@@ -17,13 +16,26 @@ pub use oops_all_headings::OopsAllHeadings;
 pub use org_mode::OrgMode;
 pub use plain_english::PlainEnglish;
 
-use crate::{LSend, Token, TokenStringExt};
+use crate::{LSend, Lrc, Token, TokenStringExt};
 
-#[cfg_attr(feature = "concurrent", blanket(derive(Ref, Box, Arc)))]
-#[cfg_attr(not(feature = "concurrent"), blanket(derive(Ref, Box, Rc)))]
 pub trait Parser: LSend {
     fn parse(&self, source: &[char]) -> Vec<Token>;
 }
+
+macro_rules! impl_parser_for_pointer {
+    ($($pointer:ty),*) => {$(
+        impl<P: Parser + ?Sized> Parser for $pointer
+        where
+            Self: LSend,
+        {
+            fn parse(&self, source: &[char]) -> Vec<Token> {
+                (**self).parse(source)
+            }
+        }
+    )*};
+}
+
+impl_parser_for_pointer!(&P, Box<P>, Lrc<P>);
 
 pub trait StrParser {
     fn parse_str(&self, source: impl AsRef<str>) -> Vec<Token>;

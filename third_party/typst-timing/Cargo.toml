@@ -37,9 +37,6 @@ wasm = ["dep:web-sys"]
 name = "typst_timing"
 path = "src/lib.rs"
 
-[dependencies.parking_lot]
-version = "0.12.1"
-
 [dependencies.serde]
 version = "1.0.184"
 features = ["derive"]

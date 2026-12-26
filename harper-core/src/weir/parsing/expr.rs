@@ -5,7 +5,8 @@ use harper_brill::UPOS;
 use crate::{CharString, Currency, Punctuation, Token, TokenKind};
 
 use super::{
-    AstExprNode, Error, FoundNode, lex, locate_matching_brace, optimize_expr, parse_collection,
+    AstExprNode, Error, FoundNode, MAX_NESTING, lex, locate_matching_brace, optimize_expr,
+    parse_collection,
 };
 
 /// Parse a raw expression string.
@@ -25,13 +26,22 @@ pub fn parse_expr_str(weir_code: &str, use_optimizer: bool) -> Result<AstExprNod
 
 /// Parse a sequence of expressions, one after the other.
 pub fn parse_seq(tokens: &[Token], source: &[char]) -> Result<Vec<AstExprNode>, Error> {
+    parse_nested_seq(tokens, source, 1)
+}
+
+/// Parse a sequence whose expressions have `depth` expressions around them.
+fn parse_nested_seq(
+    tokens: &[Token],
+    source: &[char],
+    depth: usize,
+) -> Result<Vec<AstExprNode>, Error> {
     let mut seq = Vec::new();
 
     let mut cursor = 0;
     while let Some(remainder) = tokens.get(cursor..)
         && !remainder.is_empty()
     {
-        let res = parse_single_expr(remainder, source)?;
+        let res = parse_single_expr(remainder, source, depth)?;
         seq.push(res.node);
         cursor += res.next_idx;
     }
@@ -39,11 +49,32 @@ pub fn parse_seq(tokens: &[Token], source: &[char]) -> Result<Vec<AstExprNode>, 
     Ok(seq)
 }
 
-/// Parse an individual expression.
-fn parse_single_expr(tokens: &[Token], source: &[char]) -> Result<FoundNode<AstExprNode>, Error> {
+/// Parse an individual expression that has `depth` expressions around it.
+fn parse_single_expr(
+    tokens: &[Token],
+    source: &[char],
+    depth: usize,
+) -> Result<FoundNode<AstExprNode>, Error> {
     let cursor = 0;
 
     let tok = tokens.get(cursor).ok_or(Error::EndOfInput)?;
+
+    // Each of these holds other expressions, which are parsed by calling this function again.
+    if depth >= MAX_NESTING
+        && matches!(
+            tok.kind,
+            TokenKind::Punctuation(
+                Punctuation::OpenRound
+                    | Punctuation::Bang
+                    | Punctuation::OpenSquare
+                    | Punctuation::LessThan
+            )
+        )
+    {
+        return Err(Error::NestedTooDeeply.located(tok.span.start, source));
+    }
+    let parse_child =
+        |tokens: &[Token], source: &[char]| parse_single_expr(tokens, source, depth + 1);
 
     match tok.kind {
         TokenKind::Space(_) => Ok(FoundNode::new(AstExprNode::Whitespace, 1)),
@@ -91,12 +122,12 @@ fn parse_single_expr(tokens: &[Token], source: &[char]) -> Result<FoundNode<AstE
             let close_idx =
                 locate_matching_brace(tokens, TokenKind::is_open_round, TokenKind::is_close_round)
                     .ok_or(Error::UnmatchedBrace)?;
-            let child = parse_seq(&tokens[1..close_idx], source)?;
+            let child = parse_nested_seq(&tokens[1..close_idx], source, depth + 1)?;
             Ok(FoundNode::new(AstExprNode::Seq(child), close_idx + 1))
         }
         // The _not_ or _unless_ notation
         TokenKind::Punctuation(Punctuation::Bang) => {
-            let res = parse_single_expr(&tokens[1..], source)?;
+            let res = parse_child(&tokens[1..], source)?;
 
             Ok(FoundNode::new(
                 AstExprNode::Not(Box::new(res.node)),
@@ -112,7 +143,7 @@ fn parse_single_expr(tokens: &[Token], source: &[char]) -> Result<FoundNode<AstE
             )
             .ok_or(Error::UnmatchedBrace)?;
 
-            let children = parse_collection(&tokens[1..close_idx], source, parse_single_expr)?;
+            let children = parse_collection(&tokens[1..close_idx], source, parse_child)?;
 
             Ok(FoundNode::new(AstExprNode::Arr(children), close_idx + 1))
         }
@@ -122,7 +153,7 @@ fn parse_single_expr(tokens: &[Token], source: &[char]) -> Result<FoundNode<AstE
                 locate_matching_brace(tokens, TokenKind::is_less_than, TokenKind::is_greater_than)
                     .ok_or(Error::UnmatchedBrace)?;
 
-            let children = parse_collection(&tokens[1..close_idx], source, parse_single_expr)?;
+            let children = parse_collection(&tokens[1..close_idx], source, parse_child)?;
 
             Ok(FoundNode::new(AstExprNode::Filter(children), close_idx + 1))
         }
@@ -139,7 +170,50 @@ mod tests {
     use crate::Punctuation;
     use crate::char_string::char_string;
 
-    use super::{AstExprNode, parse_expr_str};
+    use super::{AstExprNode, Error, MAX_NESTING, parse_expr_str};
+
+    #[test]
+    fn nesting_has_a_limit() {
+        for (open, close) in [
+            ("(", ")"),
+            ("[", "]"),
+            ("<", ">"),
+            ("!", ""),
+            ("!(a [", "])"),
+        ] {
+            // The whole expression is a sequence, which is the first level.
+            let levels = open.matches(['(', '[', '<', '!']).count();
+            let nested = |count: usize| format!("{}b{}", open.repeat(count), close.repeat(count));
+
+            assert!(
+                parse_expr_str(&nested((MAX_NESTING - 1) / levels), true).is_ok(),
+                "{open}"
+            );
+
+            // Enough to exhaust the stack without the limit.
+            for count in [MAX_NESTING, 100_000] {
+                let Err(Error::Located {
+                    line,
+                    column,
+                    error,
+                }) = parse_expr_str(&nested(count), true)
+                else {
+                    panic!("{open} was accepted {count} times");
+                };
+
+                assert_eq!(*error, Error::NestedTooDeeply, "{open}");
+                assert_eq!(line, 1, "{open}");
+                assert!(column > (MAX_NESTING - 1) / levels * open.len(), "{open}");
+            }
+        }
+    }
+
+    #[test]
+    fn expressions_side_by_side_are_not_nested() {
+        let source = "(a) !b [c] <d> ".repeat(MAX_NESTING);
+
+        assert!(parse_expr_str(&source, true).is_ok());
+    }
 
     #[test]
     fn parses_whitespace() {

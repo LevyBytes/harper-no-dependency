@@ -8,12 +8,11 @@ use std::{
     process,
 };
 
-use anyhow::anyhow;
-use ariadne::{Color, Label, Report, ReportKind, Source};
 use clap::{CommandFactory, Parser, ValueHint};
 use clap_complete::{Shell, generate};
-use dirs::{config_dir, data_local_dir};
+use harper_error::message;
 use harper_json::Value;
+use harper_os::{config_dir, data_local_dir};
 use hashbrown::HashMap;
 use serde::Serialize;
 
@@ -37,6 +36,7 @@ mod input;
 mod lint;
 mod lint_engine;
 mod lint_reporter;
+mod report;
 
 use crate::lint::{OutputFormat, lint};
 
@@ -46,6 +46,7 @@ use input::{
     single_input::{SingleInput, SingleInputOptionExt, SingleInputTrait},
 };
 use lint::LintOptions;
+use report::{Color, Label, Report};
 
 /// A debugging tool for the Harper grammar checker.
 #[derive(Parser)]
@@ -289,13 +290,10 @@ enum Args {
     },
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> harper_error::Result<()> {
     let cli = Cli::parse();
 
     let color = !cli.no_color && std::env::var("NO_COLOR").is_err();
-    if !color {
-        yansi::disable();
-    }
 
     let markdown_options = MarkdownOptions::default();
     let curated_dictionary = FstDictionary::curated();
@@ -316,7 +314,7 @@ fn main() -> anyhow::Result<()> {
             no_parallel,
         } => {
             let dialect = parse_dialect(&dialect_str)
-                .map_err(|e| anyhow!("Invalid dialect '{}': {}", dialect_str, e))?;
+                .map_err(|e| message!("Invalid dialect '{}': {}", dialect_str, e))?;
 
             lint(
                 markdown_options,
@@ -368,36 +366,37 @@ fn main() -> anyhow::Result<()> {
             let unlintable_color = Color::Red;
             let input_identifier = input.get_identifier();
 
-            let mut report_builder = Report::build(
-                ReportKind::Custom("Spans", primary_color),
-                (&input_identifier, 0..0),
-            );
-            let mut color = primary_color;
+            let mut labels = Vec::new();
+            // Alternate colors so spans are clear
+            let colors = [primary_color, secondary_color].into_iter().cycle();
 
-            for token in doc.tokens().filter(|t| {
-                include_newlines
-                    || !matches!(t.kind, TokenKind::Newline(_) | TokenKind::ParagraphBreak)
-            }) {
-                report_builder = report_builder.with_label(
-                    Label::new((&input_identifier, token.span.into()))
-                        .with_message(format!("[{}, {})", token.span.start, token.span.end))
-                        .with_color(if matches!(token.kind, TokenKind::Unlintable) {
-                            unlintable_color
-                        } else {
-                            color
-                        }),
-                );
-
-                // Alternate colors so spans are clear
-                color = if color == primary_color {
-                    secondary_color
-                } else {
-                    primary_color
-                };
+            for (token, color) in doc
+                .tokens()
+                .filter(|t| {
+                    include_newlines
+                        || !matches!(t.kind, TokenKind::Newline(_) | TokenKind::ParagraphBreak)
+                })
+                .zip(colors)
+            {
+                labels.push(Label {
+                    span: token.span.into(),
+                    message: format!("[{}, {})", token.span.start, token.span.end),
+                    color: if matches!(token.kind, TokenKind::Unlintable) {
+                        unlintable_color
+                    } else {
+                        color
+                    },
+                });
             }
 
-            let report = report_builder.finish();
-            report.print((&input_identifier, Source::from(source)))?;
+            Report {
+                title: "Spans",
+                title_color: primary_color,
+                source_name: &input_identifier,
+                color,
+                labels,
+            }
+            .print(&source)?;
 
             Ok(())
         }
@@ -432,8 +431,9 @@ fn main() -> anyhow::Result<()> {
                     } else {
                         &[]
                     }),
+                    color,
                 )
-                .print((input_identifier.as_ref(), Source::from(source)))?;
+                .print(&source)?;
 
             Ok(())
         }
@@ -712,13 +712,13 @@ fn main() -> anyhow::Result<()> {
 
             // Then use it like this:
             if old.chars().count() != 1 || BAD_CHARS.iter().any(|&c| old.contains(c)) {
-                return Err(anyhow!(
+                return Err(message!(
                     "Flags must be one Unicode code point, not / or # or space. Old flag '{old}' is {}",
                     old.chars().count()
                 ));
             }
             if new.chars().count() != 1 || BAD_CHARS.iter().any(|&c| new.contains(c)) {
-                return Err(anyhow!(
+                return Err(message!(
                     "Flags must be one Unicode code point, not / or # or space. New flag '{new}' is {}",
                     new.chars().count()
                 ));
@@ -726,27 +726,27 @@ fn main() -> anyhow::Result<()> {
 
             // Load and parse affixes
             let affixes_string = fs::read_to_string(&affixes_path)
-                .map_err(|e| anyhow!("Failed to read annotations.json: {e}"))?;
+                .map_err(|e| message!("Failed to read annotations.json: {e}"))?;
 
             let affixes_json: Value = harper_json::from_str(&affixes_string)
-                .map_err(|e| anyhow!("Failed to parse annotations.json: {e}"))?;
+                .map_err(|e| message!("Failed to parse annotations.json: {e}"))?;
 
             // Get the nested "affixes" object
             let affixes_obj = &affixes_json
                 .get("affixes")
                 .and_then(Value::as_object)
-                .ok_or_else(|| anyhow!("annotations.json does not contain 'affixes' object"))?;
+                .ok_or_else(|| message!("annotations.json does not contain 'affixes' object"))?;
 
             let properties_obj = &affixes_json
                 .get("properties")
                 .and_then(Value::as_object)
-                .ok_or_else(|| anyhow!("annotations.json does not contain 'properties' object"))?;
+                .ok_or_else(|| message!("annotations.json does not contain 'properties' object"))?;
 
             // Validate old flag exists and get its description
             let old_entry = affixes_obj
                 .get(&old)
                 .or_else(|| properties_obj.get(&old))
-                .ok_or_else(|| anyhow!("Flag '{old}' not found in annotations.json"))?;
+                .ok_or_else(|| message!("Flag '{old}' not found in annotations.json"))?;
 
             let description = old_entry
                 .get("#")
@@ -761,7 +761,7 @@ fn main() -> anyhow::Result<()> {
                     .get("#")
                     .and_then(Value::as_str)
                     .unwrap_or("(no description)");
-                return Err(anyhow!(
+                return Err(message!(
                     "Cannot rename to '{new}': flag already exists and is used for: {new_desc}"
                 ));
             }
@@ -770,13 +770,13 @@ fn main() -> anyhow::Result<()> {
             let backup_dict = format!("{}.bak", dict_path.display());
             let backup_affixes = format!("{}.bak", affixes_path.display());
             fs::copy(&dict_path, &backup_dict)
-                .map_err(|e| anyhow!("Failed to create dictionary backup: {e}"))?;
+                .map_err(|e| message!("Failed to create dictionary backup: {e}"))?;
             fs::copy(&affixes_path, &backup_affixes)
-                .map_err(|e| anyhow!("Failed to create affixes backup: {e}"))?;
+                .map_err(|e| message!("Failed to create affixes backup: {e}"))?;
 
             // Update dictionary with proper comment and whitespace handling
             let dict_content = fs::read_to_string(&dict_path)
-                .map_err(|e| anyhow!("Failed to read dictionary: {e}"))?;
+                .map_err(|e| message!("Failed to read dictionary: {e}"))?;
 
             let updated_dict = dict_content
                 .lines()
@@ -807,13 +807,13 @@ fn main() -> anyhow::Result<()> {
 
             // Verify that the updated affixes string is valid JSON
             harper_json::from_str::<Value>(&updated_affixes_string)
-                .map_err(|e| anyhow!("Failed to parse updated annotations.json: {e}"))?;
+                .map_err(|e| message!("Failed to parse updated annotations.json: {e}"))?;
 
             // Write changes
             fs::write(&dict_path, updated_dict)
-                .map_err(|e| anyhow!("Failed to write updated dictionary: {e}"))?;
+                .map_err(|e| message!("Failed to write updated dictionary: {e}"))?;
             fs::write(&affixes_path, updated_affixes_string)
-                .map_err(|e| anyhow!("Failed to write updated affixes: {e}"))?;
+                .map_err(|e| message!("Failed to write updated affixes: {e}"))?;
 
             println!("Successfully renamed flag '{old}' to '{new}'");
             println!("  Description: {description}");
@@ -824,13 +824,13 @@ fn main() -> anyhow::Result<()> {
         Args::AuditDictionary { dir } => {
             let annotations_path = dir.join("annotations.json");
             let annotations_content = fs::read_to_string(&annotations_path)
-                .map_err(|e| anyhow!("Failed to read annotations: {e}"))?;
+                .map_err(|e| message!("Failed to read annotations: {e}"))?;
             let annotations_json: Value = harper_json::from_str(&annotations_content)
-                .map_err(|e| anyhow!("Failed to parse annotations.json: {e}"))?;
+                .map_err(|e| message!("Failed to parse annotations.json: {e}"))?;
 
             let annotations = annotations_json
                 .as_object()
-                .ok_or_else(|| anyhow!("annotations.json is not an object"))?;
+                .ok_or_else(|| message!("annotations.json is not an object"))?;
 
             let (affixes, properties) = ["affixes", "properties"]
                 .iter()
@@ -839,7 +839,7 @@ fn main() -> anyhow::Result<()> {
                         .get(*key)
                         .and_then(Value::as_object)
                         .ok_or_else(|| {
-                            anyhow!("Missing or invalid '{key}' key in annotations.json")
+                            message!("Missing or invalid '{key}' key in annotations.json")
                         })
                 })
                 .collect::<Result<Vec<_>, _>>()
@@ -860,7 +860,7 @@ fn main() -> anyhow::Result<()> {
 
             let dict_path = dir.join("dictionary.dict");
             let dict_content = fs::read_to_string(&dict_path)
-                .map_err(|e| anyhow!("Failed to read dictionary: {e}"))?;
+                .map_err(|e| message!("Failed to read dictionary: {e}"))?;
 
             for (line_num, line) in dict_content.lines().enumerate() {
                 if line.is_empty()
@@ -1123,14 +1123,14 @@ fn main() -> anyhow::Result<()> {
 
 /// Parse a dialect string into a Dialect enum value.
 /// Supports common synonyms, abbreviations, and codes.
-fn parse_dialect(dialect: &str) -> anyhow::Result<Dialect> {
+fn parse_dialect(dialect: &str) -> harper_error::Result<Dialect> {
     match dialect.to_lowercase().as_str() {
         "us" | "usa" | "america" | "american" | "en-us" | "en_us" => Ok(Dialect::American),
         "uk" | "gb" | "british" | "britain" | "en-gb" | "en_gb" => Ok(Dialect::British),
         "au" | "aus" | "australia" | "australian" | "en-au" | "en_au" => Ok(Dialect::Australian),
         "in" | "india" | "indian" | "bharat" | "en-in" | "en_in" => Ok(Dialect::Indian),
         "ca" | "canada" | "canadian" | "en-ca" | "en_ca" => Ok(Dialect::Canadian),
-        _ => Err(anyhow!("Unknown dialect: {}", dialect)),
+        _ => Err(message!("Unknown dialect: {}", dialect)),
     }
 }
 

@@ -1,9 +1,10 @@
-//! Raw DEFLATE (RFC 1951) compression and decompression, and the CRC-32 checksum used by ZIP
-//! archives, written for Harper with no dependencies.
+//! Raw DEFLATE (RFC 1951) and gzip (RFC 1952) compression and decompression, and the CRC-32
+//! checksum used by gzip files and ZIP archives, written for Harper with no dependencies.
 
 mod crc32;
 mod deflate;
 mod error;
+mod gzip;
 mod huffman;
 mod inflate;
 mod tables;
@@ -11,6 +12,7 @@ mod tables;
 pub use crc32::crc32;
 pub use deflate::{Level, deflate};
 pub use error::Error;
+pub use gzip::{GzipReader, gzip};
 pub use inflate::{inflate, inflate_limited};
 
 #[cfg(test)]
@@ -18,7 +20,7 @@ mod tests {
     use super::{Level, crc32, deflate, inflate};
 
     /// A small deterministic generator so the tests need no dependency.
-    fn pseudo_random(len: usize, seed: u64) -> Vec<u8> {
+    pub fn pseudo_random(len: usize, seed: u64) -> Vec<u8> {
         let mut state = seed.max(1);
         (0..len)
             .map(|_| {
@@ -30,7 +32,7 @@ mod tests {
             .collect()
     }
 
-    fn text_like(len: usize) -> Vec<u8> {
+    pub fn text_like(len: usize) -> Vec<u8> {
         let words = [
             "the ",
             "quick ",

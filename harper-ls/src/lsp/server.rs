@@ -19,10 +19,10 @@ use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
-use tracing::{error, info, warn};
 
 use super::jsonrpc::{Error, Result};
 use super::types::*;
+use crate::log::{error, info, warn};
 
 /// The handlers of the messages harper-ls answers.
 pub trait LanguageServer: Send + Sync + 'static {

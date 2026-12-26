@@ -3,13 +3,12 @@ mod hostname;
 mod url;
 
 use hostname::lex_hostname_token;
-use ordered_float::OrderedFloat;
 use url::lex_url;
 
 use self::email_address::lex_email_address;
 use crate::char_ext::CharExt;
 use crate::punctuation::{Punctuation, Quote};
-use crate::{Number, Span, Token, TokenKind};
+use crate::{Number, OrderedFloat, Span, Token, TokenKind};
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct FoundToken {

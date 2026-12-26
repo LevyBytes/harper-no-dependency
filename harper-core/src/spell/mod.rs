@@ -19,6 +19,7 @@ mod fst_dictionary;
 mod merged_dictionary;
 mod mutable_dictionary;
 mod rune;
+mod sorted_words;
 mod surrounding_words;
 mod trie_dictionary;
 mod word_id;

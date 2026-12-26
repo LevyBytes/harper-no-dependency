@@ -1,6 +1,6 @@
-use std::fmt;
+use std::{fmt, io};
 
-/// Why a DEFLATE stream could not be decoded.
+/// Why a DEFLATE stream or a gzip file could not be decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The stream ended before its final block did.
@@ -17,6 +17,10 @@ pub enum Error {
     DistanceTooFar,
     /// The output grew past the limit the caller set.
     OutputTooLarge,
+    /// A member of a gzip file does not start with a valid header.
+    InvalidGzipHeader,
+    /// A member of a gzip file does not match the checksum or the length at its end.
+    ChecksumMismatch,
 }
 
 impl fmt::Display for Error {
@@ -29,9 +33,21 @@ impl fmt::Display for Error {
             Self::InvalidSymbol => "a DEFLATE block holds an invalid symbol",
             Self::DistanceTooFar => "a DEFLATE back reference points before the output",
             Self::OutputTooLarge => "the DEFLATE stream decompresses past the size limit",
+            Self::InvalidGzipHeader => "the data has an invalid gzip header",
+            Self::ChecksumMismatch => "the gzip data does not match its checksum or length",
         };
         f.write_str(text)
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<Error> for io::Error {
+    fn from(error: Error) -> Self {
+        let kind = match error {
+            Error::UnexpectedEnd => io::ErrorKind::UnexpectedEof,
+            _ => io::ErrorKind::InvalidData,
+        };
+        Self::new(kind, error)
+    }
+}

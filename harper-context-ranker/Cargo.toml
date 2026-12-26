@@ -10,7 +10,7 @@ repository = "https://github.com/automattic/harper"
 hashbrown = "0.16.1"
 serde = { version = "1.0.228", features = ["derive"] }
 harper-json = { path = "../harper-json", version = "3.4.0" }
-flate2 = { version = "1.1.10", optional = true }
+harper-deflate = { path = "../harper-deflate", version = "3.4.0", optional = true }
 rayon = { version = "1.12.0", optional = true }
 
 [dev-dependencies]
@@ -18,4 +18,4 @@ harper-tempdir = { path = "../harper-tempdir" }
 
 [features]
 default = []
-training = ["dep:flate2", "dep:rayon"]
+training = ["dep:harper-deflate", "dep:rayon"]

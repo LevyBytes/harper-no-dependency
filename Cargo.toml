@@ -1,5 +1,5 @@
 [workspace]
-members = ["harper-cli", "harper-core", "harper-context-ranker", "harper-ls", "harper-comments", "harper-wasm", "harper-tree-sitter", "harper-html", "harper-literate-haskell", "harper-typst", "harper-stats", "harper-pos-utils", "harper-brill", "harper-ink", "harper-python", "harper-jjdescription", "harper-thesaurus", "harper-asciidoc", "fuzz", "harper-tex", "harper-git-commit/", "harper-deflate", "harper-json", "harper-tempdir", "harper-markdown", "harper-paste", "harper-bench"]
+members = ["harper-cli", "harper-core", "harper-context-ranker", "harper-ls", "harper-comments", "harper-wasm", "harper-tree-sitter", "harper-html", "harper-literate-haskell", "harper-typst", "harper-stats", "harper-pos-utils", "harper-brill", "harper-ink", "harper-python", "harper-jjdescription", "harper-thesaurus", "harper-asciidoc", "fuzz", "harper-tex", "harper-git-commit/", "harper-deflate", "harper-json", "harper-tempdir", "harper-markdown", "harper-paste", "harper-bench", "harper-os", "harper-collections", "harper-error"]
 resolver = "2"
 exclude = ["harper-desktop/src-tauri", "third_party/tree-sitter", "third_party/typst-timing"]
 
@@ -41,5 +41,6 @@ opt-level = 3
 # newer release over the folder and make the same two changes.
 [patch.crates-io]
 tree-sitter = { path = "third_party/tree-sitter" }
-# typst-timing writing its events with harper-json instead of serde_json.
+# typst-timing writing its events with harper-json instead of serde_json, and locking them with
+# the standard library's Mutex instead of parking_lot's.
 typst-timing = { path = "third_party/typst-timing" }

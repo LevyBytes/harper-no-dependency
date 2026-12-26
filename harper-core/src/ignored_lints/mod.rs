@@ -57,11 +57,9 @@ impl IgnoredLints {
 
 #[cfg(test)]
 mod tests {
-    use quickcheck::TestResult;
-    use quickcheck_macros::quickcheck;
-
     use super::IgnoredLints;
     use crate::linting::create_test_pool;
+    use crate::property::{Outcome, Random, check};
     use crate::spell::FstDictionary;
     use crate::{
         Dialect, Document,
@@ -74,38 +72,43 @@ mod tests {
         LintGroup::new_curated(FstDictionary::curated(), Dialect::American)
     );
 
-    #[quickcheck]
-    fn can_ignore_all(text: String) -> bool {
-        let document = Document::new_markdown_default_curated(&text);
+    #[test]
+    fn can_ignore_all() {
+        check(Random::text, |text| {
+            let document = Document::new_markdown_default_curated(text);
 
-        let mut lints = test_linter().lint(&document);
+            let mut lints = test_linter().lint(&document);
 
-        let mut ignored = IgnoredLints::new();
+            let mut ignored = IgnoredLints::new();
 
-        for lint in &lints {
-            ignored.ignore_lint(lint, &document);
-        }
+            for lint in &lints {
+                ignored.ignore_lint(lint, &document);
+            }
 
-        ignored.remove_ignored(&mut lints, &document);
-        lints.is_empty()
+            ignored.remove_ignored(&mut lints, &document);
+            assert!(lints.is_empty());
+        });
     }
 
-    #[quickcheck]
-    fn can_ignore_first(text: String) -> TestResult {
-        let document = Document::new_markdown_default_curated(&text);
+    #[test]
+    fn can_ignore_first() {
+        check(Random::text, |text| {
+            let document = Document::new_markdown_default_curated(text);
 
-        let mut lints = test_linter().lint(&document);
+            let mut lints = test_linter().lint(&document);
 
-        let Some(first) = lints.first().cloned() else {
-            return TestResult::discard();
-        };
+            let Some(first) = lints.first().cloned() else {
+                return Outcome::Discarded;
+            };
 
-        let mut ignored = IgnoredLints::new();
-        ignored.ignore_lint(&first, &document);
+            let mut ignored = IgnoredLints::new();
+            ignored.ignore_lint(&first, &document);
 
-        ignored.remove_ignored(&mut lints, &document);
+            ignored.remove_ignored(&mut lints, &document);
 
-        TestResult::from_bool(!lints.contains(&first))
+            assert!(!lints.contains(&first));
+            Outcome::Checked
+        });
     }
 
     // Check that ignoring the nth lint found in source text actually removes it (and no others).

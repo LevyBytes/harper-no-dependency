@@ -121,11 +121,22 @@ impl Operator {
     }
 }
 
-#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[derive(Debug, Clone, Copy)]
 pub enum Error {
-    #[error("Unmatched bracket at index: {index}")]
     UnmatchedBracket { index: usize },
 }
+
+impl Display for Error {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnmatchedBracket { index } => {
+                write!(f, "Unmatched bracket at index: {index}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 #[cfg(test)]
 mod tests {

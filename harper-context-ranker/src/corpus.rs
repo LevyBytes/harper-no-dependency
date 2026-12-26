@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use flate2::read::MultiGzDecoder;
+use harper_deflate::GzipReader;
 use hashbrown::HashMap;
 use serde::Deserialize;
 
@@ -271,7 +271,7 @@ pub fn for_each_document(
 ) -> io::Result<()> {
     let file = File::open(&task.path)
         .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", task.path.display())))?;
-    let mut reader = BufReader::with_capacity(1 << 20, MultiGzDecoder::new(file));
+    let mut reader = BufReader::with_capacity(1 << 20, GzipReader::new(file));
     let mut line = String::new();
     let mut line_no = 0;
 
@@ -420,11 +420,10 @@ pub fn vocabulary(
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File};
-    use std::io::Write;
+    use std::fs;
     use std::path::Path;
 
-    use flate2::{Compression, write::GzEncoder};
+    use harper_deflate::{Level, gzip};
     use hashbrown::HashMap;
 
     use super::{
@@ -442,11 +441,8 @@ mod tests {
     }
 
     fn write_gz(path: &Path, lines: &[harper_json::Value]) {
-        let mut gz = GzEncoder::new(File::create(path).unwrap(), Compression::default());
-        for line in lines {
-            writeln!(gz, "{line}").unwrap();
-        }
-        gz.finish().unwrap();
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(path, gzip(text.as_bytes(), Level::Fast)).unwrap();
     }
 
     fn doc(id: &str, license: &str, year: &str) -> harper_json::Value {

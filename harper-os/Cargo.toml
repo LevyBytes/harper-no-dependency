@@ -1,0 +1,9 @@
+[package]
+name = "harper-os"
+version = "3.4.0"
+edition = "2024"
+description = "The folders for a user's files and opening URLs on Windows, macOS and Linux for Harper, with no dependencies."
+license = "Apache-2.0"
+repository = "https://github.com/LevyBytes/harper-no-dependency"
+
+[dependencies]

@@ -707,7 +707,7 @@ fuzz:
 
   while true
   do
-      QUICKCHECK_TESTS=100000 cargo test
+      HARPER_PROPERTY_CASES=100000 cargo test
       if [[ x$? != x0 ]] ; then
           exit $?
       fi
