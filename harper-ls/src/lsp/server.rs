@@ -255,6 +255,11 @@ async fn write_messages<W: AsyncWrite + Unpin>(
     }
 }
 
+/// Whether `id` has one of the types that JSON-RPC allows for an ID.
+fn is_message_id(id: &Value) -> bool {
+    id.is_null() || id.is_string() || id.as_i64().is_some()
+}
+
 /// A request still running.
 struct Task {
     /// Tells this request apart from a later one that reuses its id.
@@ -316,6 +321,14 @@ where
         let method = incoming.get("method").and_then(Value::as_str);
         let id = incoming.get("id").cloned();
         let params = incoming.get("params").cloned();
+        let has_version = incoming.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
+        if !has_version || id.as_ref().is_some_and(|id| !is_message_id(id)) {
+            // The ID in a response is the server's own, so it is not sent back.
+            let id = id.filter(|id| method.is_some() && is_message_id(id));
+            let id = id.unwrap_or(Value::Null);
+            let _ = out.send(response(id, Err(Error::invalid_request())));
+            continue;
+        }
         match (method, id) {
             (Some(method), Some(id)) => handle_request(
                 &server,

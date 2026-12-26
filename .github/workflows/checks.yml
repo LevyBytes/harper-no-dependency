@@ -9,6 +9,7 @@ on:
     branches: ["master"]
   pull_request:
     branches: ["master"]
+  merge_group:
   # Weekly, so an advisory published against a crate already locked is reported without a
   # code change. GitHub notifies the workflow's author when a scheduled run fails.
   schedule:
@@ -77,8 +78,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Asks OSV (https://osv.dev) about every crates.io package in Cargo.lock. A crate
-      # with a published advisory is replaced with native code, not updated.
+      # Asks OSV (https://osv.dev) about every crates.io package in Cargo.lock, and about the
+      # crates.io versions that the patched copies in third_party come from. A crate with a
+      # published advisory is replaced with native code, not updated.
       - name: No crate with a published advisory
         shell: python
         run: |
@@ -86,7 +88,10 @@ jobs:
 
           with open("Cargo.lock", "rb") as lock:
               packages = tomllib.load(lock)["package"]
-          crates = [(p["name"], p["version"]) for p in packages if p.get("source", "").startswith("registry+")]
+          with open("Cargo.toml", "rb") as manifest:
+              patched = tomllib.load(manifest).get("patch", {}).get("crates-io", {})
+          crates = [(p["name"], p["version"]) for p in packages
+                    if p.get("source", "").startswith("registry+") or p["name"] in patched]
           queries = [{"package": {"ecosystem": "crates.io", "name": name}, "version": version} for name, version in crates]
           request = urllib.request.Request("https://api.osv.dev/v1/querybatch", json.dumps({"queries": queries}).encode(),
                                            {"Content-Type": "application/json"})
@@ -101,17 +106,18 @@ jobs:
           print(f"{len(crates)} crates from crates.io, {len(found)} with a published advisory")
           raise SystemExit(1 if found else 0)
       # Compares the crates from outside the repository with the ones the base branch locks.
-      # A new version of a crate already there is not a new crate.
+      # A new version of a crate already there is not a new crate. The same name from another
+      # registry or a Git repository is.
       - name: No new crates
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         shell: python
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           import os, subprocess, tomllib
 
           def outside(text):
-              return {p["name"] for p in tomllib.loads(text)["package"] if p.get("source", "").startswith(("registry+", "git+"))}
+              return {(p["name"], p["source"]) for p in tomllib.loads(text)["package"] if "source" in p}
 
           base = os.environ["BASE_SHA"]
           subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", base], check=True)
@@ -120,7 +126,7 @@ jobs:
           with open("Cargo.lock", encoding="utf-8") as lock:
               after = outside(lock.read())
           added = sorted(after - before)
-          for name in added:
-              print(f"::error::{name} is a new crate")
+          for name, source in added:
+              print(f"::error::{name} from {source} is a new crate")
           print(f"Crates from outside the repository: {len(before)} on the base branch, {len(after)} here, {len(added)} new")
           raise SystemExit(1 if added else 0)

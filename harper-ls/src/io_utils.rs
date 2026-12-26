@@ -1,4 +1,5 @@
 use harper_error::message;
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use crate::lsp::types::Uri;
@@ -23,7 +24,7 @@ pub fn existing_document_file(folder: &Path, uri: &Uri) -> harper_error::Result<
     let path = folder.join(&name);
 
     if cfg!(windows) && !path.exists() {
-        let former_path = folder.join(former_name(&name));
+        let former_path = folder.join(former_name(&name.to_string_lossy()));
         if former_path.exists() {
             return Ok(former_path);
         }
@@ -34,25 +35,32 @@ pub fn existing_document_file(folder: &Path, uri: &Uri) -> harper_error::Result<
 
 /// Rewrites a path to a filename using the same conventions as
 /// [Neovim's undo-files](https://neovim.io/doc/user/options.html#'undodir').
-fn fileify_path(uri: &Uri) -> harper_error::Result<String> {
-    let mut rewritten = String::new();
+fn fileify_path(uri: &Uri) -> harper_error::Result<OsString> {
+    let mut rewritten = OsString::new();
 
-    // We assume all URLs are local files and have a base.
+    // On Windows, the path of a file on another computer starts with the two backslashes that
+    // become this. Elsewhere, it would get the name of the local file `/server/share`.
+    if !cfg!(windows) && uri.is_remote() {
+        rewritten.push("%%");
+    }
+
+    // We assume that all URLs have a base.
     for seg in uri
         .to_file_path()
         .ok_or_else(|| message!("Unable to convert URI to file path."))?
         .components()
     {
         if !matches!(seg, Component::RootDir) {
-            rewritten.push_str(&seg.as_os_str().to_string_lossy());
-            rewritten.push('%');
+            rewritten.push(seg.as_os_str());
+            rewritten.push("%");
         }
     }
 
     // A path starts with `C:` or `\\server\share` on Windows. Joined to a folder, a name that starts
     // like that would be a path of its own, outside of the folder.
     if cfg!(windows) {
-        rewritten = rewritten.replace([':', '\\', '/'], "%");
+        let name = rewritten.to_string_lossy();
+        return Ok(name.replace([':', '\\', '/'], "%").into());
     }
 
     Ok(rewritten)
@@ -91,7 +99,17 @@ mod tests {
             (
                 "file://server/share/notes/a.md",
                 "%%server%share%notes%a.md%",
-                "share%notes%a.md%",
+                "%%server%share%notes%a.md%",
+            ),
+            (
+                "file://other/share/notes/a.md",
+                "%%other%share%notes%a.md%",
+                "%%other%share%notes%a.md%",
+            ),
+            (
+                "file:///server/share/notes/a.md",
+                "server%share%notes%a.md%",
+                "server%share%notes%a.md%",
             ),
         ] {
             let uri: Uri = uri.parse().unwrap();
@@ -108,6 +126,13 @@ mod tests {
             assert_eq!(existing_document_file(folder, &uri).unwrap(), path);
             fs::remove_file(&path).unwrap();
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn names_that_are_not_utf_8_stay_apart() {
+        let file = |uri: &str| document_file("/".as_ref(), &uri.parse().unwrap()).unwrap();
+        assert_ne!(file("file:///%FE.md"), file("file:///%FF.md"));
     }
 
     #[test]

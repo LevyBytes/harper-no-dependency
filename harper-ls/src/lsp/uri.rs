@@ -86,8 +86,8 @@ impl FromStr for Uri {
     }
 }
 
-/// Decodes `%XX` escapes; bytes that do not form UTF-8 become replacement characters.
-fn percent_decode(text: &str) -> String {
+/// Decodes `%XX` escapes. The bytes need not form UTF-8.
+fn percent_decode(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -103,7 +103,25 @@ fn percent_decode(text: &str) -> String {
             i += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
+}
+
+/// The path that `bytes` spell. Every file name is bytes, whatever they mean.
+#[cfg(unix)]
+fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+
+    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+/// The path that `bytes` spell, if they are UTF-8. A file name is text.
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+    String::from_utf8(bytes).ok().map(PathBuf::from)
+}
+
+fn is_localhost(host: &[u8]) -> bool {
+    host.eq_ignore_ascii_case(b"localhost")
 }
 
 impl Uri {
@@ -144,24 +162,38 @@ impl Uri {
         &rest[..end]
     }
 
-    /// The local path the URI names. The scheme is not checked. On Windows,
-    /// `file:///C:/notes.md` names `C:/notes.md` and `file://server/share/notes.md` names
-    /// `\\server\share\notes.md`.
+    /// Whether the URI names something on another computer, as `file://server/share/notes.md`
+    /// does.
+    pub fn is_remote(&self) -> bool {
+        let host = percent_decode(self.host().unwrap_or_default());
+        !host.is_empty() && !is_localhost(&host)
+    }
+
+    /// The path the URI names. The scheme is not checked. On Windows, `file:///C:/notes.md`
+    /// names `C:/notes.md` and `file://server/share/notes.md` names `\\server\share\notes.md`.
+    /// Elsewhere, the second names `//server/share/notes.md`, which is no local `/share`.
     pub fn to_file_path(&self) -> Option<PathBuf> {
         let path = percent_decode(self.raw_path());
         if path.is_empty() {
             return None;
         }
+        let host = percent_decode(self.host().unwrap_or_default());
         if cfg!(windows) {
-            let host = percent_decode(self.host().unwrap_or_default());
-            let has_drive = path.get(2..3) == Some(":");
-            if host.is_empty() || (host.eq_ignore_ascii_case("localhost") && has_drive) {
+            let has_drive = path.get(2) == Some(&b':');
+            if host.is_empty() || (is_localhost(&host) && has_drive) {
                 // `file:///c:/...` has a slash before the drive letter.
-                return Some(PathBuf::from(path.get(1..)?));
+                return path_from_bytes(path.get(1..)?.to_vec());
             }
-            return Some(PathBuf::from(format!("//{host}{path}").replace('/', "\\")));
+        } else if !self.is_remote() {
+            return path_from_bytes(path);
         }
-        Some(PathBuf::from(path))
+        let mut full = [b"//".as_slice(), &host, &path].concat();
+        if cfg!(windows) {
+            for byte in full.iter_mut().filter(|byte| **byte == b'/') {
+                *byte = b'\\';
+            }
+        }
+        path_from_bytes(full)
     }
 }
 
@@ -193,6 +225,7 @@ impl<'de> Deserialize<'de> for Uri {
 #[cfg(test)]
 mod tests {
     use super::Uri;
+    #[cfg(windows)]
     use std::path::PathBuf;
 
     #[test]
@@ -212,10 +245,22 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     fn file_paths() {
-        let uri: Uri = "file:///home/user/a%20b.md".parse().unwrap();
-        assert_eq!(uri.to_file_path(), Some(PathBuf::from("/home/user/a b.md")));
+        use std::os::unix::ffi::OsStrExt;
+
+        let cases: [(&str, &[u8]); 4] = [
+            ("file:///home/a%20b.md", b"/home/a b.md"),
+            ("file://localhost/home/a.md", b"/home/a.md"),
+            ("file://server/share/a.md", b"//server/share/a.md"),
+            // A file name need not be UTF-8.
+            ("file:///home/%FFa.md", b"/home/\xffa.md"),
+        ];
+        for (uri, path) in cases {
+            let uri: Uri = uri.parse().unwrap();
+            // Compared as bytes, because a path with two slashes first equals one with one.
+            assert_eq!(uri.to_file_path().unwrap().as_os_str().as_bytes(), path);
+        }
     }
 
     #[test]
@@ -237,6 +282,24 @@ mod tests {
         let path = uri.to_file_path().unwrap();
         assert_eq!(path.to_str(), Some(r"\\wsl$\Ubuntu\home\a b.md"));
         assert!(path.is_absolute());
+
+        // No file name on Windows holds such a byte, so this is not another file's name.
+        let uri: Uri = "file:///c:/%FFa.md".parse().unwrap();
+        assert_eq!(uri.to_file_path(), None);
+    }
+
+    #[test]
+    fn only_other_computers_are_remote() {
+        for (uri, remote) in [
+            ("file:///home/a.md", false),
+            ("file://localhost/home/a.md", false),
+            ("file://LOCALHOST/home/a.md", false),
+            ("untitled:Untitled-1", false),
+            ("file://server/share/a.md", true),
+            ("file://me@server:22/share/a.md", true),
+        ] {
+            assert_eq!(uri.parse::<Uri>().unwrap().is_remote(), remote, "{uri}");
+        }
     }
 
     #[test]

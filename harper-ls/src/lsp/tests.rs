@@ -154,6 +154,32 @@ async fn refuses_requests_before_initialize() {
 }
 
 #[tokio::test]
+async fn refuses_malformed_messages() {
+    let (mut peer, _) = initialized_peer().await;
+    let shutdown = |id: Value| json!({"jsonrpc": "2.0", "id": id, "method": "shutdown"});
+    for (message, id) in [
+        (json!({"id": 2, "method": "shutdown"}), json!(2)),
+        (json!({"jsonrpc": "1.0", "method": "exit"}), Value::Null),
+        (shutdown(json!(true)), Value::Null),
+        (shutdown(json!({"a": 1})), Value::Null),
+        // A response, whose ID the client would take for one of its own.
+        (json!({"id": 3, "result": null}), Value::Null),
+        (json!([]), Value::Null),
+    ] {
+        peer.send(message).await;
+        let response = peer.receive().await;
+        assert_eq!(response["id"], id);
+        assert_eq!(response["error"]["code"], -32600);
+    }
+
+    // None of them stopped the server.
+    peer.send(shutdown(json!("last"))).await;
+    let response = peer.receive().await;
+    assert_eq!(response["id"], "last");
+    assert!(response.get("error").is_none());
+}
+
+#[tokio::test]
 async fn lifecycle() {
     let (mut peer, served) = initialized_peer().await;
 

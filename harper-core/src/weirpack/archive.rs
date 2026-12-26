@@ -147,18 +147,21 @@ impl Entry<'_> {
     }
 }
 
-fn u16_at(bytes: &[u8], at: usize) -> Result<u16, ArchiveError> {
+/// The `N` bytes from `at` on. An archive's own offsets come here, so `at` can be any number.
+fn bytes_at<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], ArchiveError> {
     bytes
-        .get(at..at + 2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .get(at..)
+        .and_then(|rest| rest.first_chunk())
+        .copied()
         .ok_or(ArchiveError::Corrupt("a record is cut short"))
 }
 
+fn u16_at(bytes: &[u8], at: usize) -> Result<u16, ArchiveError> {
+    bytes_at(bytes, at).map(u16::from_le_bytes)
+}
+
 fn u32_at(bytes: &[u8], at: usize) -> Result<u32, ArchiveError> {
-    bytes
-        .get(at..at + 4)
-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .ok_or(ArchiveError::Corrupt("a record is cut short"))
+    bytes_at(bytes, at).map(u32::from_le_bytes)
 }
 
 fn slice_at(bytes: &[u8], at: usize, len: usize) -> Result<&[u8], ArchiveError> {
@@ -376,7 +379,8 @@ pub fn write<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        ArchiveError, CENTRAL_HEADER_SIZE, MAX_ENTRIES, MAX_ENTRY_SIZE, MAX_TOTAL_SIZE, read, write,
+        ArchiveError, CENTRAL_HEADER_SIZE, MAX_ENTRIES, MAX_ENTRY_SIZE, MAX_TOTAL_SIZE, read,
+        u16_at, u32_at, write,
     };
 
     fn decode_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
@@ -429,6 +433,15 @@ mod tests {
         let bytes = write(vec![("a.weir", b"expr main a".as_slice())]).unwrap();
         for cut in 0..bytes.len() {
             assert!(decode_all(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn records_outside_the_archive_are_corrupt() {
+        // On a 32-bit system, the offsets in an archive reach the largest `usize`.
+        for at in [3, 5, usize::MAX - 1, usize::MAX] {
+            assert!(u16_at(b"PK\x05\x06", at).is_err(), "{at}");
+            assert!(u32_at(b"PK\x05\x06", at).is_err(), "{at}");
         }
     }
 

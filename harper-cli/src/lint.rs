@@ -38,24 +38,28 @@ pub fn load_dict(path: &Path) -> harper_error::Result<MutableDictionary> {
     Ok(dict)
 }
 
-fn load_weirpacks(inputs: &[SingleInput]) -> harper_error::Result<Vec<Weirpack>> {
-    let mut packs = Vec::new();
-    for input in inputs {
-        let Some(file) = input.as_file() else {
-            bail!(
-                "Weirpack inputs must be files, got {}",
-                input.get_identifier()
-            );
-        };
+/// A pack whose rules and words can be used, with its words.
+fn load_weirpack(
+    input: &SingleInput,
+) -> harper_error::Result<(Weirpack, Option<MutableDictionary>)> {
+    let Some(file) = input.as_file() else {
+        bail!(
+            "Weirpack inputs must be files, got {}",
+            input.get_identifier()
+        );
+    };
 
-        let path = file.path();
-        let bytes = fs::read(path)
-            .with_context(|| format!("Failed to read weirpack {}", path.display()))?;
-        let pack = Weirpack::from_bytes(&bytes)
-            .with_context(|| format!("Failed to load weirpack {}", path.display()))?;
-        packs.push(pack);
-    }
-    Ok(packs)
+    let path = file.path();
+    let bytes =
+        fs::read(path).with_context(|| format!("Failed to read weirpack {}", path.display()))?;
+    Weirpack::from_bytes(&bytes)
+        .and_then(|pack| {
+            // The rules are parsed for each text again; an error in one is found here, once.
+            pack.to_lint_group()?;
+            let words = pack.load_dictionary()?;
+            Ok((pack, words))
+        })
+        .with_context(|| format!("Failed to load weirpack {}", path.display()))
 }
 
 /// Path version of harper-ls file dictionary name rewriting.
@@ -194,7 +198,20 @@ pub fn lint(
         inputs.push(SingleInput::from(StdinInput).into());
     }
 
-    let weirpacks = load_weirpacks(weirpack_inputs)?;
+    // A pack that cannot be used does not keep the others from being used. It is named here, and
+    // the run ends with a failure, so nobody takes its rules for checked.
+    let mut weirpacks = Vec::new();
+    let mut weirpack_words = Vec::new();
+    for input in weirpack_inputs {
+        match load_weirpack(input) {
+            Ok((pack, words)) => {
+                weirpacks.push(pack);
+                weirpack_words.extend(words);
+            }
+            Err(error) => eprintln!("Error: {error:#}"),
+        }
+    }
+    let refused_weirpacks = weirpack_inputs.len() - weirpacks.len();
 
     // Filter out any rules from ignore/only lists that don't exist in the current config
     // Uses a cached config to avoid expensive linter initialization
@@ -228,6 +245,9 @@ pub fn lint(
     // Create merged dictionary with base dictionary
     let mut curated_plus_user_dict = MergedDictionary::new();
     curated_plus_user_dict.add_dictionary(Arc::new(curated_dictionary));
+    for words in weirpack_words {
+        curated_plus_user_dict.add_dictionary(Arc::new(words));
+    }
 
     let user_dict_msg = match load_dict(&user_dict_path) {
         Ok(user_dict) => {
@@ -354,6 +374,17 @@ pub fn lint(
         }
     }
 
+    if refused_weirpacks > 0 {
+        bail!(
+            "{}{refused_weirpacks} of {} Weirpacks could not be used",
+            if has_lints {
+                "Lints were found, and "
+            } else {
+                ""
+            },
+            weirpack_inputs.len()
+        );
+    }
     if has_lints {
         bail!("Lints were found");
     }

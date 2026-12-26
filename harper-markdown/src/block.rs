@@ -315,23 +315,20 @@ fn atx_content(bytes: &[u8], after_hashes: usize, end: usize) -> (usize, usize) 
     (start, start + limit)
 }
 
-/// A metadata block opening at `start`: `---` or `+++` alone on its line, a non-blank first
-/// line, and a closing line before the end.
-fn metadata_opening(bytes: &[u8], start: usize) -> bool {
-    let Some(&c) = bytes.get(start) else {
+/// Whether a document starts with a metadata block: `---` or `+++` alone on its line, a non-blank
+/// first line, and a closing line before the end.
+fn metadata_opening(bytes: &[u8]) -> bool {
+    let Some(&c) = bytes.first() else {
         return false;
     };
     if c != b'-' && c != b'+' {
         return false;
     }
-    if bytes[start..].iter().take_while(|&&b| b == c).count() != 3 {
+    if bytes.iter().take_while(|&&b| b == c).count() != 3 {
         return false;
     }
-    let first_end = start + line_end(&bytes[start..]);
-    if !bytes[start + 3..first_end]
-        .iter()
-        .all(u8::is_ascii_whitespace)
-    {
+    let first_end = line_end(bytes);
+    if !bytes[3..first_end].iter().all(u8::is_ascii_whitespace) {
         return false;
     }
     let mut pos = first_end + eol_len(&bytes[first_end..]);
@@ -1197,7 +1194,9 @@ impl Parser<'_> {
                 }
                 continue;
             }
-            if !continuing && ind == 0 && metadata_opening(bytes, p) {
+            // Only the start of the document is metadata. The same lines later on are a rule and a
+            // heading.
+            if p == 0 && metadata_opening(bytes) {
                 self.close_to(container);
                 self.open_block(Kind::Metadata { segs: Vec::new() }, p, eol_end);
                 self.set_blank(container, false);

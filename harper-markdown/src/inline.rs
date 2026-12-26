@@ -129,6 +129,42 @@ enum Opener {
     Disabled,
 }
 
+/// The opening brackets that a closing one can still match, the innermost last.
+#[derive(Default)]
+struct Openers {
+    stack: Vec<(usize, Opener)>,
+    /// How many of the outermost ones hold no link opener that is still enabled.
+    settled: usize,
+}
+
+impl Openers {
+    fn push(&mut self, node: usize, opener: Opener) {
+        self.stack.push((node, opener));
+    }
+
+    fn pop(&mut self) -> Option<(usize, Opener)> {
+        let innermost = self.stack.pop();
+        self.settled = self.settled.min(self.stack.len());
+        innermost
+    }
+
+    fn clear(&mut self) {
+        self.stack.clear();
+        self.settled = 0;
+    }
+
+    /// Disables the link openers, because a link may not contain another link, autolinks
+    /// included. This visits each opener once, however often it is called.
+    fn disable_links(&mut self) {
+        for (_, opener) in &mut self.stack[self.settled..] {
+            if *opener == Opener::Link {
+                *opener = Opener::Disabled;
+            }
+        }
+        self.settled = self.stack.len();
+    }
+}
+
 /// The character ending just before `at`.
 fn char_before(text: &[u8], at: usize) -> Option<char> {
     if at == 0 {
@@ -425,16 +461,16 @@ impl<'a, 'b> Inline<'a, 'b> {
 
     /// Resolves raw HTML, autolinks, math, code spans and links, left to right.
     fn first_pass(&mut self) {
-        let mut links: Vec<(usize, Opener)> = Vec::new();
-        let mut wikilinks: Vec<(usize, Opener)> = Vec::new();
+        let mut links = Openers::default();
+        let mut wikilinks = Openers::default();
         let mut html_misses = scan::HtmlMisses::default();
-        let disable = |stack: &mut Vec<(usize, Opener)>| {
-            for entry in stack.iter_mut() {
-                if entry.1 == Opener::Link {
-                    entry.1 = Opener::Disabled;
-                }
+        // The last run of backticks of each length, so that no search for one starts after it.
+        let mut last_runs: HashMap<usize, usize> = HashMap::new();
+        for (n, node) in self.nodes.iter().enumerate() {
+            if let Kind::MaybeCode { count, .. } = node.kind {
+                last_runs.insert(count, n);
             }
-        };
+        }
 
         let mut prev: Option<usize> = None;
         let mut cur = (!self.nodes.is_empty()).then_some(0);
@@ -470,9 +506,8 @@ impl<'a, 'b> Inline<'a, 'b> {
                             self.nodes[n].end = end;
                             self.nodes[n].next = after;
                             self.nodes[n].child = Some(child);
-                            // A link may not contain another link, autolinks included.
-                            disable(&mut links);
-                            disable(&mut wikilinks);
+                            links.disable_links();
+                            wikilinks.disable_links();
                             prev = Some(n);
                             cur = after;
                             continue;
@@ -532,7 +567,7 @@ impl<'a, 'b> Inline<'a, 'b> {
                 }
                 Kind::MaybeCode { count, backslash } => {
                     let wanted = if backslash { count - 1 } else { count };
-                    if wanted == 0 {
+                    if last_runs.get(&wanted).is_none_or(|&last| last <= n) {
                         self.make_text(n);
                     } else {
                         let mut scan = self.nodes[n].next;
@@ -558,9 +593,9 @@ impl<'a, 'b> Inline<'a, 'b> {
                         .next
                         .is_some_and(|x| self.nodes[x].kind == Kind::LinkOpen);
                     if doubled {
-                        wikilinks.push((n, Opener::Link));
+                        wikilinks.push(n, Opener::Link);
                     }
-                    links.push((n, Opener::Link));
+                    links.push(n, Opener::Link);
                 }
                 Kind::ImageOpen => {
                     self.make_text(n);
@@ -568,9 +603,9 @@ impl<'a, 'b> Inline<'a, 'b> {
                         .next
                         .is_some_and(|x| self.nodes[x].kind == Kind::LinkOpen);
                     if doubled {
-                        wikilinks.push((n, Opener::Image));
+                        wikilinks.push(n, Opener::Image);
                     }
-                    links.push((n, Opener::Image));
+                    links.push(n, Opener::Image);
                 }
                 Kind::LinkClose { could_be_ref } => {
                     self.make_text(n);
@@ -579,8 +614,8 @@ impl<'a, 'b> Inline<'a, 'b> {
                         .next
                         .is_some_and(|x| matches!(self.nodes[x].kind, Kind::LinkClose { .. }));
                     if doubled && let Some(link) = self.wikilink(n, prev, &mut wikilinks) {
-                        disable(&mut links);
-                        disable(&mut wikilinks);
+                        links.disable_links();
+                        wikilinks.disable_links();
                         prev = Some(link);
                         cur = self.nodes[link].next;
                         continue;
@@ -610,8 +645,8 @@ impl<'a, 'b> Inline<'a, 'b> {
                             self.nodes[opener].next = after;
                             self.nodes[opener].end = after_ix;
                             if ty == Opener::Link {
-                                disable(&mut links);
-                                disable(&mut wikilinks);
+                                links.disable_links();
+                                wikilinks.disable_links();
                             }
                             n = opener;
                             prev = Some(n);
@@ -731,8 +766,8 @@ impl<'a, 'b> Inline<'a, 'b> {
                                 }
                                 self.nodes[opener].end = end;
                                 if ty == Opener::Link {
-                                    disable(&mut links);
-                                    disable(&mut wikilinks);
+                                    links.disable_links();
+                                    wikilinks.disable_links();
                                 }
                                 n = opener;
                                 prev = Some(n);
@@ -754,9 +789,9 @@ impl<'a, 'b> Inline<'a, 'b> {
         &mut self,
         close: usize,
         prev: Option<usize>,
-        stack: &mut Vec<(usize, Opener)>,
+        openers: &mut Openers,
     ) -> Option<usize> {
-        let (opener, ty) = stack.pop()?;
+        let (opener, ty) = openers.pop()?;
         if ty == Opener::Disabled {
             return None;
         }

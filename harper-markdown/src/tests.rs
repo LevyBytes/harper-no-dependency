@@ -226,6 +226,17 @@ fn rendering_keeps_code_and_hides_metadata() {
 }
 
 #[test]
+fn metadata_only_starts_a_document() {
+    let html = render("Intro\n\n---\nA section\n---\n");
+    assert!(html.contains("<hr"), "{html}");
+    assert!(html.contains("<h2>A section</h2>"), "{html}");
+
+    let html = render("+++\ntitle = 'secret'\n+++\nBody\n\n+++\nshown\n+++\n");
+    assert!(!html.contains("secret"), "{html}");
+    assert!(html.contains("shown"), "{html}");
+}
+
+#[test]
 fn escaped_pipes_in_table_code_spans() {
     let code: Vec<String> = parse("| `a\\|b` |\n|---|\n")
         .into_iter()
@@ -314,6 +325,50 @@ fn unclosed_html_openers_are_not_searched_again() {
         let source = format!("x {}", opener.repeat(100_000));
         assert_eq!(texts(&source).concat(), source);
     }
+}
+
+#[test]
+fn disabled_link_openers_are_not_visited_again() {
+    let count = 100_000;
+    let source = format!("{}{}", "[".repeat(count), "<a@b.c>".repeat(count));
+    let links = parse(&source)
+        .into_iter()
+        .filter(|(e, _)| matches!(e, Event::Start(Tag::Link { .. })))
+        .count();
+    assert_eq!(links, count);
+}
+
+#[test]
+fn backticks_without_a_closer_are_not_searched_again() {
+    // The escaped backtick leaves an opener of one, and every later run has two.
+    let source = format!("x {}", "\\``x".repeat(100_000));
+    assert_eq!(texts(&source).concat(), source.replace('\\', ""));
+
+    let code: Vec<String> = parse("``a`b`` \\``c` `d")
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Code(text) => Some(text.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(code, ["a`b", "c"]);
+}
+
+#[test]
+fn links_around_a_link_are_text() {
+    let destinations = |source: &str| -> Vec<String> {
+        parse(source)
+            .into_iter()
+            .filter_map(|(e, _)| match e {
+                Event::Start(Tag::Link { dest, .. }) => Some(dest.into_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    // The openers after a link are new, also when older ones are disabled already.
+    assert_eq!(destinations("[a [b](u) c](v) [d](w)"), ["u", "w"]);
+    assert_eq!(destinations("[a [b](u) [c](v) d](w)"), ["u", "v"]);
+    assert_eq!(destinations("[a [b](u) c] [d [e](v) f](w)"), ["u", "v"]);
 }
 
 fn texts(source: &str) -> Vec<String> {
