@@ -11,3 +11,7 @@ harper-core = { path = "../harper-core", version = "3.0.0" }
 typst-syntax = { version = "0.14.2" }
 itertools = "0.15.0"
 harper-paste = { path = "../harper-paste", version = "3.4.0" }
+
+[dev-dependencies]
+harper-json = { path = "../harper-json", version = "3.4.0" }
+typst-timing = "0.14.2"

@@ -614,9 +614,11 @@ name = "harper-typst"
 version = "3.4.0"
 dependencies = [
  "harper-core",
+ "harper-json",
  "harper-paste",
  "itertools 0.15.0",
  "typst-syntax",
+ "typst-timing",
 ]
 
 [[package]]
