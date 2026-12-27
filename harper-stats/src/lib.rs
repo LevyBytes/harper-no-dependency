@@ -1,15 +1,17 @@
 mod record;
 mod summary;
+mod uuid_v4;
 
 use std::io::{self, Read, Write};
 use std::io::{BufRead, BufReader};
 
 use harper_core::TokenKind;
+use harper_json::Serializer;
 pub use record::Record;
 pub use record::RecordKind;
 use serde::Serialize;
-use serde_json::Serializer;
 pub use summary::Summary;
+pub use uuid_v4::Uuid;
 
 /// A collection of logged statistics for the various Harper frontends.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -70,7 +72,7 @@ impl Stats {
         for line_res in br.lines() {
             let line = line_res?;
 
-            let record: Record = serde_json::from_str(&line)?;
+            let record: Record = harper_json::from_str(&line)?;
             records.push(record);
         }
 
@@ -81,5 +83,38 @@ impl Stats {
 impl Default for Stats {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Stats;
+
+    /// The example in `docs/contributors/local-stats.md`.
+    const DOCUMENTED_FILE: &str = r#"{"kind":{"Lint":{"kind":"Spelling","context":[{"content":"mispelled","kind":{"kind":"Word","value":null}}]}},"when":1743696274,"uuid":"39d29bd0-5eb1-4bad-89ee-5a48531a4cbe"}
+{"kind":{"Lint":{"kind":"Spelling","context":[{"content":"isnt","kind":{"kind":"Word","value":null}}]}},"when":1743696281,"uuid":"22e1ca15-e583-49c5-9da3-bc7e625d9682"}
+{"kind":{"Lint":{"kind":"Spelling","context":[{"content":"Teasting","kind":{"kind":"Word","value":null}}]}},"when":1743696288,"uuid":"bd955190-a4d9-4f3e-b7df-d4bf6f12a415"}
+"#;
+
+    #[test]
+    fn reads_and_writes_the_documented_file() {
+        let stats = Stats::read(&mut DOCUMENTED_FILE.as_bytes()).unwrap();
+
+        assert_eq!(stats.records.len(), 3);
+        assert_eq!(
+            stats.records[1].uuid.to_string(),
+            "22e1ca15-e583-49c5-9da3-bc7e625d9682"
+        );
+
+        let mut written = Vec::new();
+        stats.write(&mut written).unwrap();
+        assert_eq!(String::from_utf8(written).unwrap(), DOCUMENTED_FILE);
+    }
+
+    #[test]
+    fn refuses_a_record_with_a_broken_uuid() {
+        let file = DOCUMENTED_FILE.replace("39d29bd0", "39d29bd");
+
+        assert!(Stats::read(&mut file.as_bytes()).is_err());
     }
 }

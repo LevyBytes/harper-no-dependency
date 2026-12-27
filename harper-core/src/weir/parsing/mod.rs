@@ -15,6 +15,10 @@ use super::{
     optimize::{optimize, optimize_expr},
 };
 
+/// The number of expressions that can be inside each other, the outermost included. An expression
+/// is parsed, matched and freed by functions that call themselves once for each level.
+pub const MAX_NESTING: usize = 100;
+
 /// Lex the entirety of a Weir document.
 fn lex(source: &[char]) -> Vec<Token> {
     lex_with(source, lex_weir_token)
@@ -132,7 +136,7 @@ fn inc_by_whitespace(cursor: &mut usize, tokens: &[Token]) {
 /// Asserts that a space is expected in the location of the cursor.
 /// Returns the proper arrow type that can be handled with the `?` syntax.
 fn expected_space(cursor: usize, tokens: &[Token], source: &[char]) -> Result<(), Error> {
-    let expected_space = &tokens[cursor];
+    let expected_space = tokens.get(cursor).ok_or(Error::EndOfInput)?;
 
     if !expected_space.kind.is_space() {
         return Err(Error::UnexpectedToken(expected_space.get_str(source)));

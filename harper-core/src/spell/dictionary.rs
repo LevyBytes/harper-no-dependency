@@ -1,5 +1,5 @@
-use blanket::blanket;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use super::CanonicalWordId;
 use super::FuzzyMatchResult;
@@ -11,7 +11,6 @@ pub static ANNOTATIONS_STR: &str = include_str!("../../annotations.json");
 /// An in-memory database that contains everything necessary to parse and analyze English text.
 ///
 /// See also: [`super::FstDictionary`] and [`super::MutableDictionary`].
-#[blanket(derive(Arc, Ref))]
 pub trait Dictionary: Send + Sync {
     /// Check if the dictionary contains any capitalization of a given word.
     fn contains_word(&self, word: &[char]) -> bool;
@@ -66,3 +65,88 @@ pub trait Dictionary: Send + Sync {
     /// Look for words that share a prefix with the provided word
     fn find_words_with_common_prefix(&self, word: &[char]) -> Vec<Cow<'_, [char]>>;
 }
+
+macro_rules! impl_dictionary_for_pointer {
+    ($($pointer:ty),*) => {$(
+        impl<D: Dictionary + ?Sized> Dictionary for $pointer {
+            fn contains_word(&self, word: &[char]) -> bool {
+                (**self).contains_word(word)
+            }
+
+            fn contains_word_str(&self, word: &str) -> bool {
+                (**self).contains_word_str(word)
+            }
+
+            fn contains_exact_word(&self, word: &[char]) -> bool {
+                (**self).contains_exact_word(word)
+            }
+
+            fn contains_exact_word_str(&self, word: &str) -> bool {
+                (**self).contains_exact_word_str(word)
+            }
+
+            fn fuzzy_match(
+                &self,
+                word: &[char],
+                max_distance: u8,
+                max_results: usize,
+            ) -> Vec<FuzzyMatchResult<'_>> {
+                (**self).fuzzy_match(word, max_distance, max_results)
+            }
+
+            fn fuzzy_match_str(
+                &self,
+                word: &str,
+                max_distance: u8,
+                max_results: usize,
+            ) -> Vec<FuzzyMatchResult<'_>> {
+                (**self).fuzzy_match_str(word, max_distance, max_results)
+            }
+
+            fn get_correct_capitalization_of(&self, word: &[char]) -> Option<&[char]> {
+                (**self).get_correct_capitalization_of(word)
+            }
+
+            fn get_correct_capitalizations_of(
+                &self,
+                word: &[char],
+            ) -> Box<dyn Iterator<Item = &[char]> + Send + '_> {
+                (**self).get_correct_capitalizations_of(word)
+            }
+
+            fn get_word_metadata(&self, word: &[char]) -> Option<Cow<'_, DictWordMetadata>> {
+                (**self).get_word_metadata(word)
+            }
+
+            fn get_word_metadata_str(&self, word: &str) -> Option<Cow<'_, DictWordMetadata>> {
+                (**self).get_word_metadata_str(word)
+            }
+
+            fn get_word_metadata_exact(&self, word: &[char]) -> Option<&DictWordMetadata> {
+                (**self).get_word_metadata_exact(word)
+            }
+
+            fn words_iter(&self) -> Box<dyn Iterator<Item = &[char]> + Send + '_> {
+                (**self).words_iter()
+            }
+
+            fn word_count(&self) -> usize {
+                (**self).word_count()
+            }
+
+            fn get_word_from_id(&self, id: &CanonicalWordId) -> Option<&[char]> {
+                (**self).get_word_from_id(id)
+            }
+
+            fn find_words_with_prefix(&self, prefix: &[char]) -> Vec<Cow<'_, [char]>> {
+                (**self).find_words_with_prefix(prefix)
+            }
+
+            fn find_words_with_common_prefix(&self, word: &[char]) -> Vec<Cow<'_, [char]>> {
+                (**self).find_words_with_common_prefix(word)
+            }
+        }
+    )*};
+}
+
+impl_dictionary_for_pointer!(&D, Arc<D>);

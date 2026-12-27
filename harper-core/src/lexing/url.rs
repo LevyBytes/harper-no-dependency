@@ -195,9 +195,8 @@ fn lex_uchar(source: &[char]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use rand::RngExt;
-
     use super::lex_url;
+    use crate::property::{Random, check_cases};
 
     fn assert_consumes_full(url: &str) {
         assert_consumes_part(url, url.len());
@@ -243,14 +242,8 @@ mod tests {
     /// situations.
     #[test]
     fn survives_random_chars() {
-        let mut rng = rand::rng();
-
-        let mut buf = [' '; 128];
-
-        for _ in 0..1 << 16 {
-            buf.fill_with(|| rng.random());
-
-            lex_url(&buf);
-        }
+        check_cases(1 << 16, Random::any_chars::<128>, |buf| {
+            lex_url(buf);
+        });
     }
 }

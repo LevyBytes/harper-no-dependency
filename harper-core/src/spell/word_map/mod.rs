@@ -3,8 +3,8 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use hashbrown::{DefaultHashBuilder, HashMap};
-use indexmap::IndexMap;
+use harper_collections::IndexMap;
+use hashbrown::HashMap;
 
 use crate::{
     DictWordMetadata,
@@ -26,7 +26,7 @@ pub use word_map_entry::WordMapEntry;
 ///
 /// The latter property is used to allow [`WordMap::case_folded`] to indirectly reference entries
 /// in [`WordMap::canonical`].
-type CanonicalStorage = IndexMap<CanonicalWordId, WordMapEntry, DefaultHashBuilder>;
+type CanonicalStorage = IndexMap<CanonicalWordId, WordMapEntry>;
 
 /// The most basic dictionary. Stores a list of words and their metadata, while allowing for
 /// efficient case-folded lookups.
@@ -153,7 +153,7 @@ impl WordMap {
 
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            canonical: IndexMap::with_capacity_and_hasher(capacity, DefaultHashBuilder::default()),
+            canonical: IndexMap::with_capacity(capacity),
             case_folded: HashMap::new(),
         }
     }
@@ -236,7 +236,7 @@ impl Index<usize> for WordMap {
 
 impl IntoIterator for WordMap {
     type Item = WordMapEntry;
-    type IntoIter = indexmap::map::IntoValues<CanonicalWordId, WordMapEntry>;
+    type IntoIter = harper_collections::IntoValues<CanonicalWordId, WordMapEntry>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.canonical.into_values()

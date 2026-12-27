@@ -221,11 +221,9 @@ fn should_capitalize_token(tok: &Token, source: &[char]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use quickcheck::TestResult;
-    use quickcheck_macros::quickcheck;
-
     use super::make_title_case_str;
     use crate::parsers::{Markdown, PlainEnglish};
+    use crate::property::{Outcome, Random, check};
     use crate::spell::FstDictionary;
 
     #[test]
@@ -313,66 +311,62 @@ mod tests {
         )
     }
 
-    #[quickcheck]
-    fn a_stays_lowercase(prefix: String, postfix: String) -> TestResult {
-        // There must be words other than the `a`.
-        if prefix.chars().any(|c| !c.is_ascii_alphabetic())
-            || prefix.is_empty()
-            || postfix.chars().any(|c| !c.is_ascii_alphabetic())
-            || postfix.is_empty()
-        {
-            return TestResult::discard();
-        }
-
-        let title_case: Vec<_> = make_title_case_str(
-            &format!("{prefix} a {postfix}"),
-            &Markdown::default(),
-            &FstDictionary::curated(),
-        )
-        .chars()
-        .collect();
-
-        TestResult::from_bool(title_case[prefix.chars().count() + 1] == 'a')
+    /// Words to put on either side of another one.
+    fn neighbors(random: &mut Random, allow: fn(&char) -> bool) -> (String, String) {
+        (random.ascii_text(allow), random.ascii_text(allow))
     }
 
-    #[quickcheck]
-    fn about_becomes_uppercase(prefix: String, postfix: String) -> TestResult {
-        // There must be words other than the `a`.
-        if prefix.chars().any(|c| !c.is_ascii_alphanumeric())
-            || prefix.is_empty()
-            || postfix.chars().any(|c| !c.is_ascii_alphanumeric())
-            || postfix.is_empty()
-        {
-            return TestResult::discard();
-        }
-
-        let title_case: Vec<_> = make_title_case_str(
-            &format!("{prefix} about {postfix}"),
-            &Markdown::default(),
-            &FstDictionary::curated(),
-        )
-        .chars()
-        .collect();
-
-        TestResult::from_bool(title_case[prefix.chars().count() + 1] == 'A')
-    }
-
-    #[quickcheck]
-    fn first_word_is_upcase(text: String) -> TestResult {
-        let title_case: Vec<_> =
-            make_title_case_str(&text, &PlainEnglish, &FstDictionary::curated())
+    #[test]
+    fn a_stays_lowercase() {
+        check(
+            // There must be words other than the `a`.
+            |random| neighbors(random, char::is_ascii_alphabetic),
+            |(prefix, postfix): &(String, String)| {
+                let title_case: Vec<_> = make_title_case_str(
+                    &format!("{prefix} a {postfix}"),
+                    &Markdown::default(),
+                    &FstDictionary::curated(),
+                )
                 .chars()
                 .collect();
 
-        if let Some(first) = title_case.first() {
-            if first.is_ascii_alphabetic() {
-                TestResult::from_bool(first.is_ascii_uppercase())
-            } else {
-                TestResult::discard()
+                assert_eq!(title_case[prefix.chars().count() + 1], 'a');
+            },
+        );
+    }
+
+    #[test]
+    fn about_becomes_uppercase() {
+        check(
+            // There must be words other than the `about`.
+            |random| neighbors(random, char::is_ascii_alphanumeric),
+            |(prefix, postfix): &(String, String)| {
+                let title_case: Vec<_> = make_title_case_str(
+                    &format!("{prefix} about {postfix}"),
+                    &Markdown::default(),
+                    &FstDictionary::curated(),
+                )
+                .chars()
+                .collect();
+
+                assert_eq!(title_case[prefix.chars().count() + 1], 'A');
+            },
+        );
+    }
+
+    #[test]
+    fn first_word_is_upcase() {
+        check(Random::text, |text| {
+            let title_case = make_title_case_str(text, &PlainEnglish, &FstDictionary::curated());
+
+            match title_case.chars().next() {
+                Some(first) if first.is_ascii_alphabetic() => {
+                    assert!(first.is_ascii_uppercase());
+                    Outcome::Checked
+                }
+                _ => Outcome::Discarded,
             }
-        } else {
-            TestResult::discard()
-        }
+        });
     }
 
     #[test]

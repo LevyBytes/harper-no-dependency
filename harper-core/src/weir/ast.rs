@@ -99,7 +99,41 @@ pub enum AstExprNode {
     Anything,
 }
 
+/// How large an expression is, with the expressions it refers to.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct Extent {
+    /// The number of expressions inside each other, the outermost included.
+    pub depth: usize,
+    /// The number of steps to match it once. An expression counts each time it is referred to.
+    pub steps: usize,
+}
+
 impl AstExprNode {
+    /// Requires the extents of all expressions currently in the context.
+    pub fn extent(&self, ctx_extents: &HashMap<String, Extent>) -> Extent {
+        let children = match self {
+            AstExprNode::Not(child) => std::slice::from_ref(child.as_ref()),
+            AstExprNode::Seq(children)
+            | AstExprNode::Arr(children)
+            | AstExprNode::Filter(children) => children.as_slice(),
+            AstExprNode::ExprRef(name) => {
+                if let Some(extent) = ctx_extents.get(&name.to_string()) {
+                    return *extent;
+                }
+                &[]
+            }
+            _ => &[],
+        };
+
+        children.iter().map(|child| child.extent(ctx_extents)).fold(
+            Extent { depth: 1, steps: 1 },
+            |all, child| Extent {
+                depth: all.depth.max(child.depth + 1),
+                steps: all.steps.saturating_add(child.steps),
+            },
+        )
+    }
+
     /// Create an actual expression that fulfills the pattern matching contract defined by this tree.
     ///
     /// Requires a map of all expressions currently in the context.

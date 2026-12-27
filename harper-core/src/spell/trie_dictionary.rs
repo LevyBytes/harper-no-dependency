@@ -1,17 +1,15 @@
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 
-use trie_rs::Trie;
-use trie_rs::iter::{Keys, PrefixIter, SearchIter};
-
 use crate::DictWordMetadata;
 
+use super::sorted_words::SortedWords;
 use super::{CanonicalWordId, Dictionary, FstDictionary, FuzzyMatchResult};
 
 /// A [`Dictionary`] optimized for pre- and postfix search.
 /// Wraps another dictionary to implement other operations.
 pub struct TrieDictionary<D: Dictionary> {
-    trie: Trie<char>,
+    words: SortedWords,
     inner: D,
 }
 
@@ -28,9 +26,9 @@ impl TrieDictionary<Arc<FstDictionary>> {
 
 impl<D: Dictionary> TrieDictionary<D> {
     pub fn new(inner: D) -> Self {
-        let trie = Trie::from_iter(inner.words_iter());
+        let words = SortedWords::new(inner.words_iter());
 
-        Self { inner, trie }
+        Self { words, inner }
     }
 }
 
@@ -105,27 +103,35 @@ impl<D: Dictionary> Dictionary for TrieDictionary<D> {
     }
 
     fn find_words_with_prefix(&self, prefix: &[char]) -> Vec<Cow<'_, [char]>> {
-        let results: Keys<SearchIter<'_, char, (), Vec<char>, _>> =
-            self.trie.predictive_search(prefix);
-        results.map(Cow::Owned).collect()
+        let prefix: String = prefix.iter().collect();
+
+        self.words
+            .starting_with(&prefix)
+            .map(|word| Cow::Owned(word.chars().collect()))
+            .collect()
     }
 
     fn find_words_with_common_prefix(&self, word: &[char]) -> Vec<Cow<'_, [char]>> {
-        let results: Keys<PrefixIter<'_, char, (), Vec<char>, _>> =
-            self.trie.common_prefix_search(word);
-        results.map(Cow::Owned).collect()
+        let word: String = word.iter().collect();
+
+        self.words
+            .prefixes_of(&word)
+            .into_iter()
+            .map(|word| Cow::Owned(word.chars().collect()))
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
+    use std::sync::Arc;
 
     use crate::DictWordMetadata;
     use crate::char_string::char_string;
-    use crate::spell::MutableDictionary;
     use crate::spell::dictionary::Dictionary;
     use crate::spell::trie_dictionary::TrieDictionary;
+    use crate::spell::{MergedDictionary, MutableDictionary};
 
     #[test]
     fn gets_prefixes_as_expected() {
@@ -160,5 +166,41 @@ mod tests {
         assert_eq!(with_prefix.len(), 2);
         assert!(with_prefix.contains(&Cow::Owned(char_string!("pre").into_vec())));
         assert!(with_prefix.contains(&Cow::Owned(char_string!("prep").into_vec())));
+    }
+
+    /// The inner dictionary finds the same words by looking at every one of them.
+    #[test]
+    fn agrees_with_the_inner_dictionary() {
+        let inner = MutableDictionary::curated();
+        let dict = TrieDictionary::new(inner.clone());
+
+        for word in inner.words_iter().step_by(1000) {
+            let prefix = &word[..word.len().min(3)];
+            let mut expected = inner.find_words_with_prefix(prefix);
+            expected.sort_unstable();
+            assert_eq!(dict.find_words_with_prefix(prefix), expected);
+
+            let longer = [word, &['s', 'q']].concat();
+            let mut expected = inner.find_words_with_common_prefix(&longer);
+            expected.sort_unstable();
+            assert_eq!(dict.find_words_with_common_prefix(&longer), expected);
+        }
+    }
+
+    #[test]
+    fn finds_a_word_in_several_dictionaries_once() {
+        let mut child = MutableDictionary::new();
+        child.append_word_str("prep", DictWordMetadata::default());
+        let child = Arc::new(child);
+
+        let mut inner = MergedDictionary::new();
+        inner.add_dictionary(child.clone());
+        inner.add_dictionary(child);
+
+        let dict = TrieDictionary::new(inner);
+        let word = char_string!("prep");
+
+        assert_eq!(dict.find_words_with_prefix(&word), [word.as_slice()]);
+        assert_eq!(dict.find_words_with_common_prefix(&word), [word.as_slice()]);
     }
 }

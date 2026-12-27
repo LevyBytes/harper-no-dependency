@@ -12,8 +12,8 @@ pub use self::word_list::parse_word_list;
 
 #[cfg(test)]
 mod tests {
+    use harper_json::json;
     use hashbrown::HashSet;
-    use serde_json::json;
     use std::sync::LazyLock;
 
     use super::super::word_map::WordMap;
@@ -31,7 +31,7 @@ mod tests {
 
     pub const TEST_WORD_LIST_WITH_COMMENTS: &str = "4\nhello       # a word without attributes\ntry/B   \t  # a word with empty attributes\nwork/AB\t   #a word with one attribute\nblank/      #a word with two attributes";
 
-    pub static TEST_AFFIX_JSON: LazyLock<serde_json::Value> = LazyLock::new(|| {
+    pub static TEST_AFFIX_JSON: LazyLock<harper_json::Value> = LazyLock::new(|| {
         json!({
             "affixes": {
                 "A": {
