@@ -7,6 +7,14 @@
 //! - `:snake` writes `CamelCase` as `camel_case`.
 //! - `:camel` writes `snake_case` as `SnakeCase`.
 //!
+//! The name has to be one the compiler takes as an identifier, in any script. Another is an error:
+//!
+//! ```compile_fail
+//! harper_paste::paste! {
+//!     fn [< 2 _times >]() {}
+//! }
+//! ```
+//!
 //! ```
 //! macro_rules! getter {
 //!     ($name:ident) => {
@@ -18,6 +26,8 @@
 //! getter!(width);
 //! assert_eq!(get_width(), "width");
 //! ```
+
+use std::panic::catch_unwind;
 
 use proc_macro::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
 
@@ -142,16 +152,22 @@ fn pasted(group: &Group) -> Result<Option<Ident>, Failure> {
         name.push_str(&piece);
     }
 
-    let valid = name
-        .chars()
-        .next()
-        .is_some_and(|c| c == '_' || c.is_alphabetic())
-        && name.chars().all(|c| c == '_' || c.is_alphanumeric());
-    if !valid {
-        return Err((format!("`{name}` is not an identifier"), group.span()));
-    }
     // The pasted name takes the span of its first piece, like the identifiers it is built from.
-    Ok(Some(Ident::new(&name, inner[0].span())))
+    match identifier(&name, inner[0].span()) {
+        Some(ident) => Ok(Some(ident)),
+        None => Err((format!("`{name}` is not an identifier"), group.span())),
+    }
+}
+
+/// The name as an identifier, or `None` when the compiler does not take it as one.
+///
+/// `Ident::new` judges by the compiler's own rule, for the Unicode version it has, and panics for
+/// any other name. Alone among names with a `$` it takes `$crate`, which only stands for a crate.
+fn identifier(name: &str, span: Span) -> Option<Ident> {
+    if name.starts_with('$') {
+        return None;
+    }
+    catch_unwind(|| Ident::new(name, span)).ok()
 }
 
 /// `CamelCase` as `camel_case`: an underscore before each capital not already after one.
