@@ -155,9 +155,11 @@ fn a_failed_write_ends_the_export() {
         if left == whole.len() {
             assert_eq!(result, Ok(()));
         } else {
-            let error = result.unwrap_err();
-            assert!(error.starts_with("failed to serialize event"), "{error}");
-            assert!(error.ends_with("the disk is full"), "{error}");
+            // The brackets belong to the list, everything between them to an event.
+            let bracket = left == 0 || left + 1 == whole.len();
+            let part = if bracket { "events" } else { "event" };
+            let message = format!("failed to serialize {part}: the disk is full");
+            assert_eq!(result, Err(message));
         }
     }
 }
