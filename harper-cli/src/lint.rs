@@ -1,11 +1,12 @@
 use std::{
     borrow::Cow,
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use harper_error::{Context, bail};
+use harper_os::{document_file_name, existing_document_file};
 use hashbrown::HashMap;
 use rayon::prelude::*;
 use serde::Serialize;
@@ -62,18 +63,10 @@ fn load_weirpack(
         .with_context(|| format!("Failed to load weirpack {}", path.display()))
 }
 
-/// Path version of harper-ls file dictionary name rewriting.
-pub fn file_dict_name(path: &Path) -> PathBuf {
-    let mut rewritten = String::new();
-
-    for seg in path.components() {
-        if !matches!(seg, Component::RootDir) {
-            rewritten.push_str(&seg.as_os_str().to_string_lossy());
-            rewritten.push('%');
-        }
-    }
-
-    rewritten.into()
+/// The path of a file's own dictionary, which harper-ls names after the file's whole path.
+pub fn file_dict(folder: &Path, file: &Path) -> PathBuf {
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
+    existing_document_file(folder, &document_file_name(&file))
 }
 
 /// Output format for lint results.

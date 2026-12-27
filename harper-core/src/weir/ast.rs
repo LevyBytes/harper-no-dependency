@@ -4,7 +4,7 @@ use is_macro::Is;
 use itertools::Itertools;
 
 use crate::expr::{Expr, Filter, LongestMatchOf, SequenceExpr, UnlessStep};
-use crate::patterns::{AnyPattern, DerivedFrom, UPOSSet, WhitespacePattern, Word};
+use crate::patterns::{AnyPattern, DerivedFrom, Pattern, UPOSSet, WhitespacePattern, Word};
 use crate::{CharString, CharStringExt, Lrc, Punctuation, Token};
 
 use super::Error;
@@ -99,39 +99,92 @@ pub enum AstExprNode {
     Anything,
 }
 
+/// The most tokens of whitespace that one space in an expression matches. There is more than a space
+/// and a line break in a row only where blank lines hold spaces.
+const MAX_WHITESPACE: usize = 20;
+
+/// A piece of whitespace with a limit, so that there is one for the work of an expression.
+struct Whitespace;
+
+impl Pattern for Whitespace {
+    fn matches(&self, tokens: &[Token], source: &[char]) -> Option<usize> {
+        let tokens = &tokens[..tokens.len().min(MAX_WHITESPACE)];
+        WhitespacePattern.matches(tokens, source)
+    }
+}
+
 /// How large an expression is, with the expressions it refers to.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct Extent {
     /// The number of expressions inside each other, the outermost included.
     pub depth: usize,
-    /// The number of steps to match it once. An expression counts each time it is referred to.
+    /// The largest number of steps to match it once. An expression counts each time it is referred
+    /// to, and each time that a filter tries it.
     pub steps: usize,
+    /// The largest number of tokens it matches.
+    pub width: usize,
+}
+
+impl Extent {
+    /// The same expression with one more inside it, which is matched up to `times` times.
+    fn with(self, inner: Extent, times: usize) -> Self {
+        Self {
+            depth: self.depth.max(inner.depth + 1),
+            steps: (self.steps).saturating_add(inner.steps.saturating_mul(times)),
+            ..self
+        }
+    }
 }
 
 impl AstExprNode {
     /// Requires the extents of all expressions currently in the context.
     pub fn extent(&self, ctx_extents: &HashMap<String, Extent>) -> Extent {
-        let children = match self {
-            AstExprNode::Not(child) => std::slice::from_ref(child.as_ref()),
-            AstExprNode::Seq(children)
-            | AstExprNode::Arr(children)
-            | AstExprNode::Filter(children) => children.as_slice(),
+        // One that matches a single token, as most do that hold no other expression.
+        let mut all = Extent {
+            depth: 1,
+            steps: 1,
+            width: 1,
+        };
+
+        match self {
+            AstExprNode::Whitespace => all.width = MAX_WHITESPACE,
+            // It matches any token at which the inner one does not match.
+            AstExprNode::Not(child) => all = all.with(child.extent(ctx_extents), 1),
+            AstExprNode::Seq(children) => {
+                all.width = 0;
+                for child in children {
+                    let child = child.extent(ctx_extents);
+                    all = all.with(child, 1);
+                    all.width = all.width.saturating_add(child.width);
+                }
+            }
+            AstExprNode::Arr(children) => {
+                all.width = 0;
+                for child in children {
+                    let child = child.extent(ctx_extents);
+                    all = all.with(child, 1);
+                    all.width = all.width.max(child.width);
+                }
+            }
+            AstExprNode::Filter(children) => {
+                // Each one but the first is tried at every token that the one before it matched.
+                let mut matched = None;
+                for child in children {
+                    let child = child.extent(ctx_extents);
+                    all = all.with(child, matched.unwrap_or(1));
+                    matched = Some(matched.map_or(child.width, |width| child.width.min(width)));
+                }
+                all.width = matched.unwrap_or(0);
+            }
             AstExprNode::ExprRef(name) => {
                 if let Some(extent) = ctx_extents.get(&name.to_string()) {
                     return *extent;
                 }
-                &[]
             }
-            _ => &[],
-        };
+            _ => {}
+        }
 
-        children.iter().map(|child| child.extent(ctx_extents)).fold(
-            Extent { depth: 1, steps: 1 },
-            |all, child| Extent {
-                depth: all.depth.max(child.depth + 1),
-                steps: all.steps.saturating_add(child.steps),
-            },
-        )
+        all
     }
 
     /// Create an actual expression that fulfills the pattern matching contract defined by this tree.
@@ -148,7 +201,7 @@ impl AstExprNode {
             })),
             AstExprNode::Number => Ok(Box::new(|tok: &Token, _: &[char]| tok.kind.is_number())),
             AstExprNode::UPOSSet(upos) => Ok(Box::new(UPOSSet::new(upos))),
-            AstExprNode::Whitespace => Ok(Box::new(WhitespacePattern)),
+            AstExprNode::Whitespace => Ok(Box::new(Whitespace)),
             AstExprNode::Word(word) => Ok(Box::new(Word::from_chars(word))),
             AstExprNode::DerivativeOf(word) => Ok(Box::new(DerivedFrom::new_from_chars(word))),
             AstExprNode::Not(ast_node) => Ok(Box::new(UnlessStep::new(
@@ -245,5 +298,21 @@ impl AstStmtNode {
         Self::Allows {
             value: value.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_WHITESPACE, Whitespace};
+    use crate::patterns::Pattern;
+    use crate::{Span, Token, TokenKind};
+
+    #[test]
+    fn a_space_matches_a_limited_number_of_tokens() {
+        let spaces = vec![Token::new(Span::empty(0), TokenKind::Space(1)); 2 * MAX_WHITESPACE];
+        for (count, matched) in [(1, 1), (5, 5), (spaces.len(), MAX_WHITESPACE)] {
+            assert_eq!(Whitespace.matches(&spaces[..count], &[]), Some(matched));
+        }
+        assert_eq!(Whitespace.matches(&[], &[]), None);
     }
 }

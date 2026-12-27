@@ -92,6 +92,12 @@ impl FromStr for Uuid {
                 .strip_prefix("urn:uuid:")
                 .or_else(|| text.strip_prefix('{')?.strip_suffix('}'))
                 .unwrap_or(text);
+
+            // The digits and four hyphens. A text of any length can come here, so this is first.
+            if grouped.len() != 36 {
+                return Err(InvalidUuid);
+            }
+
             let groups: Vec<&str> = grouped.split('-').collect();
 
             if groups.iter().map(|group| group.len()).ne(GROUP_LENGTHS) {
@@ -201,6 +207,11 @@ mod tests {
             " 39d29bd0-5eb1-4bad-89ee-5a48531a4cbe",
         ] {
             assert_eq!(text.parse::<Uuid>(), Err(InvalidUuid), "{text}");
+        }
+
+        for length in [35, 36, 37, 1 << 23] {
+            let hyphens = "-".repeat(length);
+            assert_eq!(hyphens.parse::<Uuid>(), Err(InvalidUuid), "{length}");
         }
     }
 }

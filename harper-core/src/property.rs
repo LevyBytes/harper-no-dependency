@@ -212,7 +212,7 @@ impl Random {
 mod tests {
     use std::cell::{Cell, RefCell};
 
-    use super::{HOSTILE_CHARACTERS, Outcome, Random, check, check_cases, check_from};
+    use super::{HOSTILE_CHARACTERS, Outcome, Random, check_cases, check_from};
 
     #[test]
     fn checks_as_many_inputs_as_asked() {
@@ -240,7 +240,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "this fails for 1")]
     fn finds_a_property_that_does_not_hold() {
-        check(
+        // The seed and the number of inputs are not those of the environment, which could be one
+        // input for which the property holds.
+        check_from(
+            1,
+            100,
             |random| random.below(2),
             |number| assert_ne!(*number, 1, "this fails for 1"),
         );

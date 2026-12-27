@@ -19,7 +19,7 @@ pub trait CharExt: private::Sealed {
     fn normalized(&self) -> Self;
 }
 
-/// The letters of the Latin script, as Unicode 17 has them, in order. Its numerals, such as `Ⅳ`, are
+/// The letters of the Latin script, as Unicode 18 has them, in order. Its numerals, such as `Ⅳ`, are
 /// not among them.
 const LATIN_LETTERS: [(char, char); 40] = [
     ('A', 'Z'),
@@ -155,6 +155,15 @@ mod tests {
     fn the_table_is_in_order() {
         assert!(LATIN_LETTERS.iter().all(|(first, last)| first <= last));
         assert!(LATIN_LETTERS.windows(2).all(|pair| pair[0].1 < pair[1].0));
+    }
+
+    #[test]
+    fn the_table_holds_letters_only() {
+        for (first, last) in LATIN_LETTERS {
+            for c in first..=last {
+                assert!(c.is_alphabetic() && !c.is_numeric(), "{c:?}");
+            }
+        }
     }
 
     #[test]

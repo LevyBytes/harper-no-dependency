@@ -411,6 +411,8 @@ struct Parser<'a> {
     footnote_carry: Option<usize>,
     /// Whether a blank line came since the last definition list definition was added.
     blank_since: bool,
+    /// Whether an open block can have its `last_line_blank` set.
+    open_blank: bool,
 }
 
 pub fn parse(text: &str) -> Tree {
@@ -433,6 +435,7 @@ pub fn parse(text: &str) -> Tree {
         pending_alert: None,
         footnote_carry: None,
         blank_since: false,
+        open_blank: false,
     };
 
     let mut pos = 0;
@@ -684,6 +687,7 @@ impl Parser<'_> {
 
     fn set_blank(&mut self, container: usize, blank: bool) {
         if blank {
+            self.open_blank = true;
             let exempt = match &self.blocks[container].kind {
                 Kind::BlockQuote => true,
                 Kind::Item { line, .. } | Kind::Definition { line, .. } => {
@@ -697,8 +701,11 @@ impl Parser<'_> {
             }
         } else {
             self.blank_since = false;
-            for &b in &self.open {
-                self.blocks[b].last_line_blank = false;
+            // Every line of text comes here, and it can be in any number of blocks.
+            if std::mem::take(&mut self.open_blank) {
+                for &b in &self.open {
+                    self.blocks[b].last_line_blank = false;
+                }
             }
         }
     }

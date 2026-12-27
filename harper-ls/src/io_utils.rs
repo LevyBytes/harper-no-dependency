@@ -1,4 +1,5 @@
 use harper_error::message;
+use harper_os::document_file_name;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
@@ -14,18 +15,24 @@ pub fn is_web_address(text: &str) -> bool {
 
 /// The path of the file in `folder` that keeps what Harper knows about a document.
 pub fn document_file(folder: &Path, uri: &Uri) -> harper_error::Result<PathBuf> {
-    Ok(folder.join(fileify_path(uri)?))
+    Ok(folder.join(file_name(uri, &document_path(uri)?)))
 }
 
 /// The path to read the document's file from. This is [`document_file`], unless there is only a
-/// file from an earlier version on Windows, which wrote it to another place.
+/// file from an earlier version, which gave some documents another one.
 pub fn existing_document_file(folder: &Path, uri: &Uri) -> harper_error::Result<PathBuf> {
-    let name = fileify_path(uri)?;
-    let path = folder.join(&name);
+    let document = document_path(uri)?;
+    let path = harper_os::existing_document_file(folder, &file_name(uri, &document));
 
-    if cfg!(windows) && !path.exists() {
-        let former_path = folder.join(former_name(&name.to_string_lossy()));
-        if former_path.exists() {
+    // Outside Windows, earlier versions left the other computer's name out, so the file can also be
+    // about the local document with the same path. If there is one, the file is its own.
+    if !cfg!(windows) && uri.is_remote() && !path.exists() {
+        let without_computer = document.components().skip(2);
+        let local: PathBuf = std::iter::once(Component::RootDir)
+            .chain(without_computer)
+            .collect();
+        let former_path = folder.join(document_file_name(&local));
+        if former_path.exists() && !local.exists() {
             return Ok(former_path);
         }
     }
@@ -33,46 +40,24 @@ pub fn existing_document_file(folder: &Path, uri: &Uri) -> harper_error::Result<
     Ok(path)
 }
 
-/// Rewrites a path to a filename using the same conventions as
-/// [Neovim's undo-files](https://neovim.io/doc/user/options.html#'undodir').
-fn fileify_path(uri: &Uri) -> harper_error::Result<OsString> {
-    let mut rewritten = OsString::new();
+fn document_path(uri: &Uri) -> harper_error::Result<PathBuf> {
+    // We assume that all URLs have a base.
+    uri.to_file_path()
+        .ok_or_else(|| message!("Unable to convert URI to file path."))
+}
+
+/// The name of the file about the document at a URI, which has this path.
+fn file_name(uri: &Uri, document: &Path) -> OsString {
+    let mut name = OsString::new();
 
     // On Windows, the path of a file on another computer starts with the two backslashes that
     // become this. Elsewhere, it would get the name of the local file `/server/share`.
     if !cfg!(windows) && uri.is_remote() {
-        rewritten.push("%%");
+        name.push("%%");
     }
 
-    // We assume that all URLs have a base.
-    for seg in uri
-        .to_file_path()
-        .ok_or_else(|| message!("Unable to convert URI to file path."))?
-        .components()
-    {
-        if !matches!(seg, Component::RootDir) {
-            rewritten.push(seg.as_os_str());
-            rewritten.push("%");
-        }
-    }
-
-    // A path starts with `C:` or `\\server\share` on Windows. Joined to a folder, a name that starts
-    // like that would be a path of its own, outside of the folder.
-    if cfg!(windows) {
-        let name = rewritten.to_string_lossy();
-        return Ok(name.replace([':', '\\', '/'], "%").into());
-    }
-
-    Ok(rewritten)
-}
-
-/// The name that earlier versions gave a document's file on Windows, from the name it has now. They
-/// kept the colon after the drive's letter, and wrote `server:/share` for `\\server\share`.
-fn former_name(name: &str) -> String {
-    match name.strip_prefix("%%") {
-        Some(network_path) => network_path.replacen('%', ":%", 1),
-        None => name.replacen("%%", ":%", 1),
-    }
+    name.push(document_file_name(document));
+    name
 }
 
 #[cfg(test)]
@@ -81,7 +66,7 @@ mod tests {
 
     use harper_tempdir::tempdir;
 
-    use super::{document_file, existing_document_file, former_name, is_web_address};
+    use super::{document_file, existing_document_file, is_web_address};
     use crate::lsp::types::Uri;
 
     #[test]
@@ -136,13 +121,40 @@ mod tests {
     }
 
     #[test]
-    fn former_names_have_their_colon() {
-        assert_eq!(former_name("d%%notes%a.md%"), "d:%notes%a.md%");
+    #[cfg(unix)]
+    fn remote_documents_keep_their_former_file() {
+        let (folder, documents) = (tempdir().unwrap(), tempdir().unwrap());
+        let folder = folder.path();
+        let local = documents.path().join("a.md");
+        let remote: Uri = format!("file://server{}", local.display()).parse().unwrap();
+        let same_path: Uri = format!("file://{}", local.display()).parse().unwrap();
+
+        let path = document_file(folder, &remote).unwrap();
+        let former_path = document_file(folder, &same_path).unwrap();
+        assert_ne!(path, former_path);
+        assert_eq!(existing_document_file(folder, &remote).unwrap(), path);
+
+        // Earlier versions wrote the file without the computer's name.
+        fs::write(&former_path, "former").unwrap();
         assert_eq!(
-            former_name("%%server%share%notes%a.md%"),
-            "server:%share%notes%a.md%"
+            existing_document_file(folder, &remote).unwrap(),
+            former_path
         );
-        assert_eq!(former_name("home%me%a.md%"), "home%me%a.md%");
+        // Files are always written with it.
+        assert_eq!(document_file(folder, &remote).unwrap(), path);
+
+        // The file is about the local document, if there is one.
+        fs::write(&local, "text").unwrap();
+        assert_eq!(existing_document_file(folder, &remote).unwrap(), path);
+        fs::remove_file(&local).unwrap();
+
+        // Once there is a file with the computer's name, it is the one.
+        fs::write(&path, "word").unwrap();
+        assert_eq!(existing_document_file(folder, &remote).unwrap(), path);
+        assert_eq!(
+            existing_document_file(folder, &same_path).unwrap(),
+            former_path
+        );
     }
 
     #[test]
