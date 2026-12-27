@@ -214,6 +214,23 @@ mod tests {
         0xc8, 0x40, 0xa2, 0x14, 0xb9, 0x00, 0x63, 0xe2, 0x9b, 0x7a, 0x15, 0x00, 0x00, 0x00,
     ];
 
+    /// `far_apart` as zlib compresses it. It has codes that are too long for the decoder's table, and
+    /// back references from nearly a window away.
+    const FAR_APART: &[u8] = include_bytes!("../tests/zlib.gz");
+
+    /// The same 32,500 bytes four times. Many of them have values that are each half as frequent as
+    /// the one before.
+    fn far_apart() -> Vec<u8> {
+        let mut part: Vec<u8> = pseudo_random(24_000, 11)
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair).leading_zeros() as u8)
+            .collect();
+        part.resize(32_500, b'-');
+        part.repeat(4)
+    }
+
     fn gunzip(file: impl Read) -> io::Result<Vec<u8>> {
         let mut data = Vec::new();
         GzipReader::new(file).read_to_end(&mut data)?;
@@ -259,6 +276,9 @@ mod tests {
     fn reads_files_from_zlib() {
         assert_eq!(gunzip(&PLAIN[..]).unwrap(), TEXT);
         assert_eq!(gunzip(&EVERY_FIELD[..]).unwrap(), TEXT);
+
+        assert!(gunzip(FAR_APART).unwrap() == far_apart());
+        assert!(gunzip(Trickle::new(FAR_APART, None)).unwrap() == far_apart());
     }
 
     #[test]
