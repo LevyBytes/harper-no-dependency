@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::time::Duration;
 
 use harper_json::{Value, json};
@@ -5,7 +6,7 @@ use tokio::io::{
     AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf,
 };
 
-use super::jsonrpc::Result;
+use super::jsonrpc::{Error, Result};
 use super::types::*;
 use super::{Client, LanguageServer, serve};
 use crate::backend::Backend;
@@ -14,6 +15,8 @@ use crate::config::Config;
 /// A server that answers simply, to exercise the protocol around it.
 struct Probe {
     client: Client,
+    /// The last command, which says what the next `shutdown` does.
+    command: Mutex<String>,
 }
 
 impl LanguageServer for Probe {
@@ -44,6 +47,13 @@ impl LanguageServer for Probe {
     }
 
     async fn shutdown(&self) -> Result<()> {
+        let command = std::mem::take(&mut *self.command.lock().unwrap());
+        match command.as_str() {
+            // To be cancelled.
+            "slow shutdown" => tokio::time::sleep(Duration::from_secs(30)).await,
+            "failing shutdown" => return Err(Error::internal_error()),
+            _ => {}
+        }
         Ok(())
     }
 
@@ -62,7 +72,8 @@ impl LanguageServer for Probe {
     async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {}
     async fn did_change_configuration(&self, _: DidChangeConfigurationParams) {}
 
-    async fn execute_command(&self, _: ExecuteCommandParams) -> Result<Option<Value>> {
+    async fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<Value>> {
+        *self.command.lock().unwrap() = params.command;
         Ok(None)
     }
 
@@ -118,7 +129,10 @@ impl Peer {
 }
 
 fn start() -> (Peer, tokio::task::JoinHandle<()>) {
-    start_with(|client| Probe { client })
+    start_with(|client| Probe {
+        client,
+        command: Mutex::default(),
+    })
 }
 
 fn start_with<S: LanguageServer>(
@@ -162,6 +176,8 @@ async fn refuses_malformed_messages() {
         (json!({"jsonrpc": "1.0", "method": "exit"}), Value::Null),
         (shutdown(json!(true)), Value::Null),
         (shutdown(json!({"a": 1})), Value::Null),
+        // Two of these could not be told apart.
+        (shutdown(Value::Null), Value::Null),
         // A response, whose ID the client would take for one of its own.
         (json!({"id": 3, "result": null}), Value::Null),
         (json!([]), Value::Null),
@@ -289,6 +305,85 @@ async fn shutdown_with_bad_params_leaves_the_server_running() {
     assert!(response.get("error").is_none());
     let response = peer.request(4, "shutdown", Value::Null).await;
     assert_eq!(response["result"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_shutdown_without_success_leaves_the_server_running() {
+    let (mut peer, _) = initialized_peer().await;
+
+    // Asks the server for a command, and says whether it is still there to follow it.
+    async fn follows(peer: &mut Peer, id: i64, command: &str) -> bool {
+        let params = json!({"command": command});
+        let response = peer.request(id, "workspace/executeCommand", params).await;
+        assert_eq!(response["id"], id);
+        match response.get("error") {
+            Some(error) => {
+                assert_eq!(error["code"], -32600);
+                false
+            }
+            None => true,
+        }
+    }
+
+    assert!(follows(&mut peer, 2, "slow shutdown").await);
+    peer.send(json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}))
+        .await;
+    assert!(!follows(&mut peer, 4, "during the shutdown").await);
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 3}}))
+        .await;
+    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
+        .await
+        .unwrap();
+    assert_eq!(response["id"], 3);
+    assert_eq!(response["error"]["code"], -32800);
+
+    assert!(follows(&mut peer, 5, "failing shutdown").await);
+    let response = peer.request(6, "shutdown", Value::Null).await;
+    assert_eq!(response["error"]["code"], -32603);
+
+    assert!(follows(&mut peer, 7, "").await);
+    let response = peer.request(8, "shutdown", Value::Null).await;
+    assert!(response.get("error").is_none());
+    assert!(!follows(&mut peer, 9, "").await);
+}
+
+#[tokio::test]
+async fn a_message_whose_end_is_unknown_stops_the_server() {
+    for header in [
+        "Content-Length: x",
+        "Content-Length: -1",
+        "Content-Length:",
+        // Over what a computer can count, and over what a message may take.
+        "Content-Length: 99999999999999999999999",
+        "Content-Length: 1073741825",
+        "Content-Type: application/vscode-jsonrpc",
+        "{}",
+    ] {
+        let (mut peer, served) = initialized_peer().await;
+        // Line endings before a header are no message.
+        peer.writer.write_all(b"\r\n\r\n").await.unwrap();
+        let response = peer
+            .request(2, "workspace/executeCommand", json!({"command": "x"}))
+            .await;
+        assert_eq!(response["id"], 2, "{header}");
+
+        // The body could hold anything, so nothing after the header is taken for a message.
+        let request = r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#;
+        let next = format!("Content-Length: {}\r\n\r\n{request}", request.len());
+        let input = format!("{header}\r\n\r\n{next}\r\n{next}");
+        peer.writer.write_all(input.as_bytes()).await.unwrap();
+
+        let response = peer.receive().await;
+        assert_eq!(response["id"], Value::Null, "{header}");
+        assert_eq!(response["error"]["code"], -32700, "{header}");
+        tokio::time::timeout(Duration::from_secs(5), served)
+            .await
+            .expect("the server stops")
+            .unwrap();
+        let mut rest = Vec::new();
+        peer.reader.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.is_empty(), "{header}: {rest:?}");
+    }
 }
 
 #[tokio::test]

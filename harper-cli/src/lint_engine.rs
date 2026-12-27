@@ -15,7 +15,7 @@ use crate::{
     input::single_input::SingleInputTrait,
     lint::{
         FullInputInfo, InputInfo, JsonFileResult, JsonLint, JsonSpan, LintOneResult, ReportStyle,
-        file_dict_name, load_dict,
+        file_dict, load_dict,
     },
     lint_reporter::{char_index_to_line_col, single_input_report},
 };
@@ -60,7 +60,7 @@ pub fn lint_one_input(
 
         // If processing a file, try to load its per-file dictionary
         if let Some(file) = single_input.as_file() {
-            let dict_path = file_dict_path.join(file_dict_name(file.path()));
+            let dict_path = file_dict(file_dict_path, file.path());
             if let Ok(file_dictionary) = load_dict(&dict_path) {
                 merged_dictionary.add_dictionary(Arc::new(file_dictionary));
                 eprintln!(

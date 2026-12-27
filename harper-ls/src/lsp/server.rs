@@ -4,12 +4,14 @@
 //!
 //! Before a successful `initialize`, requests are answered with "Server not initialized" and
 //! notifications are dropped. After `shutdown`, requests are answered with "Invalid request".
-//! `exit` stops the server, as does the end of the input. `$/cancelRequest` stops a running
-//! request and answers it with "Canceled".
+//! `exit` stops the server, as does the end of the input, or a message whose end is unknown.
+//! `$/cancelRequest` stops a running request and answers it with "Canceled". An `initialize` or
+//! `shutdown` that fails or is cancelled leaves the server as it was before.
 
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::future::Future;
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -192,11 +194,15 @@ impl Client {
     }
 }
 
-/// Reads one message body, or `None` at the end of the input.
+/// Reads one message body, or `None` at the end of the input. Without a length that can be read,
+/// nothing tells where the body ends and the next message starts, so that is an error of the kind
+/// [`ErrorKind::InvalidData`].
 async fn read_body<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
-) -> std::io::Result<Option<std::result::Result<Vec<u8>, Error>>> {
-    let mut length: Option<std::result::Result<usize, ()>> = None;
+) -> std::io::Result<Option<Vec<u8>>> {
+    let invalid = |what: String| std::io::Error::new(ErrorKind::InvalidData, what);
+    let mut length = None;
+    let mut in_header = false;
     let mut line = String::new();
     loop {
         line.clear();
@@ -205,32 +211,25 @@ async fn read_body<R: AsyncRead + Unpin>(
         }
         let header = line.trim_end_matches(['\r', '\n']);
         if header.is_empty() {
-            if length.is_some() {
+            if in_header {
                 break;
             }
+            // Line endings between two messages.
             continue;
         }
+        in_header = true;
         if let Some((name, value)) = header.split_once(':')
             && name.trim().eq_ignore_ascii_case("content-length")
         {
-            length = Some(
-                value
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|&n| n <= MAX_BODY)
-                    .ok_or(()),
-            );
+            let value = value.trim();
+            let valid = value.parse().ok().filter(|&n: &usize| n <= MAX_BODY);
+            length = Some(valid.ok_or_else(|| invalid(format!("a length of {value:?}")))?);
         }
     }
-    match length {
-        Some(Ok(length)) => {
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).await?;
-            Ok(Some(Ok(body)))
-        }
-        _ => Ok(Some(Err(Error::parse_error()))),
-    }
+    let length = length.ok_or_else(|| invalid("a header without a length".to_owned()))?;
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).await?;
+    Ok(Some(body))
 }
 
 async fn write_messages<W: AsyncWrite + Unpin>(
@@ -255,16 +254,18 @@ async fn write_messages<W: AsyncWrite + Unpin>(
     }
 }
 
-/// Whether `id` has one of the types that JSON-RPC allows for an ID.
-fn is_message_id(id: &Value) -> bool {
-    id.is_null() || id.is_string() || id.as_i64().is_some()
+/// Whether `id` has one of the types that the protocol allows for a request's ID. In a response, it
+/// can also be `null`.
+fn is_request_id(id: &Value) -> bool {
+    id.is_string() || id.as_i64().is_some()
 }
 
 /// A request still running.
 struct Task {
     /// Tells this request apart from a later one that reuses its id.
     token: u64,
-    initialize: bool,
+    /// The state to go back to unless the request succeeds, if it is one that changes the state.
+    state_before: Option<u8>,
     handle: Option<AbortHandle>,
 }
 
@@ -302,14 +303,13 @@ where
     let mut reader = BufReader::new(input);
     loop {
         let body = match read_body(&mut reader).await {
-            Ok(Some(Ok(body))) => body,
-            Ok(Some(Err(err))) => {
-                let _ = out.send(response(Value::Null, Err(err)));
-                continue;
-            }
+            Ok(Some(body)) => body,
             Ok(None) => break,
             Err(err) => {
                 error!("Unable to read a message: {err}");
+                if err.kind() == ErrorKind::InvalidData {
+                    let _ = out.send(response(Value::Null, Err(Error::parse_error())));
+                }
                 break;
             }
         };
@@ -322,9 +322,10 @@ where
         let id = incoming.get("id").cloned();
         let params = incoming.get("params").cloned();
         let has_version = incoming.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
-        if !has_version || id.as_ref().is_some_and(|id| !is_message_id(id)) {
+        let is_valid = |id: &Value| is_request_id(id) || (method.is_none() && id.is_null());
+        if !has_version || !id.as_ref().is_none_or(is_valid) {
             // The ID in a response is the server's own, so it is not sent back.
-            let id = id.filter(|id| method.is_some() && is_message_id(id));
+            let id = id.filter(|id| method.is_some() && is_request_id(id));
             let id = id.unwrap_or(Value::Null);
             let _ = out.send(response(id, Err(Error::invalid_request())));
             continue;
@@ -352,10 +353,9 @@ where
                     if let Some(handle) = task.handle {
                         handle.abort();
                     }
-                    // The initializer can no longer commit, so the server can be initialized
-                    // again.
-                    if task.initialize {
-                        state.store(UNINITIALIZED, Ordering::SeqCst);
+                    // The task can no longer commit, so the state is free to change.
+                    if let Some(before) = task.state_before {
+                        state.store(before, Ordering::SeqCst);
                     }
                     let _ = out.send(response(id, Err(Error::request_cancelled())));
                 }
@@ -459,11 +459,16 @@ fn handle_request<S: LanguageServer>(
 
     let key = id.to_string();
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let state_before = match method.as_str() {
+        "initialize" => Some(UNINITIALIZED),
+        "shutdown" => Some(INITIALIZED),
+        _ => None,
+    };
     running.lock().unwrap().insert(
         key.clone(),
         Task {
             token,
-            initialize: method == "initialize",
+            state_before,
             handle: None,
         },
     );
@@ -500,13 +505,12 @@ fn handle_request<S: LanguageServer>(
             let mut running = running.lock().unwrap();
             if running.get(&key).is_some_and(|task| task.token == token) {
                 running.remove(&key);
-                if method == "initialize" {
-                    let next = if outcome.is_ok() {
-                        INITIALIZED
-                    } else {
-                        UNINITIALIZED
-                    };
-                    state.store(next, Ordering::SeqCst);
+                if outcome.is_ok() && method == "initialize" {
+                    state.store(INITIALIZED, Ordering::SeqCst);
+                } else if outcome.is_err()
+                    && let Some(before) = state_before
+                {
+                    state.store(before, Ordering::SeqCst);
                 }
                 let _ = out.send(response(id, outcome));
             }

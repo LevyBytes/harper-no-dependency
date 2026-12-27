@@ -12,7 +12,8 @@
 //! ───╯
 //! ```
 
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::ops::Range;
 
@@ -91,7 +92,8 @@ impl Report<'_> {
         let labels: Vec<Placed> = self
             .labels
             .iter()
-            .filter_map(|label| Placed::new(label, &text))
+            .enumerate()
+            .filter_map(|(order, label)| Placed::new(order, label, &text))
             .collect();
         let Some(last_shown) = labels.iter().map(|label| label.lines.1).max() else {
             return format!("{title} \n\n");
@@ -110,13 +112,19 @@ impl Report<'_> {
             frame("│"),
         );
 
-        let shown: BTreeSet<usize> = labels
-            .iter()
-            .flat_map(|label| [label.lines.0, label.lines.1])
-            .collect();
+        // The lines to show, with the labels that are on no other line.
+        let mut shown: BTreeMap<usize, Vec<&Placed>> = BTreeMap::new();
+        for label in &labels {
+            let on_first = shown.entry(label.lines.0).or_default();
+            if label.is_on_one_line() {
+                on_first.push(label);
+            } else {
+                shown.entry(label.lines.1).or_default();
+            }
+        }
         let mut previous = None;
 
-        for line in shown {
+        for (line, inline) in shown {
             // Something for the lines that are left out.
             if previous.is_some_and(|previous| previous + 1 < line) {
                 let gap = margin.between(line);
@@ -129,10 +137,10 @@ impl Report<'_> {
             out += &format!(" {} ", frame(&format!("{:>number_width$} │", line + 1)));
             margin
                 .beside_text(line)
-                .followed_by(text.row(line, &labels))
+                .followed_by(text.row(line, &inline, &margin))
                 .write(&mut out, self.color);
 
-            for row in message_rows(line, &text, &labels, &margin) {
+            for row in message_rows(line, &text, &inline, &margin) {
                 out += &format!("{indent}{} ", FAINT_FRAME.paint("│", self.color));
                 row.write(&mut out, self.color);
             }
@@ -258,22 +266,30 @@ impl Text {
         columns
     }
 
-    /// The characters of a line, in the colors of their labels.
-    fn row(&self, line: usize, labels: &[Placed]) -> Row {
+    /// The characters of a line, in the colors of their labels: those of this line only, and those
+    /// in the margin.
+    fn row(&self, line: usize, inline: &[&Placed], margin: &Margin) -> Row {
         let range = self.lines[line].clone();
         let columns = self.columns(line);
         let mut row = Row::default();
 
-        for index in range.clone() {
-            let c = self.chars[index];
-            let color = labels
-                .iter()
-                .filter(|placed| placed.label.span.contains(&index))
-                .min_by_key(|placed| placed.label.span.len())
-                .map_or(TEXT, |placed| placed.label.color);
+        // The shortest label of a character gives it its color, and the first one of the same
+        // length, so they come last.
+        let mut labels: Vec<&Placed> = inline.to_vec();
+        labels.extend(margin.labels_at(line).map(|(_, placed)| placed));
+        labels.sort_by_key(|placed| Reverse((placed.label.span.len(), placed.order)));
+        let mut colors = vec![TEXT; range.len()];
+        for Placed { label, .. } in labels {
+            let start = label.span.start.max(range.start);
+            let end = label.span.end.min(range.end);
+            if start < end {
+                colors[start - range.start..end - range.start].fill(label.color);
+            }
+        }
+
+        for (place, (&c, color)) in self.chars[range].iter().zip(colors).enumerate() {
             let shown = match c {
                 '\t' => {
-                    let place = index - range.start;
                     let width = columns[place + 1] - columns[place];
                     row.cells.extend(vec![(' ', Some(color)); width]);
                     continue;
@@ -342,12 +358,14 @@ fn char_width(c: char) -> usize {
 /// A label and its place in the text.
 struct Placed<'a> {
     label: &'a Label,
+    /// Its place among all labels.
+    order: usize,
     /// The first and the last line it is on.
     lines: (usize, usize),
 }
 
 impl<'a> Placed<'a> {
-    fn new(label: &'a Label, text: &Text) -> Option<Self> {
+    fn new(order: usize, label: &'a Label, text: &Text) -> Option<Self> {
         let Range { start, end } = label.span;
         if start > end || end > text.chars.len() {
             return None;
@@ -355,6 +373,7 @@ impl<'a> Placed<'a> {
 
         Some(Self {
             label,
+            order,
             lines: (
                 text.line_of(start),
                 text.line_of(start.max(end.saturating_sub(1))),
@@ -370,7 +389,7 @@ impl<'a> Placed<'a> {
 /// The space at the left of the text, where labels of several lines have a vertical line each.
 struct Margin<'a> {
     /// The labels of every vertical line, from left to right. Those of one never share a line of the
-    /// text.
+    /// text, and are in the order of the text.
     tracks: Vec<Vec<&'a Placed<'a>>>,
 }
 
@@ -409,9 +428,10 @@ impl<'a> Margin<'a> {
             .iter()
             .enumerate()
             .filter_map(move |(i, track)| {
+                let next = track.partition_point(|placed| placed.lines.1 < line);
                 track
-                    .iter()
-                    .find(|placed| (placed.lines.0..=placed.lines.1).contains(&line))
+                    .get(next)
+                    .filter(|placed| placed.lines.0 <= line)
                     .map(|placed| (i * 2, *placed))
             })
     }
@@ -466,14 +486,13 @@ impl<'a> Margin<'a> {
 }
 
 /// The rows below a line of the text: marks under its labels, and the messages.
-fn message_rows(line: usize, text: &Text, labels: &[Placed], margin: &Margin) -> Vec<Row> {
+fn message_rows(line: usize, text: &Text, inline: &[&Placed], margin: &Margin) -> Vec<Row> {
     let range = text.lines[line].clone();
     let columns = text.columns(line);
     let column = |index: usize| columns[index - range.start];
 
-    let mut inline: Vec<(usize, &Label)> = labels
+    let mut inline: Vec<(usize, &Label)> = inline
         .iter()
-        .filter(|placed| placed.is_on_one_line() && placed.lines.0 == line)
         .map(|placed| {
             let span = &placed.label.span;
             (column(span.start + span.len() / 2), placed.label)
@@ -680,6 +699,42 @@ mod tests {
    │                      ╰── message 4
 ",
         );
+    }
+
+    #[test]
+    fn colors_of_overlapping_labels() {
+        // The third label is on both lines, and as long as the last one. The shortest label of a
+        // character colors it, and of those that are as short, the first one.
+        let report = render("ab cd\nef gh", &[(0, 2), (0, 2), (3, 8), (0, 5)], true);
+        let first_line = report.lines().find(|line| line.contains("1 │")).unwrap();
+        let second_line = report.lines().find(|line| line.contains("2 │")).unwrap();
+        assert!(
+            first_line.ends_with("\x1b[31mab\x1b[0m\x1b[35m \x1b[0m\x1b[31mcd\x1b[0m"),
+            "{first_line:?}"
+        );
+        assert!(
+            second_line.ends_with("\x1b[31mef\x1b[0m\x1b[38;5;249m gh\x1b[0m"),
+            "{second_line:?}"
+        );
+    }
+
+    #[test]
+    fn labels_on_other_lines_cost_nothing() {
+        // With a look at every label for every character, this would take more than a minute.
+        let line = "one two three four five six\n";
+        let words = [(0, 3), (4, 7), (8, 13), (14, 18), (19, 23), (24, 27)];
+        let lines = 30_000;
+        let mut spans = Vec::new();
+        for i in 0..lines {
+            let start = i * line.len();
+            spans.extend(words.map(|(from, to)| (start + from, start + to)));
+            if i % 2 == 1 {
+                spans.push((start - line.len(), start + 3));
+            }
+        }
+
+        let report = render(&line.repeat(lines), &spans, false);
+        assert_eq!(report.matches(" message ").count(), spans.len());
     }
 
     #[test]
