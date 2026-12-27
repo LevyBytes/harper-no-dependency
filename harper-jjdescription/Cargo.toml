@@ -13,4 +13,4 @@ tree-sitter-jjdescription = "0.0.1"
 tree-sitter = "0.25.10"
 
 [dev-dependencies]
-paste = "1.0.15"
+harper-paste = { path = "../harper-paste", version = "3.4.0" }

@@ -7,7 +7,7 @@ use harper_ink::InkParser;
 /// `tests_sources`) produces the expected number of lints.
 macro_rules! create_test {
     ($filename:ident.ink, $correct_expected:expr) => {
-        paste::paste! {
+        harper_paste::paste! {
             #[test]
             fn [<lints_ $filename _correctly>](){
                  let source = include_str!(
