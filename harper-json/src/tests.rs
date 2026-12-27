@@ -1,8 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
-use serde::{Deserialize, Serialize};
+use serde::de::{EnumAccess, MapAccess, VariantAccess, Visitor};
+use serde::{Deserialize, Deserializer as _, Serialize};
 
-use crate::{Value, from_slice, from_str, from_value, json, to_string, to_string_pretty, to_value};
+use crate::{
+    Deserializer, Value, from_slice, from_str, from_value, json, to_string, to_string_pretty,
+    to_value,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 enum Shape {
@@ -176,6 +180,18 @@ fn integer_and_bool_keys() {
 }
 
 #[test]
+fn optional_keys_are_written_as_what_they_hold() {
+    let map = BTreeMap::from([(Some(7), "seven".to_owned())]);
+    let text = to_string(&map).unwrap();
+    assert_eq!(text, r#"{"7":"seven"}"#);
+    assert_eq!(to_value(&map).unwrap(), json!({"7": "seven"}));
+    let back: BTreeMap<Option<u8>, String> = from_str(&text).unwrap();
+    assert_eq!(back, map);
+    assert!(to_string(&BTreeMap::from([(None::<u8>, 1)])).is_err());
+    assert!(to_string(&BTreeMap::from([(Some([1, 2]), 1)])).is_err());
+}
+
+#[test]
 fn invalid_json_is_rejected() {
     for bad in [
         "",
@@ -310,6 +326,60 @@ fn value_shapes_must_match() {
     assert!(from_value::<(u8, u8)>(json!([1, 2, 3])).is_err());
     assert!(from_value::<Shape>(json!({"Pair": [1, 2, 3]})).is_err());
     assert_eq!(from_value::<(u8, u8)>(json!([1, 2])).unwrap(), (1, 2));
+}
+
+/// Reads an object in the given steps, `k` for a key and `v` for a value, and then stops.
+struct Steps(&'static str);
+
+impl<'de> Visitor<'de> for Steps {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        for step in self.0.chars() {
+            if step == 'k' {
+                map.next_key::<String>()?;
+            } else {
+                map.next_value::<u8>()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<(), A::Error> {
+        let (_, content) = data.variant::<String>()?;
+        content.struct_variant(&[], self)
+    }
+}
+
+#[test]
+fn objects_must_be_read_to_their_end() {
+    for (object, steps, fits) in [
+        ("{}", "", true),
+        ("{}", "k", true),
+        (r#"{"a":1}"#, "kv", true),
+        (r#"{"a":1,"b":2}"#, "kvkv", true),
+        (r#"{"a":1}"#, "", false),
+        (r#"{"a":1}"#, "k", false),
+        (r#"{"a":1,"b":2}"#, "kv", false),
+        (r#"{"a":1,"b":2}"#, "kvk", false),
+        (r#"{"a":1,"b":2}"#, "kkv", false),
+    ] {
+        let value: Value = from_str(object).unwrap();
+        let variant = format!(r#"{{"V":{object}}}"#);
+        let results = [
+            Deserializer::from_slice(object.as_bytes()).deserialize_map(Steps(steps)),
+            Deserializer::from_slice(variant.as_bytes()).deserialize_enum("", &[], Steps(steps)),
+            json!({"V": value.clone()}).deserialize_enum("", &[], Steps(steps)),
+            value.deserialize_map(Steps(steps)),
+        ];
+        for result in results {
+            assert_eq!(result.is_ok(), fits, "{object} read as {steps:?}");
+        }
+    }
 }
 
 #[test]

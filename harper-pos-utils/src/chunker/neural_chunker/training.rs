@@ -277,7 +277,8 @@ impl NeuralChunker {
             cell: gate(random),
         };
         let out_bound = 1.0 / ((input_size * 2) as f32).sqrt();
-        let rows = vocab.len();
+        // The indices need not start at 0.
+        let rows = vocab.values().max().map_or(0, |last| last + 1);
         Self {
             words: Matrix::filled(rows, embed_dim, || random.normal(1.0)),
             tags: Matrix::filled(TAG_ROWS, TAG_DIMENSIONS, || random.normal(1.0)),
@@ -713,6 +714,7 @@ fn extract_sentences(files: &[impl AsRef<Path>]) -> Extracted {
 
     let mut vocab: HashMap<String, usize> = HashMap::new();
     vocab.insert("<UNK>".into(), UNK_IDX);
+    let mut next = UNK_IDX + 1;
     let mut sentences = Vec::new();
 
     for file in files {
@@ -721,8 +723,8 @@ fn extract_sentences(files: &[impl AsRef<Path>]) -> Extracted {
 
             for t in &toks {
                 if !vocab.contains_key(t) {
-                    let next = vocab.len();
                     vocab.insert(t.clone(), next);
+                    next += 1;
                 }
             }
 
@@ -743,6 +745,37 @@ mod tests {
         for dropout in [1.0, -0.1, f32::NAN] {
             assert!(NeuralChunker::train(&none, &"missing.conllu", 8, dropout, 1, 0.01).is_err());
         }
+    }
+
+    /// No word shares an index, and with it an embedding, with another or with unknown words.
+    #[test]
+    fn every_word_has_its_own_embedding() {
+        let folder = harper_tempdir::tempdir().unwrap();
+        let treebank = folder.path().join("treebank.conllu");
+        let text = "\
+1 The the DET _ _ 2 det _ _
+2 cat cat NOUN _ _ 3 nsubj _ _
+3 sat sit VERB _ _ 0 root _ _
+
+1 The the DET _ _ 2 det _ _
+2 dog dog NOUN _ _ 3 nsubj _ _
+3 sat sit VERB _ _ 0 root _ _
+";
+        std::fs::write(&treebank, text.replace(' ', "\t")).unwrap();
+
+        let vocab = extract_sentences(&[treebank]).vocab;
+        let mut words: Vec<(usize, &str)> = vocab.iter().map(|(w, &i)| (i, w.as_str())).collect();
+        words.sort_unstable();
+        assert_eq!(
+            words,
+            [(1, "<UNK>"), (2, "The"), (3, "cat"), (4, "sat"), (5, "dog")]
+        );
+
+        let model = NeuralChunker::initial(vocab.clone(), 3, &mut Random::new(7));
+        assert_eq!(model.words.rows, 6);
+        assert_eq!(model.word_index("bird"), UNK_IDX);
+        NeuralChunker::load_from_bytes(model.model_bytes(), harper_json::to_vec(&vocab).unwrap())
+            .unwrap();
     }
 
     fn small_model() -> NeuralChunker {
