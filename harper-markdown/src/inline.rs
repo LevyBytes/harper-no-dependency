@@ -153,6 +153,13 @@ impl Openers {
         self.settled = 0;
     }
 
+    /// Takes out `node` and the openers after it.
+    fn pop_from(&mut self, node: usize) {
+        while self.stack.last().is_some_and(|(n, _)| *n >= node) {
+            self.pop();
+        }
+    }
+
     /// Disables the link openers, because a link may not contain another link, autolinks
     /// included. This visits each opener once, however often it is called.
     fn disable_links(&mut self) {
@@ -198,7 +205,8 @@ fn can_open(text: &[u8], at: usize, run: usize) -> bool {
         return true;
     };
     let delim = text[at];
-    // `*` and `~~` may open inside a word; `_` and a single `~` may not.
+    // `*` and `~~` may open inside a word; `_`, `^` and a single `~` may not, as in
+    // pulldown-cmark, so `x^2^` is text.
     if delim == b'*' && !is_punctuation(next) {
         return true;
     }
@@ -614,7 +622,11 @@ impl<'a, 'b> Inline<'a, 'b> {
                         .next
                         .is_some_and(|x| matches!(self.nodes[x].kind, Kind::LinkClose { .. }));
                     if doubled && let Some(link) = self.wikilink(n, prev, &mut wikilinks) {
-                        links.disable_links();
+                        // Its own brackets, and those inside it, open nothing else.
+                        links.pop_from(link);
+                        if matches!(self.nodes[link].kind, Kind::Link(..)) {
+                            links.disable_links();
+                        }
                         wikilinks.disable_links();
                         prev = Some(link);
                         cur = self.nodes[link].next;
@@ -667,7 +679,7 @@ impl<'a, 'b> Inline<'a, 'b> {
                                 }
                                 (self.skip_to(next, close_end + 2), LinkKind::Collapsed, None)
                             } else if let Some((end, label)) = scan::link_label(text, close_end)
-                                && label.first() != Some(&b'^')
+                                && !(label.len() > 1 && label.first() == Some(&b'^'))
                             {
                                 // Mark the label's closing bracket so it is not tried again.
                                 let label_close = {
@@ -784,6 +796,35 @@ impl<'a, 'b> Inline<'a, 'b> {
         }
     }
 
+    /// The first `|` from the node `first` on and before `end`. One inside code, math, HTML or a
+    /// link is a part of that, which binds tighter than the brackets around it.
+    fn wikilink_separator(&self, first: usize, end: usize) -> Option<usize> {
+        let mut next = Some(first);
+        while let Some(n) = next {
+            let node = &self.nodes[n];
+            if node.start >= end {
+                break;
+            }
+            let is_resolved = matches!(
+                node.kind,
+                Kind::Code
+                    | Kind::Math { .. }
+                    | Kind::InlineHtml
+                    | Kind::Link(..)
+                    | Kind::Image(..)
+                    | Kind::FootnoteReference(_)
+            );
+            if !is_resolved {
+                let text = &self.lines.text[node.start..node.end.min(end)];
+                if let Some(at) = text.iter().position(|&b| b == b'|') {
+                    return Some(node.start + at);
+                }
+            }
+            next = node.next;
+        }
+        None
+    }
+
     /// `[[target]]` or `[[target|shown text]]`, closed by the `]` at `close` and the one after.
     fn wikilink(
         &mut self,
@@ -801,26 +842,28 @@ impl<'a, 'b> Inline<'a, 'b> {
         if body_end < body_start {
             return None;
         }
-        let text = &self.lines.text[body_start..body_end];
-        let pipe = text.iter().position(|&b| b == b'|');
+        let pipe = self.wikilink_separator(body, body_end);
+        let text = |end: usize| String::from_utf8_lossy(&self.lines.text[body_start..end]);
         let (shown_node, target) = match pipe {
-            Some(p) => {
-                let target = String::from_utf8_lossy(&text[..p]).into_owned();
+            Some(at) => {
+                let target = text(at).into_owned();
                 if target.is_empty() {
                     return None;
                 }
-                let rest = body_start + p + 1;
+                let rest = at + 1;
                 // An empty label shows nothing; it has no node of its own to start at.
                 if rest >= body_end {
                     (None, target)
                 } else {
                     let node = self.skip_to(Some(body), rest)?;
-                    self.nodes[node].start = rest;
+                    if self.nodes[node].kind == Kind::Text {
+                        self.nodes[node].start = rest;
+                    }
                     (Some(node), target)
                 }
             }
             None => {
-                let target = String::from_utf8_lossy(text).into_owned();
+                let target = text(body_end).into_owned();
                 if target.is_empty() {
                     return None;
                 }
@@ -931,15 +974,27 @@ impl<'a, 'b> Inline<'a, 'b> {
         }
         let mut stack: Vec<Delim> = Vec::new();
         // Lower bounds for searching the stack, per delimiter class.
-        let mut bounds = [0usize; 9];
+        const BOUNDS: usize = 14;
+        let mut bounds = [0usize; BOUNDS];
         const UNDERSCORE_NOT_BOTH: usize = 0;
         const ASTERISK_NOT_BOTH: usize = 1;
         const ASTERISK_BASE: usize = 2;
-        const TILDES: usize = 5;
-        const UNDERSCORE_BASE: usize = 6;
+        const UNDERSCORE_BASE: usize = 5;
+        const CARET_NOT_BOTH: usize = 8;
+        const CARET_BASE: usize = 9;
+        // One tilde and two are different delimiters, which never match each other.
+        const TILDES_BASE: usize = 11;
 
-        let lower_bound = |bounds: &[usize; 9], c: u8, count: usize, both: bool| -> usize {
+        let lower_bound = |bounds: &[usize; BOUNDS], c: u8, count: usize, both: bool| -> usize {
             match c {
+                b'^' => {
+                    let m = bounds[CARET_BASE + count % 3];
+                    if both {
+                        m
+                    } else {
+                        m.min(bounds[CARET_NOT_BOTH])
+                    }
+                }
                 b'_' => {
                     let m = bounds[UNDERSCORE_BASE + count % 3];
                     if both {
@@ -956,11 +1011,18 @@ impl<'a, 'b> Inline<'a, 'b> {
                         m.min(bounds[ASTERISK_NOT_BOTH])
                     }
                 }
-                _ => bounds[TILDES],
+                _ => bounds[TILDES_BASE + count],
             }
         };
         let set_bound =
-            |bounds: &mut [usize; 9], c: u8, count: usize, both: bool, value: usize| match c {
+            |bounds: &mut [usize; BOUNDS], c: u8, count: usize, both: bool, value: usize| match c {
+                b'^' => {
+                    if both {
+                        bounds[CARET_BASE + count % 3] = value;
+                    } else {
+                        bounds[CARET_NOT_BOTH] = value;
+                    }
+                }
                 b'_' => {
                     if both {
                         bounds[UNDERSCORE_BASE + count % 3] = value;
@@ -974,7 +1036,7 @@ impl<'a, 'b> Inline<'a, 'b> {
                         bounds[ASTERISK_NOT_BOTH] = value;
                     }
                 }
-                _ => bounds[TILDES] = value,
+                _ => bounds[TILDES_BASE + count] = value,
             };
 
         let mut prev: Option<usize> = None;
@@ -1051,7 +1113,8 @@ impl<'a, 'b> Inline<'a, 'b> {
 
                             if el.count > matched {
                                 if el.c == b'~' {
-                                    bounds[TILDES] = bounds[TILDES].min(stack.len());
+                                    let bound = &mut bounds[TILDES_BASE + el.run_length];
+                                    *bound = (*bound).min(stack.len());
                                 }
                                 stack.push(Delim {
                                     count: el.count - matched,
@@ -1069,7 +1132,8 @@ impl<'a, 'b> Inline<'a, 'b> {
                     if count > 0 {
                         if can_open {
                             if c == b'~' {
-                                bounds[TILDES] = bounds[TILDES].min(stack.len());
+                                let bound = &mut bounds[TILDES_BASE + run_length];
+                                *bound = (*bound).min(stack.len());
                             }
                             stack.push(Delim {
                                 start: n,

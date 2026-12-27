@@ -23,12 +23,13 @@ use crate::linting::{
 };
 use crate::parsers::Markdown;
 use crate::spell::FstDictionary;
-use crate::{Document, Lrc, Token, TokenStringExt};
+use crate::{CharStringExt, Document, Lrc, Token, TokenStringExt};
 
-use self::ast::{Ast, AstVariable};
+use self::ast::{Ast, AstExprNode, AstVariable};
 
 /// The largest number of steps to match an expression once, with the expressions it refers to. Those
-/// that refer twice to the one before them double it each time.
+/// that refer twice to the one before them double it each time, and filters inside each other
+/// multiply it by the tokens they match.
 const MAX_EXPR_STEPS: usize = 1_000_000;
 
 pub(crate) fn weir_expr_to_expr(weir_code: &str) -> Result<Box<dyn Expr>, Error> {
@@ -412,8 +413,19 @@ fn resolve_exprs(ast: &Ast) -> Result<HashMap<String, Lrc<Box<dyn Expr>>>, Error
         }
         extents.insert(name.to_owned(), extent);
 
-        let expr = val.to_expr(&resolved_exprs)?;
-        resolved_exprs.insert(name.to_owned(), Lrc::new(expr));
+        let expr = match val {
+            // Another name for the same expression, which it does not wrap: names of names could go
+            // on until they exhaust the stack, and they are no levels.
+            AstExprNode::ExprRef(target) => {
+                let target = target.to_string();
+                match resolved_exprs.get(&target) {
+                    Some(expr) => Lrc::clone(expr),
+                    None => return Err(Error::UnableToResolveExpr(target)),
+                }
+            }
+            _ => Lrc::new(val.to_expr(&resolved_exprs)?),
+        };
+        resolved_exprs.insert(name.to_owned(), expr);
     }
 
     Ok(resolved_exprs)
@@ -461,9 +473,37 @@ pub mod tests {
             assert_eq!(doubled(count).err(), Some(Error::TooLarge), "{count}");
         }
 
-        // An expression that only names another is not a level.
-        let renamed = WeirLinter::new(&chain_of_exprs(1_000, str::to_owned));
-        assert_passes_all(&mut renamed.unwrap());
+        // An expression that only names another is not a level, and does not wrap it: this many
+        // would exhaust the stack.
+        let renamed = |count| WeirLinter::new(&chain_of_exprs(count, str::to_owned));
+        assert_passes_all(&mut renamed(50_000).unwrap());
+        assert_eq!(
+            WeirLinter::new("expr main @missing").err(),
+            Some(Error::UnableToResolveExpr("missing".to_owned()))
+        );
+    }
+
+    #[test]
+    fn filters_inside_each_other_have_a_limit() {
+        // Each filter tries the one before it at up to 20 tokens. Without a limit, twenty of them
+        // take billions of tries for a text of eleven words.
+        let nested = |count| {
+            let widths: Vec<_> = (1..=20).map(|n| format!("({})", "*".repeat(n))).collect();
+            let filters = chain_of_exprs(count, |last| format!("<@prefix, {last}>"));
+            WeirLinter::new(&format!("expr prefix [{}]\n{filters}", widths.join(", ")))
+        };
+        assert_passes_all(&mut nested(4).unwrap());
+        for count in [5, 21] {
+            assert_eq!(nested(count).err(), Some(Error::TooLarge), "{count}");
+        }
+
+        // One space can match as many tokens as such a list.
+        let spaced = |count| {
+            let filters = chain_of_exprs(count, |last| format!("<(* *), {last}>"));
+            WeirLinter::new(&filters)
+        };
+        assert_passes_all(&mut spaced(4).unwrap());
+        assert_eq!(spaced(6).err(), Some(Error::TooLarge));
     }
 
     #[test]

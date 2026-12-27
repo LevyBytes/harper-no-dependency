@@ -1,9 +1,11 @@
-//! Renders events as HTML that is safe to show: every piece of text is escaped, raw HTML is
+//! Renders Markdown as HTML that is safe to show: every piece of text is escaped, raw HTML is
 //! shown as text instead of being passed through, and links and images keep only addresses
 //! with a known safe scheme or no scheme at all.
 
+use std::ops::Range;
+
 use crate::chars::is_punctuation;
-use crate::{CodeBlockKind, Event, Tag};
+use crate::{CodeBlockKind, Event, Tag, parse};
 
 /// URL schemes a rendered link or image may use; addresses without a scheme are relative and
 /// always allowed.
@@ -89,7 +91,9 @@ impl Smart {
         *self = Self::default();
     }
 
-    fn text(&mut self, text: &str, out: &mut String) {
+    /// Writes a text whose first `literal` characters keep their form, with the character that comes
+    /// after it, if any.
+    fn text(&mut self, text: &str, literal: usize, after: Option<char>, out: &mut String) {
         let chars: Vec<char> = text.chars().collect();
         let mut i = 0;
         while i < chars.len() {
@@ -101,7 +105,9 @@ impl Smart {
             };
             let next = chars.get(i + 1).copied();
             match c {
+                _ if i < literal => escape_into(out, c.encode_utf8(&mut [0; 4])),
                 '"' | '\'' => {
+                    let next = next.or(after);
                     let can_open = next.is_some_and(|n| !n.is_whitespace())
                         && prev.is_none_or(|p| {
                             p.is_whitespace()
@@ -159,8 +165,28 @@ impl Smart {
     }
 }
 
-/// Renders events as safe HTML, with typographic punctuation in text.
-pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a>>) {
+/// The character that an event starts with, for the punctuation of the text before it. All markup
+/// starts with punctuation.
+fn first_char(event: &Event) -> Option<char> {
+    match event {
+        Event::Text(text) => text.chars().next(),
+        Event::SoftBreak | Event::HardBreak => Some('\n'),
+        _ => Some('*'),
+    }
+}
+
+/// How many of the first characters of a text keep their form: the one after a backslash, and all of
+/// a character reference.
+fn literal_chars(source: &str, range: &Range<usize>, text: &str) -> usize {
+    if source[range.start..].starts_with('&') && !text.starts_with('&') {
+        usize::MAX
+    } else {
+        usize::from(source[..range.start].ends_with('\\'))
+    }
+}
+
+/// Renders Markdown as safe HTML, with typographic punctuation in text.
+pub fn push_html(out: &mut String, source: &str) {
     // Image alt text is written as plain text inside the attribute.
     let mut image_depth = 0usize;
     let mut table_head = false;
@@ -171,16 +197,19 @@ pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a
     let mut in_metadata = false;
     let mut in_code_block = false;
 
-    for event in events {
+    let mut events = parse(source).into_iter().peekable();
+    while let Some((event, range)) = events.next() {
         // Quote pairing stays within one block; inline markup reads as punctuation before
         // the text after it.
         match &event {
             Event::Start(tag) | Event::End(tag) if is_block(tag) => smart.reset(),
-            Event::Start(_) | Event::End(_) | Event::Code(_) | Event::InlineMath(_) => {
-                smart.prev = Some('*');
+            // A closing bracket, after which a single quote is an apostrophe.
+            Event::End(Tag::Link { .. } | Tag::Image { .. }) | Event::FootnoteReference(_) => {
+                smart.prev = Some(')');
             }
             Event::SoftBreak | Event::HardBreak => smart.prev = Some('\n'),
-            _ => {}
+            Event::Text(_) => {}
+            _ => smart.prev = Some('*'),
         }
         if image_depth > 0 {
             match &event {
@@ -324,7 +353,11 @@ pub fn push_html<'a>(out: &mut String, events: impl IntoIterator<Item = Event<'a
             },
             Event::Text(_) if in_metadata => {}
             Event::Text(text) if in_code_block => escape_into(out, &text),
-            Event::Text(text) => smart.text(&text, out),
+            Event::Text(text) => {
+                let literal = literal_chars(source, &range, &text);
+                let after = events.peek().and_then(|(event, _)| first_char(event));
+                smart.text(&text, literal, after, out);
+            }
             Event::Code(code) => {
                 out.push_str("<code>");
                 escape_into(out, &code);

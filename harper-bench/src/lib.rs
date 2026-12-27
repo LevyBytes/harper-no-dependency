@@ -3,7 +3,8 @@
 //! Each benchmark warms up, then times batches of runs until enough samples are collected, and
 //! prints the median, mean and spread of the time per run, with the throughput when a group
 //! sets one. Names given on the command line (`cargo bench -- name`) select the benchmarks
-//! whose full name contains one of them.
+//! whose full name contains one of them. A test run (`cargo test --benches`) runs each benchmark
+//! once, and measures nothing.
 
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,8 @@ pub enum Throughput {
 /// Runs benchmarks and prints their results.
 pub struct Criterion {
     filters: Vec<String>,
+    /// Whether to measure, and not only to see that every benchmark runs.
+    measure: bool,
     warm_up: Duration,
     measurement: Duration,
     samples: usize,
@@ -29,21 +32,24 @@ pub struct Criterion {
 
 impl Default for Criterion {
     fn default() -> Self {
-        // Flags such as `--bench` that cargo passes are not filters.
-        let filters = std::env::args()
-            .skip(1)
-            .filter(|a| !a.starts_with('-'))
-            .collect();
+        Self::from_arguments(std::env::args().skip(1))
+    }
+}
+
+impl Criterion {
+    fn from_arguments(arguments: impl Iterator<Item = String>) -> Self {
+        let (flags, filters): (Vec<_>, Vec<_>) = arguments.partition(|a| a.starts_with('-'));
+        let has = |flag: &str| flags.iter().any(|f| f == flag);
         Self {
             filters,
+            // Only `cargo bench` passes this flag.
+            measure: has("--bench") && !has("--test"),
             warm_up: Duration::from_secs(1),
             measurement: Duration::from_secs(3),
             samples: 50,
         }
     }
-}
 
-impl Criterion {
     fn selected(&self, name: &str) -> bool {
         self.filters.is_empty() || self.filters.iter().any(|f| name.contains(f.as_str()))
     }
@@ -125,6 +131,12 @@ fn run<F: FnMut(&mut Bencher)>(
     throughput: Option<Throughput>,
     mut f: F,
 ) {
+    if !criterion.measure {
+        sample(&mut f, 1);
+        println!("{name:<56} runs");
+        return;
+    }
+
     // Warm up, doubling the batch, to learn roughly how long one run takes.
     let mut iterations = 1u64;
     let mut spent = Duration::ZERO;
@@ -174,6 +186,36 @@ fn duration(seconds: f64) -> String {
         format!("{:.3} µs", seconds * 1e6)
     } else {
         format!("{:.1} ns", seconds * 1e9)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Criterion;
+
+    fn criterion(arguments: &[&str]) -> Criterion {
+        Criterion::from_arguments(arguments.iter().map(|a| a.to_string()))
+    }
+
+    #[test]
+    fn only_cargo_bench_measures() {
+        assert!(criterion(&["--bench"]).measure);
+        assert!(criterion(&["name", "--bench"]).measure);
+        assert!(!criterion(&[]).measure);
+        assert!(!criterion(&["name"]).measure);
+        assert!(!criterion(&["--bench", "--test"]).measure);
+    }
+
+    #[test]
+    fn a_test_run_runs_the_selected_benchmarks_once() {
+        let mut runs = Vec::new();
+        let mut criterion = criterion(&["--quiet", "group/a"]);
+        let mut group = criterion.benchmark_group("group");
+        for name in ["a", "b", "ab"] {
+            group.bench_function(name, |bencher| bencher.iter(|| runs.push(name)));
+        }
+        group.finish();
+        assert_eq!(runs, ["a", "ab"]);
     }
 }
 

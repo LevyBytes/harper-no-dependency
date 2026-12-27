@@ -30,6 +30,10 @@ const METHOD_DEFLATED: u16 = 8;
 const FLAG_ENCRYPTED: u16 = 1;
 const FLAG_UTF8_NAME: u16 = 1 << 11;
 
+/// The extra field with an entry's name in UTF-8, from programs that write the name itself in the
+/// encoding of their system.
+const UNICODE_PATH: u16 = 0x7075;
+
 /// 1980-01-01 00:00, the earliest MS-DOS date, so written archives do not depend on the clock.
 const DOS_DATE: u16 = (1 << 5) | 1;
 const DOS_TIME: u16 = 0;
@@ -205,6 +209,23 @@ fn decode_name(raw: &[u8], flags: u16) -> String {
     }
 }
 
+/// The name in a Unicode Path field, if there is one for this name. The field holds the CRC-32 of the
+/// name it was written for, so it does not count once another program has changed only the name.
+fn unicode_path(raw_name: &[u8], mut extra: &[u8]) -> Option<String> {
+    while let Some((header, rest)) = extra.split_first_chunk::<4>() {
+        let size = usize::from(u16::from_le_bytes([header[2], header[3]]));
+        let (field, others) = rest.split_at_checked(size)?;
+        if u16::from_le_bytes([header[0], header[1]]) == UNICODE_PATH
+            && let Some(([1, crc @ ..], name)) = field.split_first_chunk::<5>()
+            && u32::from_le_bytes(*crc) == harper_deflate::crc32(raw_name)
+        {
+            return String::from_utf8(name.to_vec()).ok();
+        }
+        extra = others;
+    }
+    None
+}
+
 /// Lists every entry of an archive, in central directory order, without decoding any.
 pub fn read(bytes: &[u8]) -> Result<Vec<Entry<'_>>, ArchiveError> {
     let end = find_end_record(bytes)?;
@@ -217,6 +238,14 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry<'_>>, ArchiveError> {
     if count == u16::MAX || directory_size == u32::MAX || directory_offset == u32::MAX {
         return Err(ArchiveError::Unsupported("ZIP64"));
     }
+
+    // The headers have to fill the directory the end record declares, which comes before it.
+    let directory_end = (directory_offset as usize)
+        .checked_add(directory_size as usize)
+        .filter(|&directory_end| directory_end <= end)
+        .ok_or(ArchiveError::Corrupt(
+            "the central directory is not before its end record",
+        ))?;
 
     let mut entries = Vec::with_capacity(usize::from(count));
     let mut at = directory_offset as usize;
@@ -235,7 +264,9 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry<'_>>, ArchiveError> {
         let extra_len = usize::from(u16_at(bytes, at + 30)?);
         let comment_len = usize::from(u16_at(bytes, at + 32)?);
         let local_offset = u32_at(bytes, at + 42)?;
-        let name = decode_name(slice_at(bytes, at + CENTRAL_HEADER_SIZE, name_len)?, flags);
+        let raw_name = slice_at(bytes, at + CENTRAL_HEADER_SIZE, name_len)?;
+        let extra = slice_at(bytes, at + CENTRAL_HEADER_SIZE + name_len, extra_len)?;
+        let name = unicode_path(raw_name, extra).unwrap_or_else(|| decode_name(raw_name, flags));
         at += CENTRAL_HEADER_SIZE + name_len + extra_len + comment_len;
 
         if compressed_size == u32::MAX || size == u32::MAX || local_offset == u32::MAX {
@@ -264,6 +295,11 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry<'_>>, ArchiveError> {
             size,
             raw,
         });
+    }
+    if at != directory_end {
+        return Err(ArchiveError::Corrupt(
+            "the central directory does not have its declared size",
+        ));
     }
     Ok(entries)
 }
@@ -451,6 +487,57 @@ mod tests {
     }
 
     #[test]
+    fn the_directory_has_its_declared_size() {
+        let files: Vec<(&str, &[u8])> = vec![("a.weir", b"expr main a"), ("b.weir", b"")];
+        let bytes = write(files).unwrap();
+        let (count, size, offset) = (10, 12, 16);
+        let end = bytes.len() - 22;
+        let declared = u32_at(&bytes, end + size).unwrap();
+        let with = |field: usize, value: &[u8]| {
+            let mut bytes = bytes.clone();
+            bytes[end + field..end + field + value.len()].copy_from_slice(value);
+            read(&bytes).map(|entries| entries.len())
+        };
+        assert_eq!(with(size, &declared.to_le_bytes()), Ok(2));
+
+        // No size, one that cuts a header or its name off, one header, and one more byte.
+        for wrong in [
+            0,
+            1,
+            45,
+            46,
+            51,
+            52,
+            declared - 1,
+            declared + 1,
+            u32::MAX - 1,
+        ] {
+            let read = with(size, &wrong.to_le_bytes());
+            assert!(matches!(read, Err(ArchiveError::Corrupt(_))), "{wrong}");
+        }
+        // Fewer entries than the directory holds, and more.
+        for wrong in [0u16, 1, 3] {
+            let read = with(count, &wrong.to_le_bytes());
+            assert!(matches!(read, Err(ArchiveError::Corrupt(_))), "{wrong}");
+        }
+        // The directory at the end record, and after the archive.
+        for wrong in [end as u32, u32::MAX - 1] {
+            let read = with(offset, &wrong.to_le_bytes());
+            assert!(matches!(read, Err(ArchiveError::Corrupt(_))), "{wrong}");
+        }
+
+        // The comment of the last entry, over the end record.
+        let mut overlapping = bytes.clone();
+        overlapping[only_directory_header(&bytes) + 32] = 22;
+        overlapping[end + size] += 22;
+        assert!(matches!(read(&overlapping), Err(ArchiveError::Corrupt(_))));
+
+        // An archive without entries has an empty directory.
+        let empty = write(Vec::<(&str, &[u8])>::new()).unwrap();
+        assert_eq!(read(&empty), Ok(vec![]));
+    }
+
+    #[test]
     fn lying_size_is_rejected() {
         let data = vec![b'a'; 10_000];
         let mut bytes = write(vec![("a.weir", data.as_slice())]).unwrap();
@@ -518,6 +605,60 @@ mod tests {
         }
         let entries = read(&bytes).unwrap();
         assert_eq!(entries[0].name, "r\u{e9}\u{398}gle.weir");
+    }
+
+    /// An archive whose only entry is empty and has this name, without the UTF-8 flag, and this
+    /// extra field in the central directory.
+    fn with_extra_field(name: &[u8], extra: &[u8]) -> Vec<u8> {
+        let placeholder = "x".repeat(name.len());
+        let mut bytes = write(vec![(placeholder.as_str(), b"".as_slice())]).unwrap();
+        let end = bytes.len() - 22;
+        let directory = end - CENTRAL_HEADER_SIZE - name.len();
+        for (header, flags, name_at) in [(0, 6, 30), (directory, 8, CENTRAL_HEADER_SIZE)] {
+            bytes[header + flags..header + flags + 2].fill(0);
+            bytes[header + name_at..header + name_at + name.len()].copy_from_slice(name);
+        }
+        bytes[directory + 30] = extra.len() as u8;
+        bytes[end + 12] += extra.len() as u8;
+        bytes.splice(end..end, extra.iter().copied());
+        bytes
+    }
+
+    #[test]
+    fn unicode_path_fields_name_their_entry() {
+        let utf8 = "Caf\u{e9}.weir";
+        let raw = b"Caf\x82.weir";
+        let field = |version: u8, named: &[u8], name: &[u8]| {
+            let mut field = vec![0x75, 0x70, 5 + name.len() as u8, 0, version];
+            field.extend(harper_deflate::crc32(named).to_le_bytes());
+            field.extend(name);
+            field
+        };
+        let other = [0x99, 0x99, 2, 0, 1, 2];
+        let name = |raw: &[u8], extra: &[u8]| {
+            let bytes = with_extra_field(raw, extra);
+            read(&bytes).unwrap()[0].name.clone()
+        };
+
+        // Some programs write UTF-8 without saying so, and only the field does.
+        let without_flag = utf8.as_bytes();
+        assert_eq!(name(without_flag, b""), "Caf\u{251c}\u{2310}.weir");
+        let valid = field(1, without_flag, without_flag);
+        assert_eq!(name(without_flag, &valid), utf8);
+        let after_another = [&other, field(1, raw, b"b.weir").as_slice()].concat();
+        assert_eq!(name(raw, &after_another), "b.weir");
+
+        // A field for another name, of another version, that is not UTF-8, or cut short.
+        for extra in [
+            field(1, b"a.weir", b"b.weir"),
+            field(2, raw, b"b.weir"),
+            field(1, raw, b"\xff.weir"),
+            field(1, raw, b"b.weir")[..9].to_vec(),
+            vec![0x75, 0x70, 3, 0, 1, 2, 3],
+            vec![0x75],
+        ] {
+            assert_eq!(name(raw, &extra), utf8, "{extra:?}");
+        }
     }
 
     #[test]
