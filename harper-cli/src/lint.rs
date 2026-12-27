@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
@@ -66,7 +66,27 @@ fn load_weirpack(
 /// The path of a file's own dictionary, which harper-ls names after the file's whole path.
 pub fn file_dict(folder: &Path, file: &Path) -> PathBuf {
     let file = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
-    existing_document_file(folder, &document_file_name(&file))
+    existing_document_file(folder, &document_file_name(&without_parent_parts(&file)))
+}
+
+/// A whole path without its `..` parts, which editors never send to harper-ls. Outside of Windows,
+/// `std::path::absolute` keeps them.
+fn without_parent_parts(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        if part != Component::ParentDir {
+            plain.push(part);
+            continue;
+        }
+        // After a link to a folder, `..` is the folder around the link's target.
+        if plain.is_symlink()
+            && let Ok(target) = plain.canonicalize()
+        {
+            plain = target;
+        }
+        plain.pop();
+    }
+    plain
 }
 
 /// Output format for lint results.

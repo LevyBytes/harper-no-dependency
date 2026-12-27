@@ -203,10 +203,13 @@ pub fn push_html(out: &mut String, source: &str) {
         // the text after it.
         match &event {
             Event::Start(tag) | Event::End(tag) if is_block(tag) => smart.reset(),
-            // A closing bracket, after which a single quote is an apostrophe.
-            Event::End(Tag::Link { .. } | Tag::Image { .. }) | Event::FootnoteReference(_) => {
-                smart.prev = Some(')');
-            }
+            // Finished markup reads as a closing bracket, after which a single quote is an apostrophe:
+            // the `Vec`'s length.
+            Event::End(_)
+            | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::FootnoteReference(_) => smart.prev = Some(')'),
             Event::SoftBreak | Event::HardBreak => smart.prev = Some('\n'),
             Event::Text(_) => {}
             _ => smart.prev = Some('*'),

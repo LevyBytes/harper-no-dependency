@@ -217,7 +217,34 @@ fn quotes_pair_around_markup() {
     ] {
         assert_eq!(render(source), format!("<p>{html}</p>\n"), "{source}");
     }
-    // An apostrophe after a link opens nothing, so the next one closes nothing.
+    // Nor does an apostrophe after markup, so the next one closes nothing.
+    for (source, html) in [
+        ("`James`'s' car", "<code>James</code>\u{2019}s\u{2019} car"),
+        (
+            "'the `Vec`'s size'",
+            "\u{2018}the <code>Vec</code>\u{2019}s size\u{2019}",
+        ),
+        ("*Bob*'s dogs'", "<em>Bob</em>\u{2019}s dogs\u{2019}"),
+        (
+            "**Bob**'s dogs'",
+            "<strong>Bob</strong>\u{2019}s dogs\u{2019}",
+        ),
+        ("~~Bob~~'s dogs'", "<del>Bob</del>\u{2019}s dogs\u{2019}"),
+        (
+            "$x$'s dogs'",
+            "<span class=\"math math-inline\">x</span>\u{2019}s dogs\u{2019}",
+        ),
+        (
+            "$$x$$'s dogs'",
+            "<span class=\"math math-display\">x</span>\u{2019}s dogs\u{2019}",
+        ),
+        // Markup that starts is an opening bracket instead.
+        ("*'a'*", "<em>\u{2018}a\u{2019}</em>"),
+        ("`a` 'b'", "<code>a</code> \u{2018}b\u{2019}"),
+    ] {
+        assert_eq!(render(source), format!("<p>{html}</p>\n"), "{source}");
+    }
+    // The same after a link.
     let html = render("\"[Bob](u)\" and [Bob](u)'s dogs' bowl");
     assert!(html.starts_with("<p>\u{201C}<a "), "{html}");
     assert!(html.contains("</a>\u{201D} and"), "{html}");
