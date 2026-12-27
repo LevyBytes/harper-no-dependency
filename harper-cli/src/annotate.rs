@@ -1,9 +1,10 @@
-use std::{borrow::Cow, ops::Range};
+use std::borrow::Cow;
 
-use ariadne::{Color, Label, Report, ReportKind};
 use clap::ValueEnum;
 use harper_core::{Document, Span, TokenKind, TokenStringExt};
 use strum::IntoEnumIterator;
+
+use crate::report::{Color, Label, Report};
 
 /// Represents an annotation.
 pub(super) struct Annotation {
@@ -15,28 +16,14 @@ pub(super) struct Annotation {
     color: Color,
 }
 impl Annotation {
-    /// Converts the annotation into an [`ariadne::Label`].
+    /// Converts the annotation into a [`Label`].
     #[must_use]
-    pub(super) fn into_label(
-        self,
-        input_identifier: &str,
-    ) -> Label<(&str, std::ops::Range<usize>)> {
-        Label::new((input_identifier, self.span.into()))
-            .with_message(self.annotation_text)
-            .with_color(self.color)
-    }
-
-    /// Gets an iterator of annotation `Label` from the given document.
-    ///
-    /// This is similar to [`Self::iter_from_document`], but this additionally converts
-    /// the [`Annotation`] into [`ariadne::Label`] for convenience.
-    pub(super) fn iter_labels_from_document<'inpt_id>(
-        annotation_type: AnnotationType,
-        document: &Document,
-        input_identifier: &'inpt_id str,
-    ) -> impl Iterator<Item = Label<(&'inpt_id str, std::ops::Range<usize>)>> {
-        Self::iter_from_document(annotation_type, document)
-            .map(|annotation| annotation.into_label(input_identifier))
+    fn into_label(self) -> Label {
+        Label {
+            span: self.span.into(),
+            message: self.annotation_text,
+            color: self.color,
+        }
     }
 
     /// Gets an iterator of [`Annotation`] for a given document. The annotations will be based on
@@ -64,17 +51,13 @@ impl Annotation {
                     }
                 })
             }),
-            AnnotationType::Chunks => Box::new(
-                document
-                    .iter_chunks()
-                    .zip(RandomColorIter::new())
-                    .enumerate()
-                    .map(|(i, (chunk, color))| Self {
-                        span: chunk.span().unwrap(),
-                        annotation_text: i.to_string(),
-                        color,
-                    }),
-            ),
+            AnnotationType::Chunks => {
+                Box::new(document.iter_chunks().enumerate().map(|(i, chunk)| Self {
+                    span: chunk.span().unwrap(),
+                    annotation_text: i.to_string(),
+                    color: get_color_for_index(i),
+                }))
+            }
         }
     }
 }
@@ -88,22 +71,22 @@ pub(super) enum AnnotationType {
 }
 impl AnnotationType {
     /// Build a [`Report`] from the provided [`Document`], `input_identifier`, and `report_title`.
-    pub(super) fn build_report<'input_id>(
+    pub(super) fn build_report<'a>(
         &self,
         doc: &Document,
-        input_identifier: &'input_id str,
-        report_title: &'input_id str,
-    ) -> Report<'input_id, (&'input_id str, Range<usize>)> {
-        Report::build(
-            ReportKind::Custom(report_title, Color::Blue),
-            (input_identifier, 0..0),
-        )
-        .with_labels(Annotation::iter_labels_from_document(
-            *self,
-            doc,
-            input_identifier,
-        ))
-        .finish()
+        input_identifier: &'a str,
+        report_title: &'a str,
+        color: bool,
+    ) -> Report<'a> {
+        Report {
+            title: report_title,
+            title_color: Color::Blue,
+            source_name: input_identifier,
+            color,
+            labels: Annotation::iter_from_document(*self, doc)
+                .map(Annotation::into_label)
+                .collect(),
+        }
     }
 
     /// The title that should be used for the printed output.
@@ -127,27 +110,15 @@ impl AnnotationType {
     }
 }
 
-/// An infinite iterator that produces random colors. This uses a fixed seed, so all instances of
-/// this iterator will produce colors in the same order.
-struct RandomColorIter {
-    color_gen: ariadne::ColorGenerator,
-}
-impl RandomColorIter {
-    fn new() -> Self {
-        Self {
-            // Using a lower than default `min_brightness` to hopefully create more distinguishable colors.
-            color_gen: ariadne::ColorGenerator::from_state([31715, 3528, 21854], 0.2),
-        }
-    }
-}
-impl Iterator for RandomColorIter {
-    type Item = Color;
-    fn next(&mut self) -> Option<Self::Item> {
-        Some(self.color_gen.next())
-    }
-}
+/// Colors in an order that makes those next to each other easy to tell apart.
+const COLORS: [u8; 64] = [
+    206, 112, 159, 210, 117, 164, 94, 145, 192, 99, 149, 196, 103, 178, 81, 131, 182, 89, 136, 210,
+    117, 164, 215, 122, 168, 99, 150, 197, 104, 154, 201, 108, 183, 85, 136, 187, 94, 141, 215,
+    122, 169, 76, 126, 173, 104, 155, 202, 108, 159, 206, 113, 188, 94, 141, 192, 99, 145, 220,
+    127, 174, 81, 131, 178, 109,
+];
 
-/// Gets a random `Color` for an enum variant.
+/// Gets the `Color` for an enum variant.
 ///
 /// A given enum variant's color is consistent, meaning it will not change throughout multiple
 /// calls of this function or multiple runs of the application.
@@ -160,11 +131,11 @@ fn get_color_for_enum_variant<T: IntoEnumIterator + PartialEq>(variant_to_color:
     )
 }
 
-/// Gets the nth random `Color` for a numeric index.
+/// Gets the `Color` for a numeric index.
 ///
 /// A given index's color is consistent, meaning it will not change throughout multiple calls of
 /// this function or multiple runs of the application.
 #[must_use]
 fn get_color_for_index(idx_to_color: usize) -> Color {
-    RandomColorIter::new().nth(idx_to_color).unwrap()
+    Color::Fixed(COLORS[idx_to_color % COLORS.len()])
 }

@@ -1,8 +1,5 @@
 use std::borrow::Cow;
 
-use enum_dispatch::enum_dispatch;
-use strum_macros::EnumTryAs;
-
 pub mod single_input;
 use single_input::SingleInput;
 
@@ -10,7 +7,6 @@ pub mod multi_input;
 use multi_input::MultiInput;
 
 /// The general trait implemented by all input types.
-#[enum_dispatch]
 pub(crate) trait InputTrait {
     /// Gets a human-readable identifier for the input. For example, this can be a filename, or
     /// simply the string `"<input>"`.
@@ -19,13 +15,40 @@ pub(crate) trait InputTrait {
 
 /// Represents an input/source passed via the command line. For example, this can be a file,
 /// a directory, or text passed via the command line directly.
-#[enum_dispatch(InputTrait)]
-#[derive(Clone, EnumTryAs)]
+#[derive(Clone)]
 pub(crate) enum AnyInput {
     /// An input of a single source. For instance, a specific file, or input from standard input.
     Single(SingleInput),
     /// An input of multiple sources. For instance, a path to a directory.
     Multi(MultiInput),
+}
+impl AnyInput {
+    pub(crate) fn as_single(&self) -> Option<&SingleInput> {
+        match self {
+            Self::Single(input) => Some(input),
+            Self::Multi(_) => None,
+        }
+    }
+
+    pub(crate) fn as_multi(&self) -> Option<&MultiInput> {
+        match self {
+            Self::Multi(input) => Some(input),
+            Self::Single(_) => None,
+        }
+    }
+}
+impl InputTrait for AnyInput {
+    fn get_identifier(&self) -> Cow<'_, str> {
+        match self {
+            Self::Single(input) => input.get_identifier(),
+            Self::Multi(input) => input.get_identifier(),
+        }
+    }
+}
+impl From<SingleInput> for AnyInput {
+    fn from(input: SingleInput) -> Self {
+        Self::Single(input)
+    }
 }
 
 // This allows this type to be directly used with clap as an argument.

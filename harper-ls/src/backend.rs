@@ -8,32 +8,10 @@ use std::time::Duration;
 use crate::config::Config;
 use crate::document_state::DocumentState;
 use crate::ignored_lints_io::{load_ignored_lints, save_ignored_lints};
-use crate::io_utils::fileify_path;
-use anyhow::{Context, Result, anyhow};
-use futures::future::join;
-use harper_asciidoc::AsciidocParser;
-use harper_comments::CommentParser;
-use harper_core::linting::{FlatConfig, LintGroup};
-use harper_core::parsers::{
-    CollapseIdentifiers, IsolateEnglish, Markdown, OrgMode, Parser, PlainEnglish,
-};
-use harper_core::spell::{Dictionary, FstDictionary, MergedDictionary, MutableDictionary};
-use harper_core::{Dialect, DictWordMetadata, Document, IgnoredLints};
-use harper_dictionary_wordlist::{load_dict, save_dict};
-use harper_git_commit::GitCommitParser;
-use harper_html::HtmlParser;
-use harper_ink::InkParser;
-use harper_jjdescription::JJDescriptionParser;
-use harper_literate_haskell::LiterateHaskellParser;
-use harper_python::PythonParser;
-use harper_stats::{Record, Stats};
-use harper_tex::TeX;
-use harper_typst::Typst;
-use serde_json::{Value, json};
-use tokio::sync::{Mutex, RwLock};
-use tower_lsp_server::jsonrpc::Result as JsonResult;
-use tower_lsp_server::lsp_types::notification::PublishDiagnostics;
-use tower_lsp_server::lsp_types::{
+use crate::io_utils::{document_file, existing_document_file, is_web_address};
+use crate::log::{error, info, warn};
+use crate::lsp::jsonrpc::Result as JsonResult;
+use crate::lsp::types::{
     CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability, CodeActionResponse,
     ConfigurationItem, Diagnostic, DidChangeConfigurationParams, DidChangeTextDocumentParams,
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
@@ -43,12 +21,47 @@ use tower_lsp_server::lsp_types::{
     Registration, ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind,
     TextDocumentSyncOptions, TextDocumentSyncSaveOptions, Uri, WatchKind,
 };
-use tower_lsp_server::{Client, LanguageServer, UriExt};
-use tracing::{error, info, warn};
+use crate::lsp::{Client, LanguageServer};
+use harper_asciidoc::AsciidocParser;
+use harper_comments::CommentParser;
+use harper_core::linting::{FlatConfig, LintGroup};
+use harper_core::parsers::{
+    CollapseIdentifiers, IsolateEnglish, Markdown, OrgMode, Parser, PlainEnglish,
+};
+use harper_core::spell::{Dictionary, FstDictionary, MergedDictionary, MutableDictionary};
+use harper_core::{Dialect, DictWordMetadata, Document, IgnoredLints};
+use harper_dictionary_wordlist::{load_dict, save_dict};
+use harper_error::{Context, Result, message};
+use harper_git_commit::GitCommitParser;
+use harper_html::HtmlParser;
+use harper_ink::InkParser;
+use harper_jjdescription::JJDescriptionParser;
+use harper_json::{Value, json};
+use harper_literate_haskell::LiterateHaskellParser;
+use harper_python::PythonParser;
+use harper_stats::{Record, Stats};
+use harper_tex::TeX;
+use harper_typst::Typst;
+use tokio::sync::{Mutex, RwLock, oneshot};
 
 /// Return harper-ls version
 pub fn ls_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+/// Open a URL. The program that does so can take its time, so a thread of its own waits for it and
+/// not the server's only worker thread. Tokio's threads for blocking work would do as well, but
+/// the server could then not stop before that program does.
+async fn open_url(url: String) -> std::io::Result<()> {
+    let (sender, receiver) = oneshot::channel();
+
+    std::thread::spawn(move || {
+        let _ = sender.send(harper_os::open_url(&url));
+    });
+
+    receiver
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the thread that opens URLs failed")))
 }
 
 #[derive(Clone)]
@@ -74,7 +87,7 @@ impl Backend {
     }
 
     /// Load a specific file's dictionary
-    async fn load_file_dictionary(&self, uri: &Uri) -> anyhow::Result<MutableDictionary> {
+    async fn load_file_dictionary(&self, uri: &Uri) -> harper_error::Result<MutableDictionary> {
         // VS Code's unsaved documents have "untitled" scheme
         if uri
             .scheme()
@@ -83,22 +96,21 @@ impl Backend {
             return Ok(MutableDictionary::new());
         }
 
-        let path = self
-            .get_file_dict_path(uri)
-            .await
+        let config = self.config.read().await;
+        let path = existing_document_file(&config.file_dict_path, uri)
             .context("Unable to get the file path.")?;
 
-        load_dict(path, self.config.read().await.dialect)
+        load_dict(path, config.dialect)
             .await
             .map_err(|err| info!("{err}"))
             .or(Ok(MutableDictionary::new()))
     }
 
     /// Compute the location of the ignored lint's store.
-    async fn get_ignored_lints_path(&self, uri: &Uri) -> anyhow::Result<PathBuf> {
+    async fn get_ignored_lints_path(&self, uri: &Uri) -> harper_error::Result<PathBuf> {
         let config = self.config.read().await;
 
-        Ok(config.ignored_lints_path.join(fileify_path(uri)?))
+        document_file(&config.ignored_lints_path, uri)
     }
 
     async fn save_ignored_lints(&self, uri: &Uri, ignored_lints: &IgnoredLints) -> Result<()> {
@@ -121,21 +133,20 @@ impl Backend {
             return Ok(IgnoredLints::new());
         }
 
-        Ok(load_ignored_lints(
-            self.get_ignored_lints_path(uri)
-                .await
-                .context("Unable to get ignored lints path.")?,
-        )
-        .await
-        .map_err(|err| info!("{err}"))
-        .unwrap_or(IgnoredLints::new()))
+        let path = existing_document_file(&self.config.read().await.ignored_lints_path, uri)
+            .context("Unable to get ignored lints path.")?;
+
+        Ok(load_ignored_lints(path)
+            .await
+            .map_err(|err| info!("{err}"))
+            .unwrap_or(IgnoredLints::new()))
     }
 
     /// Compute the location of the file's specific dictionary
-    async fn get_file_dict_path(&self, uri: &Uri) -> anyhow::Result<PathBuf> {
+    async fn get_file_dict_path(&self, uri: &Uri) -> harper_error::Result<PathBuf> {
         let config = self.config.read().await;
 
-        Ok(config.file_dict_path.join(fileify_path(uri)?))
+        document_file(&config.file_dict_path, uri)
     }
 
     async fn save_file_dictionary(&self, uri: &Uri, dict: impl Dictionary) -> Result<()> {
@@ -163,7 +174,7 @@ impl Backend {
 
         save_dict(&config.user_dict_path, dict)
             .await
-            .map_err(|err| anyhow!("Unable to save the dictionary to file: {err}"))
+            .map_err(|err| message!("Unable to save the dictionary to file: {err}"))
     }
 
     async fn load_workspace_dictionary(&self) -> MutableDictionary {
@@ -178,11 +189,11 @@ impl Backend {
         let config = self.config.read().await;
         save_dict(&config.workspace_dict_path, dict)
             .await
-            .map_err(|err| anyhow!("Unable to save the dictionary to file: {err}"))
+            .map_err(|err| message!("Unable to save the dictionary to file: {err}"))
     }
 
     async fn save_stats(&self) -> Result<()> {
-        let (config, stats) = join(self.config.read(), self.stats.read()).await;
+        let (config, stats) = tokio::join!(self.config.read(), self.stats.read());
 
         if let Some(parent) = config.stats_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
@@ -229,7 +240,7 @@ impl Backend {
     async fn update_document_from_file(&self, uri: &Uri, language_id: Option<&str>) -> Result<()> {
         let content = tokio::fs::read_to_string(
             uri.to_file_path()
-                .ok_or_else(|| anyhow!("Unable to convert URL to file path."))?,
+                .ok_or_else(|| message!("Unable to convert URL to file path."))?,
         )
         .await
         .with_context(|| format!("Unable to read from file {uri:?}"))?;
@@ -270,7 +281,7 @@ impl Backend {
         if !exclude_patterns.is_empty()
             && exclude_patterns.is_match(
                 uri.to_file_path()
-                    .ok_or_else(|| anyhow!("Unable to convert URI to file path."))?,
+                    .ok_or_else(|| message!("Unable to convert URI to file path."))?,
             )
         {
             doc_lock.remove(uri);
@@ -471,9 +482,7 @@ impl Backend {
             version: None,
         };
 
-        self.client
-            .send_notification::<PublishDiagnostics>(result)
-            .await;
+        self.client.publish_diagnostics(result).await;
     }
 
     /// The async pending diagnostics are discarded and diagnostics are created
@@ -538,7 +547,8 @@ impl Backend {
 
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> JsonResult<InitializeResult> {
-        if let Some(root) = params
+        // Set on every attempt, so a cancelled attempt's root does not outlast a retry.
+        let root = params
             .workspace_folders
             .as_ref()
             // We take the first workspace folder
@@ -549,16 +559,15 @@ impl LanguageServer for Backend {
                 #[allow(deprecated)]
                 params.root_uri.as_ref(),
             )
-            .and_then(|u| u.to_file_path().map(PathBuf::from))
+            .and_then(|u| u.to_file_path())
             // Or failing that, the root_path (which is deprecated in favour of root_uri)
             .or(
                 #[allow(deprecated)]
                 params.root_path.as_deref().map(PathBuf::from),
             )
-        {
-            // Save the workspace root away for use during the configuration step
-            *self.root.write().await = root;
-        }
+            .unwrap_or_else(|| PathBuf::from("."));
+        // Save the workspace root away for use during the configuration step
+        *self.root.write().await = root;
 
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
@@ -587,7 +596,6 @@ impl LanguageServer for Backend {
                         save: Some(TextDocumentSyncSaveOptions::Supported(true)),
                     },
                 )),
-                ..Default::default()
             },
         })
     }
@@ -603,10 +611,10 @@ impl LanguageServer for Backend {
             id: "workspace/didChangeWatchedFiles".to_owned(),
             method: "workspace/didChangeWatchedFiles".to_owned(),
             register_options: Some(
-                serde_json::to_value(DidChangeWatchedFilesRegistrationOptions {
+                harper_json::to_value(&DidChangeWatchedFilesRegistrationOptions {
                     watchers: vec![FileSystemWatcher {
                         glob_pattern: GlobPattern::String("**/*".to_owned()),
-                        kind: Some(WatchKind::Delete),
+                        kind: Some(WatchKind::DELETE),
                     }],
                 })
                 .unwrap(),
@@ -666,7 +674,7 @@ impl LanguageServer for Backend {
         doc_lock.remove(&uri);
         self.abort_pending_diagnostics(&uri).await;
         self.client
-            .send_notification::<PublishDiagnostics>(PublishDiagnosticsParams {
+            .publish_diagnostics(PublishDiagnosticsParams {
                 uri: uri.clone(),
                 diagnostics: vec![],
                 version: None,
@@ -698,7 +706,7 @@ impl LanguageServer for Backend {
         for uri in &uris_to_clear {
             self.abort_pending_diagnostics(uri).await;
             self.client
-                .send_notification::<PublishDiagnostics>(PublishDiagnosticsParams {
+                .publish_diagnostics(PublishDiagnosticsParams {
                     uri: uri.clone(),
                     diagnostics: vec![],
                     version: None,
@@ -708,10 +716,11 @@ impl LanguageServer for Backend {
     }
 
     async fn execute_command(&self, params: ExecuteCommandParams) -> JsonResult<Option<Value>> {
+        // An argument that is not a string counts as missing.
         let mut string_args = params
             .arguments
             .iter()
-            .map(|v| serde_json::from_value::<String>(v.clone()).unwrap());
+            .map_while(|v| harper_json::from_value::<String>(v.clone()).ok());
 
         let Some(first) = string_args.next() else {
             return Ok(None);
@@ -721,7 +730,7 @@ impl LanguageServer for Backend {
 
         match params.command.as_str() {
             "HarperRecordLint" => {
-                let Ok(kind) = serde_json::from_str(&first) else {
+                let Ok(kind) = harper_json::from_str(&first) else {
                     error!("Unable to deserialize RecordKind.");
                     return Ok(None);
                 };
@@ -738,7 +747,10 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let file_uri = second.parse().unwrap();
+                let Ok(file_uri) = second.parse() else {
+                    error!("Unable to parse URL from command: {second}");
+                    return Ok(None);
+                };
 
                 let mut dict = self.load_user_dictionary().await;
                 dict.append_word(word, DictWordMetadata::default());
@@ -759,7 +771,10 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let file_uri = second.parse().unwrap();
+                let Ok(file_uri) = second.parse() else {
+                    error!("Unable to parse URL from command: {second}");
+                    return Ok(None);
+                };
 
                 let mut dict = self.load_workspace_dictionary().await;
                 dict.append_word(word, DictWordMetadata::default());
@@ -780,7 +795,10 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let file_uri = second.parse().unwrap();
+                let Ok(file_uri) = second.parse() else {
+                    error!("Unable to parse URL from command: {second}");
+                    return Ok(None);
+                };
 
                 let mut dict = match self
                     .load_file_dictionary(&file_uri)
@@ -804,7 +822,13 @@ impl LanguageServer for Backend {
                     .err();
                 self.publish_diagnostics_immediately(&file_uri).await;
             }
-            "HarperOpen" => match open::that(&first) {
+            "HarperOpen" if !is_web_address(&first) => {
+                self.client
+                    .log_message(MessageType::ERROR, "Only http and https URLs can be opened")
+                    .await;
+                error!("Refused to open something that is not a web address: {first}");
+            }
+            "HarperOpen" => match open_url(first.clone()).await {
                 Ok(()) => {
                     let message = format!(r#"Opened "{first}""#);
 
@@ -830,7 +854,7 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let Ok(lint) = serde_json::from_value(second) else {
+                let Ok(lint) = harper_json::from_value(second) else {
                     error!("Unable to parse lint.");
                     return Ok(None);
                 };
@@ -908,9 +932,7 @@ impl LanguageServer for Backend {
                 version: None,
             };
 
-            self.client
-                .send_notification::<PublishDiagnostics>(result)
-                .await;
+            self.client.publish_diagnostics(result).await;
         }
 
         if self.save_stats().await.is_err() {

@@ -356,11 +356,13 @@ Example:
 
 ### Loading
 
-In `harper-cli`, use `--weirpack` to load one or more packs at lint time:
+In `harper-cli`, use `--weirpacks` to load a pack at lint time. Repeat it for each further pack:
 
 ```bash
-harper-cli lint --weirpack path/to/rules.weirpack README.md
+harper-cli lint --weirpacks path/to/rules.weirpack README.md
 ```
+
+A pack that cannot be used is named in an error message. The text is still checked with Harper's own rules and the other packs, and the command ends with a failure.
 
 ## See Also:
 
