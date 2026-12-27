@@ -558,8 +558,8 @@ impl ser::Serializer for KeySerializer {
         Err(key_must_be_a_string())
     }
 
-    fn serialize_some<T: ?Sized + Serialize>(self, _value: &T) -> Result<String> {
-        Err(key_must_be_a_string())
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<String> {
+        value.serialize(self)
     }
 
     fn serialize_unit(self) -> Result<String> {

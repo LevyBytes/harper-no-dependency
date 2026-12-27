@@ -29,7 +29,7 @@ impl<'de> de::Deserializer<'de> for Value {
             Value::Number(n) => visit_number(n, visitor),
             Value::String(s) => visitor.visit_string(s),
             Value::Array(items) => visit_array(items, visitor),
-            Value::Object(members) => visitor.visit_map(Members::new(members)),
+            Value::Object(members) => visit_object(members, visitor),
         }
     }
 
@@ -109,7 +109,23 @@ impl<'de> SeqAccess<'de> for Items {
 
 struct Members {
     iter: std::collections::btree_map::IntoIter<String, Value>,
+    /// The value of the key read last, until it is read as well.
     value: Option<Value>,
+}
+
+/// Hands an object to a visitor, which must read every key and every value.
+fn visit_object<'de, V: Visitor<'de>>(members: Map<String, Value>, visitor: V) -> Result<V::Value> {
+    let length = members.len();
+    let mut members = Members::new(members);
+    let value = visitor.visit_map(&mut members)?;
+    if members.value.is_none() && members.iter.len() == 0 {
+        Ok(value)
+    } else {
+        Err(de::Error::invalid_length(
+            length,
+            &"fewer elements in object",
+        ))
+    }
 }
 
 impl Members {
@@ -125,6 +141,9 @@ impl<'de> MapAccess<'de> for Members {
     type Error = Error;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>> {
+        if self.value.is_some() {
+            return Err(Error::new("key requested before the last one's value"));
+        }
         match self.iter.next() {
             Some((key, value)) => {
                 self.value = Some(value);
@@ -265,7 +284,7 @@ impl<'de> VariantAccess<'de> for Content {
         visitor: V,
     ) -> Result<V::Value> {
         match self.0 {
-            Some(Value::Object(members)) => visitor.visit_map(Members::new(members)),
+            Some(Value::Object(members)) => visit_object(members, visitor),
             _ => Err(Error::new("invalid type: expected struct variant")),
         }
     }

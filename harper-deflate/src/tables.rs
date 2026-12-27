@@ -52,9 +52,9 @@ pub fn fixed_literal_lengths() -> [u8; 288] {
     lengths
 }
 
-/// Code lengths of the fixed distance code.
-pub fn fixed_distance_lengths() -> [u8; 30] {
-    [5; 30]
+/// Code lengths of the fixed distance code. Symbols 30 and 31 have a code, but stand for nothing.
+pub fn fixed_distance_lengths() -> [u8; 32] {
+    [5; 32]
 }
 
 /// The length symbol (257 to 285) for a match length of 3 to 258.

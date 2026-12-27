@@ -58,8 +58,9 @@ pub struct DecodeTable {
 }
 
 impl DecodeTable {
-    /// Builds the table, rejecting lengths that overfill the code space. Incomplete codes are
-    /// accepted, because RFC 1951 allows a distance code with a single symbol.
+    /// Builds the table, rejecting lengths that overfill the code space or leave a part of it
+    /// unused. As in zlib, that part may be left by a single code of one bit, which RFC 1951 allows
+    /// for distances, and there may be no codes at all.
     pub fn new(lengths: &[u8]) -> Result<Self, Error> {
         let max_length = lengths.iter().copied().max().unwrap_or(0);
         if usize::from(max_length) > MAX_BITS {
@@ -77,6 +78,9 @@ impl DecodeTable {
             if space < 0 {
                 return Err(Error::InvalidCodeLengths);
             }
+        }
+        if space > 0 && max_length > 1 {
+            return Err(Error::InvalidCodeLengths);
         }
 
         let mut symbols: Vec<u16> = (0..lengths.len() as u16)
@@ -304,5 +308,15 @@ mod tests {
     #[test]
     fn overfull_lengths_are_rejected() {
         assert!(DecodeTable::new(&[1, 1, 1]).is_err());
+    }
+
+    #[test]
+    fn only_a_single_code_of_one_bit_may_be_incomplete() {
+        for lengths in [&[0, 0][..], &[0, 1], &[1, 1], &[1, 2, 2]] {
+            assert!(DecodeTable::new(lengths).is_ok(), "{lengths:?}");
+        }
+        for lengths in [&[2][..], &[0, 15], &[1, 2], &[2, 2, 2], &[1, 2, 3]] {
+            assert!(DecodeTable::new(lengths).is_err(), "{lengths:?}");
+        }
     }
 }
