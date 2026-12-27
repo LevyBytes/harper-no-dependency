@@ -209,15 +209,16 @@ fn decode_name(raw: &[u8], flags: u16) -> String {
     }
 }
 
-/// The name in a Unicode Path field, if there is one for this name. The field holds the CRC-32 of the
-/// name it was written for, so it does not count once another program has changed only the name.
-fn unicode_path(raw_name: &[u8], mut extra: &[u8]) -> Option<String> {
+/// The name in a Unicode Path field, if there is one for the name with this CRC-32. The field holds
+/// that of the name it was written for, so it does not count once another program has changed only the
+/// name. An entry can hold thousands of these fields, so the checksum comes from outside.
+fn unicode_path(name_crc: u32, mut extra: &[u8]) -> Option<String> {
     while let Some((header, rest)) = extra.split_first_chunk::<4>() {
         let size = usize::from(u16::from_le_bytes([header[2], header[3]]));
         let (field, others) = rest.split_at_checked(size)?;
         if u16::from_le_bytes([header[0], header[1]]) == UNICODE_PATH
             && let Some(([1, crc @ ..], name)) = field.split_first_chunk::<5>()
-            && u32::from_le_bytes(*crc) == harper_deflate::crc32(raw_name)
+            && u32::from_le_bytes(*crc) == name_crc
         {
             return String::from_utf8(name.to_vec()).ok();
         }
@@ -266,7 +267,8 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry<'_>>, ArchiveError> {
         let local_offset = u32_at(bytes, at + 42)?;
         let raw_name = slice_at(bytes, at + CENTRAL_HEADER_SIZE, name_len)?;
         let extra = slice_at(bytes, at + CENTRAL_HEADER_SIZE + name_len, extra_len)?;
-        let name = unicode_path(raw_name, extra).unwrap_or_else(|| decode_name(raw_name, flags));
+        let name = unicode_path(harper_deflate::crc32(raw_name), extra)
+            .unwrap_or_else(|| decode_name(raw_name, flags));
         at += CENTRAL_HEADER_SIZE + name_len + extra_len + comment_len;
 
         if compressed_size == u32::MAX || size == u32::MAX || local_offset == u32::MAX {
@@ -659,6 +661,37 @@ mod tests {
         ] {
             assert_eq!(name(raw, &extra), utf8, "{extra:?}");
         }
+    }
+
+    #[test]
+    fn a_name_has_one_checksum_for_all_its_fields() {
+        // Fields for another name, as many as an entry can hold. With a checksum for each of them,
+        // these entries take minutes.
+        let field = [0x75, 0x70, 5, 0, 1, 0, 0, 0, 0];
+        let name = vec![b'a'; usize::from(u16::MAX)];
+        let extra = field.repeat(name.len() / field.len());
+        let count = 500u16;
+
+        let bytes = write(vec![("x", b"".as_slice())]).unwrap();
+        let (files, end) = bytes.split_at(bytes.len() - 22);
+        let (files, header) = files.split_at(files.len() - CENTRAL_HEADER_SIZE - 1);
+        let mut header = header[..CENTRAL_HEADER_SIZE].to_vec();
+        header[28..30].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        header[30..32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+        let directory = [header, name, extra].concat().repeat(count.into());
+        let mut end = end.to_vec();
+        end[8..10].copy_from_slice(&count.to_le_bytes());
+        end[10..12].copy_from_slice(&count.to_le_bytes());
+        end[12..16].copy_from_slice(&(directory.len() as u32).to_le_bytes());
+
+        let bytes = [files, &directory, &end].concat();
+        let entries = read(&bytes).unwrap();
+        assert_eq!(entries.len(), usize::from(count));
+        assert!(
+            entries
+                .iter()
+                .all(|e| e.name.len() == usize::from(u16::MAX))
+        );
     }
 
     #[test]
