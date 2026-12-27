@@ -3,23 +3,9 @@ use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use burn::{
-    backend::Autodiff,
-    module::{AutodiffModule, Module, Param},
-    nn::{Embedding, EmbeddingConfig, Initializer},
-    optim::{AdamConfig, GradientsParams, Optimizer},
-    tensor::{
-        Int, Tensor, TensorData,
-        activation::log_softmax,
-        backend::{AutodiffBackend, Backend},
-        cast::ToElement,
-    },
-};
-use burn_ndarray::{NdArray, NdArrayDevice};
 use hashbrown::HashSet;
-use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
 
-use crate::corpus::GROUPS;
+use crate::corpus::{GROUPS, SplitMix};
 use crate::ranker::{
     CONTEXT_RADIUS, CONTEXT_SLOTS, ContextRanker, ContextRankerConfig, PAD_IDX, UNK_IDX,
     combined_score, is_known_word,
@@ -116,7 +102,7 @@ impl RankerExample {
 }
 
 pub fn read_vocabulary(path: impl AsRef<Path>) -> io::Result<Vec<String>> {
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    Ok(harper_json::from_slice(&std::fs::read(path)?)?)
 }
 
 /// Read every `.bin` shard in a directory, in file name order.
@@ -191,86 +177,134 @@ impl TrainingRows {
         self.rows.len() / self.width
     }
 
-    fn batch<B: Backend>(
-        &self,
-        indices: &[u32],
-        device: &B::Device,
-    ) -> (Tensor<B, 2, Int>, Tensor<B, 2, Int>) {
-        let mut context = Vec::with_capacity(indices.len() * CONTEXT_SLOTS);
-        let mut candidates = Vec::with_capacity(indices.len() * (self.width - CONTEXT_SLOTS));
-
-        for index in indices {
-            let row = &self.rows[*index as usize * self.width..][..self.width];
-            context.extend(row[..CONTEXT_SLOTS].iter().map(|id| *id as i32));
-            candidates.extend(row[CONTEXT_SLOTS..].iter().map(|id| *id as i32));
-        }
-
-        (
-            Tensor::from_data(
-                TensorData::new(context, [indices.len(), CONTEXT_SLOTS]),
-                device,
-            ),
-            Tensor::from_data(
-                TensorData::new(candidates, [indices.len(), self.width - CONTEXT_SLOTS]),
-                device,
-            ),
-        )
+    /// The context and the candidates of one row.
+    fn row(&self, index: u32) -> (&[u16], &[u16]) {
+        let row = &self.rows[index as usize * self.width..][..self.width];
+        row.split_at(CONTEXT_SLOTS)
     }
 }
 
-#[derive(Module, Debug)]
-struct TableModel<B: Backend> {
-    table: Embedding<B>,
-    word_weights: Embedding<B>,
-    slot_weights: Param<Tensor<B, 1>>,
+/// The trained values: a vector per word, a weight per word and a weight per context slot.
+///
+/// The context of an example is the sum of its words' vectors, each scaled by its word's weight
+/// and its slot's weight. A candidate's logit is its vector's dot product with that sum; the
+/// loss is the negative log of the right candidate's softmax share.
+#[derive(Clone, Debug)]
+struct Table {
+    dimensions: usize,
+    vectors: Vec<f32>,
+    word_weights: Vec<f32>,
+    slot_weights: Vec<f32>,
 }
 
-impl<B: Backend> TableModel<B> {
-    fn new(vocab_len: usize, dimensions: usize, device: &B::Device) -> Self {
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+impl Table {
+    fn new(vocab_len: usize, dimensions: usize, random: &mut SplitMix) -> Self {
         Self {
-            table: EmbeddingConfig::new(vocab_len, dimensions)
-                .with_initializer(Initializer::Normal {
-                    mean: 0.0,
-                    std: 0.1,
-                })
-                .init(device),
-            word_weights: EmbeddingConfig::new(vocab_len, 1)
-                .with_initializer(Initializer::Ones)
-                .init(device),
-            slot_weights: Param::from_tensor(Tensor::ones([CONTEXT_SLOTS], device)),
+            dimensions,
+            vectors: (0..vocab_len * dimensions)
+                .map(|_| random.normal(0.1))
+                .collect(),
+            word_weights: vec![1.0; vocab_len],
+            slot_weights: vec![1.0; CONTEXT_SLOTS],
         }
     }
 
-    fn logits(&self, context: Tensor<B, 2, Int>, candidates: Tensor<B, 2, Int>) -> Tensor<B, 2> {
-        let [batch, slots] = context.dims();
-        let present = context
-            .clone()
-            .not_equal_elem(PAD_IDX as i32)
-            .float()
-            .reshape([batch, slots, 1]);
-        let slot_weights = self.slot_weights.val().reshape([1, slots, 1]);
+    fn zeroed(&self) -> Self {
+        Self {
+            dimensions: self.dimensions,
+            vectors: vec![0.0; self.vectors.len()],
+            word_weights: vec![0.0; self.word_weights.len()],
+            slot_weights: vec![0.0; self.slot_weights.len()],
+        }
+    }
 
-        let context_vector = (self.table.forward(context.clone())
-            * self.word_weights.forward(context)
-            * slot_weights
-            * present)
-            .sum_dim(1)
-            .swap_dims(1, 2);
-        let rejected = candidates.clone().equal_elem(PAD_IDX as i32);
+    fn parts_mut(&mut self) -> [&mut Vec<f32>; 3] {
+        [
+            &mut self.vectors,
+            &mut self.word_weights,
+            &mut self.slot_weights,
+        ]
+    }
 
-        self.table
-            .forward(candidates)
-            .matmul(context_vector)
-            .squeeze_dim::<2>(2)
-            .mask_fill(rejected, REJECTED_LOGIT)
+    fn vector(&self, id: u16) -> &[f32] {
+        &self.vectors[id as usize * self.dimensions..][..self.dimensions]
+    }
+
+    /// Adds `scale` times the gradient of one row's loss to `grads` and returns that loss.
+    /// Padding in the context adds nothing; padded candidates get a fixed, very low logit.
+    fn accumulate(
+        &self,
+        grads: &mut Table,
+        context: &[u16],
+        candidates: &[u16],
+        scale: f32,
+    ) -> f32 {
+        let d = self.dimensions;
+        let mut sum = vec![0.0f32; d];
+        for (slot, &id) in context.iter().enumerate() {
+            if id as usize == PAD_IDX {
+                continue;
+            }
+            let factor = self.word_weights[id as usize] * self.slot_weights[slot];
+            for (s, e) in sum.iter_mut().zip(self.vector(id)) {
+                *s += e * factor;
+            }
+        }
+
+        let logits: Vec<f32> = candidates
+            .iter()
+            .map(|&id| {
+                if id as usize == PAD_IDX {
+                    REJECTED_LOGIT
+                } else {
+                    dot(self.vector(id), &sum)
+                }
+            })
+            .collect();
+        let max = logits.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
+        let log_total = max + logits.iter().map(|z| (z - max).exp()).sum::<f32>().ln();
+        let loss = log_total - logits[0];
+
+        let mut d_sum = vec![0.0f32; d];
+        for (k, &id) in candidates.iter().enumerate() {
+            if id as usize == PAD_IDX {
+                continue;
+            }
+            let share = (logits[k] - log_total).exp();
+            let d_logit = (share - if k == 0 { 1.0 } else { 0.0 }) * scale;
+            let row = id as usize * d;
+            for j in 0..d {
+                grads.vectors[row + j] += d_logit * sum[j];
+                d_sum[j] += d_logit * self.vectors[row + j];
+            }
+        }
+
+        for (slot, &id) in context.iter().enumerate() {
+            if id as usize == PAD_IDX {
+                continue;
+            }
+            let (word_weight, slot_weight) =
+                (self.word_weights[id as usize], self.slot_weights[slot]);
+            let along = dot(&d_sum, self.vector(id));
+            grads.word_weights[id as usize] += slot_weight * along;
+            grads.slot_weights[slot] += word_weight * along;
+            let row = id as usize * d;
+            for j in 0..d {
+                grads.vectors[row + j] += d_sum[j] * word_weight * slot_weight;
+            }
+        }
+
+        loss
     }
 
     /// The bytes of `table.bin`, with each value of the table reduced to one `i8`.
     fn encode(&self) -> Vec<u8> {
-        let [_, dimensions] = self.table.weight.dims();
-        let rows: Vec<f32> = self.table.weight.val().into_data().iter().collect();
-        let word_weights: Vec<f32> = self.word_weights.weight.val().into_data().iter().collect();
-        let slot_weights: Vec<f32> = self.slot_weights.val().into_data().iter().collect();
+        let dimensions = self.dimensions;
+        let rows = &self.vectors;
         let limit = rows[dimensions * (PAD_IDX + 1)..]
             .iter()
             .fold(0f32, |limit, value| limit.max(value.abs()));
@@ -278,8 +312,16 @@ impl<B: Backend> TableModel<B> {
         limit
             .to_le_bytes()
             .into_iter()
-            .chain(slot_weights.iter().flat_map(|weight| weight.to_le_bytes()))
-            .chain(word_weights.iter().flat_map(|weight| weight.to_le_bytes()))
+            .chain(
+                self.slot_weights
+                    .iter()
+                    .flat_map(|weight| weight.to_le_bytes()),
+            )
+            .chain(
+                self.word_weights
+                    .iter()
+                    .flat_map(|weight| weight.to_le_bytes()),
+            )
             .chain(rows.iter().enumerate().map(|(position, value)| {
                 if position / dimensions == PAD_IDX {
                     0
@@ -288,6 +330,63 @@ impl<B: Backend> TableModel<B> {
                 }
             }))
             .collect()
+    }
+}
+
+/// Adam, applied to every value of the table at each step.
+struct Adam {
+    m: Vec<Vec<f32>>,
+    v: Vec<Vec<f32>>,
+    time: i32,
+    epsilon: f32,
+}
+
+impl Adam {
+    const BETA_1: f32 = 0.9;
+    const BETA_2: f32 = 0.999;
+
+    fn new(table: &mut Table, epsilon: f32) -> Self {
+        let zeros: Vec<Vec<f32>> = table
+            .parts_mut()
+            .iter()
+            .map(|p| vec![0.0; p.len()])
+            .collect();
+        Self {
+            m: zeros.clone(),
+            v: zeros,
+            time: 0,
+            epsilon,
+        }
+    }
+
+    /// Moves every value by its gradient's adaptive step, then clears the gradients.
+    fn step(&mut self, table: &mut Table, grads: &mut Table, lr: f32) {
+        self.time += 1;
+        let correction_1 = 1.0 - Self::BETA_1.powi(self.time);
+        let correction_2 = 1.0 - Self::BETA_2.powi(self.time);
+        for (((param, grad), m), v) in table
+            .parts_mut()
+            .into_iter()
+            .zip(grads.parts_mut())
+            .zip(&mut self.m)
+            .zip(&mut self.v)
+        {
+            for k in 0..param.len() {
+                let g = grad[k];
+                m[k] = Self::BETA_1 * m[k] + (1.0 - Self::BETA_1) * g;
+                v[k] = Self::BETA_2 * v[k] + (1.0 - Self::BETA_2) * g * g;
+                param[k] -=
+                    lr * (m[k] / correction_1) / ((v[k] / correction_2).sqrt() + self.epsilon);
+                grad[k] = 0.0;
+            }
+        }
+    }
+}
+
+/// Shuffles in place, the same way for the same generator state.
+fn shuffle(order: &mut [u32], random: &mut SplitMix) {
+    for i in (1..order.len()).rev() {
+        order.swap(i, random.below(i + 1));
     }
 }
 
@@ -304,22 +403,12 @@ pub fn train(
     let tuning = read_examples(data.join("tuning"))?;
     let test = read_examples(data.join("test"))?;
 
-    train_context_ranker::<Autodiff<NdArray>>(
-        train,
-        &tuning,
-        &test,
-        &words,
-        dimensions,
-        options,
-        output,
-        NdArrayDevice::Cpu,
-    );
+    train_context_ranker(train, &tuning, &test, &words, dimensions, options, output);
 
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn train_context_ranker<B: AutodiffBackend>(
+fn train_context_ranker(
     train: Vec<RankerExample>,
     tuning: &[RankerExample],
     test: &[RankerExample],
@@ -327,7 +416,6 @@ fn train_context_ranker<B: AutodiffBackend>(
     dimensions: usize,
     options: &TrainingOptions,
     output: &Path,
-    device: B::Device,
 ) -> ContextRanker {
     let held_out: HashSet<u64> = tuning
         .iter()
@@ -342,34 +430,34 @@ fn train_context_ranker<B: AutodiffBackend>(
         rows.len()
     );
 
-    B::seed(&device, options.seed);
-
-    let mut model = TableModel::<B>::new(words.len(), dimensions, &device);
-    let mut optimizer = AdamConfig::new().with_epsilon(1e-8).init();
-    let mut rng = StdRng::seed_from_u64(options.seed);
+    let mut random = SplitMix::new(options.seed);
+    let mut model = Table::new(words.len(), dimensions, &mut random);
+    let mut grads = model.zeroed();
+    let mut optimizer = Adam::new(&mut model, 1e-8);
     let mut order: Vec<u32> = (0..rows.len() as u32).collect();
 
     let mut ranker = None;
 
     for epoch in 1..=options.epochs {
-        order.shuffle(&mut rng);
+        shuffle(&mut order, &mut random);
 
         let started = Instant::now();
         let mut window_loss = 0.0;
         let mut window_batches = 0;
 
         for (batch_no, indices) in order.chunks(options.batch_size).enumerate() {
-            let (context, candidates) = rows.batch::<B>(indices, &device);
-            let logits = model.logits(context, candidates);
-            let [batch, _] = logits.dims();
+            // The loss is the mean over the batch.
+            let scale = 1.0 / indices.len() as f32;
+            let mut loss = 0.0f32;
+            for &index in indices {
+                let (context, candidates) = rows.row(index);
+                loss += model.accumulate(&mut grads, context, candidates, scale) * scale;
+            }
 
-            let loss = log_softmax(logits, 1).slice([0..batch, 0..1]).mean().neg();
-
-            window_loss += loss.clone().into_scalar().to_f64();
+            window_loss += f64::from(loss);
             window_batches += 1;
 
-            let grads = GradientsParams::from_grads(loss.backward(), &model);
-            model = optimizer.step(options.learning_rate, model, grads);
+            optimizer.step(&mut model, &mut grads, options.learning_rate as f32);
 
             if (batch_no + 1) % 200 == 0 {
                 let done = (batch_no + 1) * options.batch_size;
@@ -386,7 +474,7 @@ fn train_context_ranker<B: AutodiffBackend>(
 
         let mut epoch_ranker = ContextRanker::from_parts(
             words,
-            model.valid().encode().into(),
+            model.encode().into(),
             ContextRankerConfig {
                 dimensions,
                 spelling_weight: 0.0,
@@ -601,7 +689,7 @@ impl std::fmt::Display for EvaluationReport {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTEXT_RADIUS, RankerExample};
+    use super::{Adam, CONTEXT_RADIUS, CONTEXT_SLOTS, PAD_IDX, RankerExample, SplitMix, Table};
 
     #[test]
     fn example_round_trips() {
@@ -623,6 +711,59 @@ mod tests {
             Some(example)
         );
         assert_eq!(RankerExample::read_from(&mut reader).unwrap(), None);
+    }
+
+    #[test]
+    fn table_gradients_match_finite_differences() {
+        let mut random = SplitMix::new(5);
+        let table = Table::new(12, 4, &mut random);
+        let mut context = [PAD_IDX as u16; CONTEXT_SLOTS];
+        context[0] = 4;
+        context[3] = 7;
+        context[CONTEXT_RADIUS] = 4;
+        context[CONTEXT_SLOTS - 1] = 9;
+        let candidates = [5u16, 6, 11, PAD_IDX as u16];
+
+        let mut grads = table.zeroed();
+        table.accumulate(&mut grads, &context, &candidates, 0.5);
+
+        let loss = |t: &Table| {
+            let mut scratch = t.zeroed();
+            f64::from(t.accumulate(&mut scratch, &context, &candidates, 0.5)) * 0.5
+        };
+        let step = 1e-2f32;
+        for part in 0..3 {
+            let len = table.clone().parts_mut()[part].len();
+            for k in 0..len {
+                let mut up = table.clone();
+                up.parts_mut()[part][k] += step;
+                let mut down = table.clone();
+                down.parts_mut()[part][k] -= step;
+                let numeric = ((loss(&up) - loss(&down)) / (2.0 * f64::from(step))) as f32;
+                let analytic = grads.clone().parts_mut()[part][k];
+                assert!(
+                    (numeric - analytic).abs() <= 1e-3 + 1e-2 * numeric.abs(),
+                    "part {part} index {k}: analytic {analytic}, numeric {numeric}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn training_steps_reduce_the_loss() {
+        let mut random = SplitMix::new(9);
+        let mut table = Table::new(12, 4, &mut random);
+        let context = [3u16; CONTEXT_SLOTS];
+        let candidates = [5u16, 6, 7];
+        let mut grads = table.zeroed();
+        let first = table.accumulate(&mut table.zeroed(), &context, &candidates, 1.0);
+        let mut adam = Adam::new(&mut table, 1e-8);
+        for _ in 0..100 {
+            table.accumulate(&mut grads, &context, &candidates, 1.0);
+            adam.step(&mut table, &mut grads, 0.05);
+        }
+        let last = table.accumulate(&mut table.zeroed(), &context, &candidates, 1.0);
+        assert!(last < first / 10.0, "loss went from {first} to {last}");
     }
 
     #[test]

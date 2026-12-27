@@ -1,5 +1,4 @@
 use crate::expr::{Expr, ExprExt};
-use blanket::blanket;
 
 use crate::{Document, LSend, Token, TokenStringExt};
 
@@ -36,7 +35,6 @@ impl DocumentIterator for Sentence {
 ///
 /// Makes use of [`TokenStringExt::iter_chunks`] by default, or [`TokenStringExt::iter_sentences`] to process either
 /// a chunk (clause) or a sentence at a time.
-#[blanket(derive(Box))]
 pub trait ExprLinter: LSend {
     type Unit: DocumentIterator;
 
@@ -73,6 +71,31 @@ pub trait ExprLinter: LSend {
     /// A user-facing description of what kinds of grammatical errors this rule looks for.
     /// It is usually shown in settings menus.
     fn description(&self) -> &str;
+}
+
+impl<L: ExprLinter + ?Sized> ExprLinter for Box<L> {
+    type Unit = L::Unit;
+
+    fn expr(&self) -> &dyn Expr {
+        (**self).expr()
+    }
+
+    fn match_to_lint(&self, matched_tokens: &[Token], source: &[char]) -> Option<Lint> {
+        (**self).match_to_lint(matched_tokens, source)
+    }
+
+    fn match_to_lint_with_context(
+        &self,
+        matched_tokens: &[Token],
+        source: &[char],
+        context: Option<(&[Token], &[Token])>,
+    ) -> Option<Lint> {
+        (**self).match_to_lint_with_context(matched_tokens, source, context)
+    }
+
+    fn description(&self) -> &str {
+        (**self).description()
+    }
 }
 
 /// Helper function to find the only occurrence of a token matching a predicate.

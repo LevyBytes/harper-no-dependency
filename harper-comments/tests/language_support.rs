@@ -10,7 +10,7 @@ use harper_core::{Dialect, Document};
 /// `language_support_sources` produces the expected number of lints.
 macro_rules! create_test {
     ($filename:ident.$ext:ident, $correct_expected:expr) => {
-        paste::paste! {
+        harper_paste::paste! {
             #[test]
             fn [<lints_$ext _ $filename _correctly>](){
                  let filename = concat!(stringify!($filename), ".", stringify!($ext));

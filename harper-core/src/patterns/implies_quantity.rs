@@ -27,7 +27,7 @@ impl ImpliesQuantity {
                     _ => None,
                 }
             }
-            TokenKind::Number(number) => Some((number.value.abs() - 1.).abs() > f64::EPSILON),
+            TokenKind::Number(number) => Some((number.value.0.abs() - 1.).abs() > f64::EPSILON),
             _ => None,
         }
     }

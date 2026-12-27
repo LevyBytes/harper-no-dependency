@@ -132,7 +132,7 @@ impl BrillTagger<FreqDict> {
     /// longer training time.
     fn epoch(&mut self, training_files: &[impl AsRef<Path>], candidate_selection_chance: f32) {
         use crate::conllu_utils::iter_sentences_in_conllu;
-        use rs_conllu::Sentence;
+        use crate::random::Random;
         use std::time::Instant;
 
         assert!((0.0..=1.0).contains(&candidate_selection_chance));
@@ -140,33 +140,16 @@ impl BrillTagger<FreqDict> {
         let mut total_tokens = 0;
         let mut error_counter = ErrorCounter::new();
 
-        let sentences: Vec<Sentence> = training_files
+        let sentences_tagged: Vec<(Vec<String>, Vec<Option<UPOS>>)> = training_files
             .iter()
             .flat_map(iter_sentences_in_conllu)
+            .map(|sent| {
+                sent.words()
+                    .into_iter()
+                    .map(|word| (word.form, word.upos))
+                    .unzip()
+            })
             .collect();
-        let mut sentences_tagged: Vec<(Vec<String>, Vec<Option<UPOS>>)> = Vec::new();
-
-        for sent in &sentences {
-            let mut toks: Vec<String> = Vec::new();
-            let mut tags = Vec::new();
-
-            for token in &sent.tokens {
-                let form = token.form.clone();
-                if let Some(last) = toks.last_mut() {
-                    match form.as_str() {
-                        "sn't" | "n't" | "'ll" | "'ve" | "'re" | "'d" | "'m" | "'s" => {
-                            last.push_str(&form);
-                            continue;
-                        }
-                        _ => {}
-                    }
-                }
-                toks.push(form);
-                tags.push(token.upos.and_then(UPOS::from_conllu));
-            }
-
-            sentences_tagged.push((toks, tags));
-        }
 
         for (tok_buf, tag_buf) in &sentences_tagged {
             total_tokens += tok_buf.len();
@@ -192,13 +175,10 @@ impl BrillTagger<FreqDict> {
         }
 
         let all_candidates = Patch::generate_candidate_patches(&error_counter);
-        let mut pruned_candidates: Vec<Patch> = rand::seq::IndexedRandom::sample(
-            all_candidates.as_slice(),
-            &mut rand::rng(),
+        let mut pruned_candidates: Vec<Patch> = Random::unseeded().sample(
+            &all_candidates,
             (all_candidates.len() as f32 * candidate_selection_chance) as usize,
-        )
-        .cloned()
-        .collect();
+        );
 
         let start = Instant::now();
 
@@ -281,5 +261,54 @@ impl BrillTagger<FreqDict> {
         }
 
         tagger
+    }
+}
+
+#[cfg(all(test, feature = "training"))]
+mod tests {
+    use harper_tempdir::tempdir;
+
+    use super::BrillTagger;
+    use crate::{Tagger, UPOS};
+
+    /// "Can" is an auxiliary more often than a noun. Spaces stand for the tabs of the format.
+    const TREEBANK: &str = "\
+1 You you PRON _ _ 3 nsubj _ _
+2 can can AUX _ _ 3 aux _ _
+3 go go VERB _ _ 0 root _ _
+4 . . PUNCT _ _ 3 punct _ _
+
+1 They they PRON _ _ 3 nsubj _ _
+2 can can AUX _ _ 3 aux _ _
+3 stay stay VERB _ _ 0 root _ _
+4 . . PUNCT _ _ 3 punct _ _
+
+1 The the DET _ _ 2 det _ _
+2 can can NOUN _ _ 3 nsubj _ _
+3 fell fall VERB _ _ 0 root _ _
+4 . . PUNCT _ _ 3 punct _ _
+";
+
+    #[test]
+    fn training_corrects_a_tag() {
+        use UPOS::{AUX, DET, NOUN, PUNCT, VERB};
+
+        let folder = tempdir().unwrap();
+        let treebank = folder.path().join("treebank.conllu");
+        std::fs::write(&treebank, TREEBANK.replace(' ', "\t")).unwrap();
+        let sentence = ["The", "can", "fell", "."].map(str::to_owned);
+
+        let untrained = BrillTagger::train(&[&treebank], 0, 1.0);
+        assert_eq!(
+            untrained.tag_sentence(&sentence),
+            [Some(DET), Some(AUX), Some(VERB), Some(PUNCT)]
+        );
+
+        // With every candidate in the sample, the best one leaves no errors in the treebank.
+        let trained = BrillTagger::train(&[&treebank], 1, 1.0);
+        assert_eq!(
+            trained.tag_sentence(&sentence),
+            [Some(DET), Some(NOUN), Some(VERB), Some(PUNCT)]
+        );
     }
 }

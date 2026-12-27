@@ -57,7 +57,7 @@ macro_rules! generate_boilerplate {
 
         #[cfg(test)]
         mod tests {
-            use paste::paste;
+            use harper_paste::paste;
             use crate::weir::tests::assert_passes_all;
             use crate::weir::WeirLinter;
 

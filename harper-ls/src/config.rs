@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
-use dirs::{config_dir, data_local_dir};
-use globset::{Glob, GlobSet};
 use harper_core::{Dialect, linting::FlatConfig, parsers::MarkdownOptions};
-use resolve_path::PathResolveExt;
+use harper_error::{Result, bail};
+use harper_json::Value;
+use harper_os::{config_dir, data_local_dir, resolve_in};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+use crate::glob::GlobSet;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
@@ -19,14 +19,12 @@ pub enum DiagnosticSeverity {
 
 impl DiagnosticSeverity {
     /// Converts `self` to the equivalent LSP type.
-    pub fn to_lsp(self) -> tower_lsp_server::lsp_types::DiagnosticSeverity {
+    pub fn to_lsp(self) -> crate::lsp::types::DiagnosticSeverity {
         match self {
-            DiagnosticSeverity::Error => tower_lsp_server::lsp_types::DiagnosticSeverity::ERROR,
-            DiagnosticSeverity::Warning => tower_lsp_server::lsp_types::DiagnosticSeverity::WARNING,
-            DiagnosticSeverity::Information => {
-                tower_lsp_server::lsp_types::DiagnosticSeverity::INFORMATION
-            }
-            DiagnosticSeverity::Hint => tower_lsp_server::lsp_types::DiagnosticSeverity::HINT,
+            DiagnosticSeverity::Error => crate::lsp::types::DiagnosticSeverity::ERROR,
+            DiagnosticSeverity::Warning => crate::lsp::types::DiagnosticSeverity::WARNING,
+            DiagnosticSeverity::Information => crate::lsp::types::DiagnosticSeverity::INFORMATION,
+            DiagnosticSeverity::Hint => crate::lsp::types::DiagnosticSeverity::HINT,
         }
     }
 }
@@ -106,7 +104,7 @@ impl Config {
 
             let path = v.as_str().unwrap();
             if !path.is_empty() {
-                base.user_dict_path = path.try_resolve_in(workspace_root)?.to_path_buf();
+                base.user_dict_path = resolve_in(path, workspace_root)?;
             }
         }
 
@@ -117,7 +115,7 @@ impl Config {
 
             let path = v.as_str().unwrap();
             if !path.is_empty() {
-                base.file_dict_path = path.try_resolve_in(workspace_root)?.to_path_buf();
+                base.file_dict_path = resolve_in(path, workspace_root)?;
             }
         }
 
@@ -127,14 +125,11 @@ impl Config {
             }
             let path = v.as_str().unwrap();
             if !path.is_empty() {
-                base.workspace_dict_path = path.try_resolve_in(workspace_root)?.to_path_buf();
+                base.workspace_dict_path = resolve_in(path, workspace_root)?;
             }
         } else {
             // Resolve the default path in the project root
-            base.workspace_dict_path = base
-                .workspace_dict_path
-                .try_resolve_in(workspace_root)?
-                .to_path_buf();
+            base.workspace_dict_path = resolve_in(&base.workspace_dict_path, workspace_root)?;
         }
 
         if let Some(v) = value.get("ignoredLintsPath") {
@@ -144,28 +139,31 @@ impl Config {
 
             let path = v.as_str().unwrap();
             if !path.is_empty() {
-                base.ignored_lints_path = path.try_resolve_in(workspace_root)?.to_path_buf();
+                base.ignored_lints_path = resolve_in(path, workspace_root)?;
             }
         }
 
         if let Some(v) = value.get("statsPath") {
-            if let Value::String(path) = v {
-                base.stats_path = path.try_resolve_in(workspace_root)?.to_path_buf();
-            } else {
+            if !v.is_string() {
                 bail!("statsPath must be a string.");
+            }
+
+            let path = v.as_str().unwrap();
+            if !path.is_empty() {
+                base.stats_path = resolve_in(path, workspace_root)?;
             }
         }
 
         if let Some(v) = value.get("linters") {
-            base.lint_config = serde_json::from_value(v.clone())?;
+            base.lint_config = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("diagnosticSeverity") {
-            base.diagnostic_severity = serde_json::from_value(v.clone())?;
+            base.diagnostic_severity = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("dialect") {
-            base.dialect = serde_json::from_value(v.clone())?;
+            base.dialect = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("codeActions") {
@@ -181,13 +179,13 @@ impl Config {
         }
 
         if let Some(v) = value.get("maxFileLength") {
-            base.max_file_length = serde_json::from_value(v.clone())?;
+            base.max_file_length = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("markdown")
             && let Some(v) = v.get("IgnoreLinkTitle")
         {
-            base.markdown_options.ignore_link_title = serde_json::from_value(v.clone())?;
+            base.markdown_options.ignore_link_title = harper_json::from_value(v.clone())?;
         }
 
         if let Some(v) = value.get("excludePatterns") {
@@ -195,23 +193,16 @@ impl Config {
                 bail!("excludePatterns must be an array.");
             };
 
-            let patterns: Vec<Value> = a.to_vec();
-            if !patterns.is_empty() {
-                let mut builder = GlobSet::builder();
-
-                for pattern in patterns {
-                    let Some(pattern) = pattern.as_str() else {
-                        bail!("excludePatterns elements must be strings.");
-                    };
-                    builder.add(Glob::new(pattern)?);
-                }
-
-                base.exclude_patterns = builder.build()?;
+            for pattern in a {
+                let Some(pattern) = pattern.as_str() else {
+                    bail!("excludePatterns elements must be strings.");
+                };
+                base.exclude_patterns.add(pattern)?;
             }
         }
 
         if let Some(v) = value.get("diagnosticDelayMs") {
-            base.diagnostic_delay_ms = serde_json::from_value(v.clone())?;
+            base.diagnostic_delay_ms = harper_json::from_value(v.clone())?;
         }
 
         Ok(base)
@@ -235,7 +226,7 @@ impl Default for Config {
             markdown_options: MarkdownOptions::default(),
             dialect: Dialect::American,
             max_file_length: 120_000,
-            exclude_patterns: GlobSet::empty(),
+            exclude_patterns: GlobSet::default(),
             diagnostic_delay_ms: 0,
         }
     }
@@ -243,7 +234,7 @@ impl Default for Config {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use harper_json::json;
 
     use super::Config;
 
@@ -291,6 +282,30 @@ mod tests {
     }
 
     #[test]
+    fn empty_paths_keep_their_defaults() {
+        let config = Config::from_lsp_config(
+            std::path::Path::new("."),
+            json!({
+                "harper-ls": {
+                    "userDictPath": "",
+                    "fileDictPath": "",
+                    "workspaceDictPath": "",
+                    "ignoredLintsPath": "",
+                    "statsPath": ""
+                }
+            }),
+        )
+        .unwrap();
+        let default = Config::default();
+
+        assert_eq!(config.user_dict_path, default.user_dict_path);
+        assert_eq!(config.file_dict_path, default.file_dict_path);
+        assert_eq!(config.workspace_dict_path, default.workspace_dict_path);
+        assert_eq!(config.ignored_lints_path, default.ignored_lints_path);
+        assert_eq!(config.stats_path, default.stats_path);
+    }
+
+    #[test]
     fn rejects_non_string_exclude_patterns_without_panicking() {
         let result = Config::from_lsp_config(
             std::path::Path::new("."),
@@ -318,5 +333,20 @@ mod tests {
 
         assert!(config.exclude_patterns.is_match("notes.tmp"));
         assert!(!config.exclude_patterns.is_match("README.md"));
+    }
+
+    #[test]
+    fn rejects_invalid_exclude_patterns() {
+        let error = Config::from_lsp_config(
+            std::path::Path::new("."),
+            json!({
+                "harper-ls": {
+                    "excludePatterns": ["*.tmp", "{a,b"]
+                }
+            }),
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("{a,b"));
     }
 }

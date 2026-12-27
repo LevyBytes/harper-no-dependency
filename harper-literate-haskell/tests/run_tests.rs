@@ -8,7 +8,7 @@ use harper_literate_haskell::LiterateHaskellParser;
 /// `tests_sources`) produces the expected number of lints.
 macro_rules! create_test {
     ($filename:ident.lhs, $correct_expected:expr) => {
-        paste::paste! {
+        harper_paste::paste! {
             #[test]
             fn [<lints_ $filename _correctly>](){
                  let source = include_str!(

@@ -1,11 +1,12 @@
 use crate::config::{CodeActionConfig, DiagnosticSeverity};
 use crate::diagnostics::{lint_to_code_actions, lints_to_diagnostics};
+use crate::io_utils::is_web_address;
+use crate::lsp::types::{CodeActionOrCommand, Command, Diagnostic, Range, Uri};
 use crate::pos_conv::range_to_span;
 use harper_core::linting::{Lint, LintGroup, Linter};
 use harper_core::spell::{MergedDictionary, MutableDictionary};
 use harper_core::{Document, IgnoredLints, TokenKind, remove_overlaps_map};
 use harper_core::{Lrc, Token};
-use tower_lsp_server::lsp_types::{CodeActionOrCommand, Command, Diagnostic, Range, Uri};
 
 pub struct DocumentState {
     pub document: Document,
@@ -82,11 +83,15 @@ impl DocumentState {
             ..
         }) = self.document.get_token_at_char_index(span.start)
         {
-            actions.push(CodeActionOrCommand::Command(Command::new(
-                "Open URL".to_string(),
-                "HarperOpen".to_string(),
-                Some(vec![self.document.get_span_content_str(span).into()]),
-            )))
+            let url = self.document.get_span_content_str(span);
+
+            if is_web_address(&url) {
+                actions.push(CodeActionOrCommand::Command(Command::new(
+                    "Open URL".to_string(),
+                    "HarperOpen".to_string(),
+                    Some(vec![url.into()]),
+                )))
+            }
         }
 
         actions
@@ -103,6 +108,46 @@ impl Default for DocumentState {
             language_id: Default::default(),
             ignored_lints: Default::default(),
             uri: "https://example.net".parse().unwrap(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use harper_core::Document;
+
+    use super::DocumentState;
+    use crate::config::CodeActionConfig;
+    use crate::lsp::types::{CodeActionOrCommand, Command, Range};
+
+    #[test]
+    fn only_web_addresses_can_be_opened() {
+        for (url, is_offered) in [
+            ("https://example.com/page", true),
+            ("http://example.com", true),
+            ("file:///C:/Windows/System32/calc.exe", false),
+            ("ftp://example.com/file", false),
+        ] {
+            let mut state = DocumentState {
+                document: Document::new_plain_english_curated(url),
+                ..Default::default()
+            };
+            assert!(
+                state.document.get_tokens()[0].kind.is_url(),
+                "{url} is not read as a URL"
+            );
+
+            let actions =
+                state.generate_code_actions(Range::default(), &CodeActionConfig::default());
+            let expected = is_offered.then(|| {
+                CodeActionOrCommand::Command(Command::new(
+                    "Open URL".to_string(),
+                    "HarperOpen".to_string(),
+                    Some(vec![url.into()]),
+                ))
+            });
+
+            assert_eq!(actions, Vec::from_iter(expected), "{url}");
         }
     }
 }

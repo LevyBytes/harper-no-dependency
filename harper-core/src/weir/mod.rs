@@ -13,7 +13,7 @@ use std::sync::Arc;
 pub use error::Error;
 use hashbrown::{HashMap, HashSet};
 use is_macro::Is;
-use parsing::{parse_expr_str, parse_str};
+use parsing::{MAX_NESTING, parse_expr_str, parse_str};
 use strum_macros::{AsRefStr, EnumString};
 
 use crate::expr::{Expr, ExprExt};
@@ -23,9 +23,14 @@ use crate::linting::{
 };
 use crate::parsers::Markdown;
 use crate::spell::FstDictionary;
-use crate::{Document, Lrc, Token, TokenStringExt};
+use crate::{CharStringExt, Document, Lrc, Token, TokenStringExt};
 
-use self::ast::{Ast, AstVariable};
+use self::ast::{Ast, AstExprNode, AstVariable};
+
+/// The largest number of steps to match an expression once, with the expressions it refers to. Those
+/// that refer twice to the one before them double it each time, and filters inside each other
+/// multiply it by the tokens they match.
+const MAX_EXPR_STEPS: usize = 1_000_000;
 
 pub(crate) fn weir_expr_to_expr(weir_code: &str) -> Result<Box<dyn Expr>, Error> {
     let ast = parse_expr_str(weir_code, true)?;
@@ -394,10 +399,33 @@ impl ExprLinter for SentenceWeirLinter {
 
 fn resolve_exprs(ast: &Ast) -> Result<HashMap<String, Lrc<Box<dyn Expr>>>, Error> {
     let mut resolved_exprs = HashMap::new();
+    let mut extents = HashMap::new();
 
     for (name, val) in ast.iter_exprs() {
-        let expr = val.to_expr(&resolved_exprs)?;
-        resolved_exprs.insert(name.to_owned(), Lrc::new(expr));
+        // The parser limits each expression, but not those that refer to each other.
+        let extent = val.extent(&extents);
+        // Words are the innermost level, and the parser does not count them.
+        if extent.depth > MAX_NESTING + 1 {
+            return Err(Error::NestedTooDeeply);
+        }
+        if extent.steps > MAX_EXPR_STEPS {
+            return Err(Error::TooLarge);
+        }
+        extents.insert(name.to_owned(), extent);
+
+        let expr = match val {
+            // Another name for the same expression, which it does not wrap: names of names could go
+            // on until they exhaust the stack, and they are no levels.
+            AstExprNode::ExprRef(target) => {
+                let target = target.to_string();
+                match resolved_exprs.get(&target) {
+                    Some(expr) => Lrc::clone(expr),
+                    None => return Err(Error::UnableToResolveExpr(target)),
+                }
+            }
+            _ => Lrc::new(val.to_expr(&resolved_exprs)?),
+        };
+        resolved_exprs.insert(name.to_owned(), expr);
     }
 
     Ok(resolved_exprs)
@@ -405,8 +433,7 @@ fn resolve_exprs(ast: &Ast) -> Result<HashMap<String, Lrc<Box<dyn Expr>>>, Error
 
 #[cfg(test)]
 pub mod tests {
-    use quickcheck_macros::quickcheck;
-
+    use crate::property::{Random, check};
     use crate::weir::Error;
 
     use super::{TestResult, WeirLinter};
@@ -414,6 +441,69 @@ pub mod tests {
     #[track_caller]
     pub fn assert_passes_all(linter: &mut WeirLinter) {
         assert_eq!(Vec::<TestResult>::new(), linter.run_tests());
+    }
+
+    /// A rule whose expression `main` is the last of `count`, each made from the one before it.
+    fn chain_of_exprs(count: usize, next: impl Fn(&str) -> String) -> String {
+        let mut source = "expr e0 word\n".to_string();
+        for i in 1..count {
+            source += &format!("expr e{i} {}\n", next(&format!("@e{}", i - 1)));
+        }
+
+        source
+            + &format!("expr main @e{}\n", count - 1)
+            + "let message \"m\"\nlet description \"d\"\nlet becomes \"term\"\n\
+               test \"a word\" \"a term\"\n"
+    }
+
+    #[test]
+    fn exprs_that_refer_to_each_other_have_a_limit() {
+        // Without a limit, many exhaust the stack.
+        let nested = |count| WeirLinter::new(&chain_of_exprs(count, |last| format!("[{last}, b]")));
+        assert_passes_all(&mut nested(100).unwrap());
+        for count in [102, 20_000] {
+            assert_eq!(nested(count).err(), Some(Error::NestedTooDeeply), "{count}");
+        }
+
+        // Without a limit, matching takes twice the time for every line.
+        let doubled =
+            |count| WeirLinter::new(&chain_of_exprs(count, |last| format!("[{last}, {last}]")));
+        assert_passes_all(&mut doubled(10).unwrap());
+        for count in [30, 90] {
+            assert_eq!(doubled(count).err(), Some(Error::TooLarge), "{count}");
+        }
+
+        // An expression that only names another is not a level, and does not wrap it: this many
+        // would exhaust the stack.
+        let renamed = |count| WeirLinter::new(&chain_of_exprs(count, str::to_owned));
+        assert_passes_all(&mut renamed(50_000).unwrap());
+        assert_eq!(
+            WeirLinter::new("expr main @missing").err(),
+            Some(Error::UnableToResolveExpr("missing".to_owned()))
+        );
+    }
+
+    #[test]
+    fn filters_inside_each_other_have_a_limit() {
+        // Each filter tries the one before it at up to 20 tokens. Without a limit, twenty of them
+        // take billions of tries for a text of eleven words.
+        let nested = |count| {
+            let widths: Vec<_> = (1..=20).map(|n| format!("({})", "*".repeat(n))).collect();
+            let filters = chain_of_exprs(count, |last| format!("<@prefix, {last}>"));
+            WeirLinter::new(&format!("expr prefix [{}]\n{filters}", widths.join(", ")))
+        };
+        assert_passes_all(&mut nested(4).unwrap());
+        for count in [5, 21] {
+            assert_eq!(nested(count).err(), Some(Error::TooLarge), "{count}");
+        }
+
+        // One space can match as many tokens as such a list.
+        let spaced = |count| {
+            let filters = chain_of_exprs(count, |last| format!("<(* *), {last}>"));
+            WeirLinter::new(&filters)
+        };
+        assert_passes_all(&mut spaced(4).unwrap());
+        assert_eq!(spaced(6).err(), Some(Error::TooLarge));
     }
 
     #[test]
@@ -763,8 +853,10 @@ pub mod tests {
         assert_eq!(6, linter.count_tests());
     }
 
-    #[quickcheck]
-    fn does_not_panic(s: String) {
-        let _ = WeirLinter::new(s.as_str());
+    #[test]
+    fn does_not_panic() {
+        check(Random::text, |text| {
+            let _ = WeirLinter::new(text);
+        });
     }
 }

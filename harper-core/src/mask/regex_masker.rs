@@ -66,10 +66,8 @@ impl Masker for RegexMasker {
 
 #[cfg(test)]
 mod tests {
-    use quickcheck::TestResult;
-    use quickcheck_macros::quickcheck;
-
     use super::RegexMasker;
+    use crate::property::check;
     use crate::{Masker, Span};
 
     #[test]
@@ -114,22 +112,18 @@ mod tests {
         assert_eq!(allowed, vec!["🙂B🙂"]);
     }
 
-    #[quickcheck]
-    fn can_match_everything(source: String) -> TestResult {
-        if source.contains(|s: char| !s.is_ascii() || s.is_control()) {
-            return TestResult::discard();
-        }
-
+    #[test]
+    fn can_match_everything() {
         let masker = RegexMasker::new(".*", false).unwrap();
 
-        let chars: Vec<_> = source.chars().collect();
-        let mask = masker.create_mask(&chars);
+        check(
+            |random| random.ascii_text(|_| true),
+            |source| {
+                let chars: Vec<_> = source.chars().collect();
+                let mask = masker.create_mask(&chars);
 
-        if !chars.is_empty() {
-            assert_eq!(mask.allowed, vec![Span::new_with_len(0, chars.len())]);
-            TestResult::passed()
-        } else {
-            TestResult::discard()
-        }
+                assert_eq!(mask.allowed, vec![Span::new_with_len(0, chars.len())]);
+            },
+        );
     }
 }

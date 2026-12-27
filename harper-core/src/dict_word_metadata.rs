@@ -1,7 +1,7 @@
 use harper_brill::UPOS;
+use harper_paste::paste;
 use is_macro::Is;
 use itertools::Itertools;
-use paste::paste;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use strum::{EnumCount as _, VariantArray as _};

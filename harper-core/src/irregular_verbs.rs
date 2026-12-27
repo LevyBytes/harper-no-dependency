@@ -23,16 +23,16 @@ impl IrregularVerbs {
         Self { verbs: vec![] }
     }
 
-    pub fn from_json_file(json: &str) -> Result<Self, serde_json::Error> {
-        // Deserialize into Vec<serde_json::Value> to handle mixed types
-        let values: Vec<serde_json::Value> =
-            serde_json::from_str(json).expect("Failed to parse irregular verbs JSON");
+    pub fn from_json_file(json: &str) -> Result<Self, harper_json::Error> {
+        // Deserialize into Vec<harper_json::Value> to handle mixed types
+        let values: Vec<harper_json::Value> =
+            harper_json::from_str(json).expect("Failed to parse irregular verbs JSON");
 
         let mut verbs = Vec::new();
 
         for value in values {
             match value {
-                serde_json::Value::Array(arr) if arr.len() == 3 => {
+                harper_json::Value::Array(arr) if arr.len() == 3 => {
                     // Handle array of 3 strings
                     if let (Some(lemma), Some(preterite), Some(past_participle)) =
                         (arr[0].as_str(), arr[1].as_str(), arr[2].as_str())
@@ -45,7 +45,7 @@ impl IrregularVerbs {
                     }
                 }
                 // Strings are used for comments to guide contributors editing the file
-                serde_json::Value::String(_) => {}
+                harper_json::Value::String(_) => {}
                 _ => {}
             }
         }

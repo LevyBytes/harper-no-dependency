@@ -1,6 +1,6 @@
 use crate::{Span, Token};
+use harper_paste::paste;
 use itertools::Itertools;
-use paste::paste;
 
 macro_rules! create_fns_for {
     ($thing:ident) => {

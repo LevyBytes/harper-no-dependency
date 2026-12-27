@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::sync::{Arc, LazyLock, RwLock};
 
-use lru::LruCache;
+use harper_collections::LruCache;
 
 use super::ast::AstVariable;
 use super::inc_by_spaces;
@@ -125,10 +125,15 @@ fn parse_stmt(tokens: &[Token], source: &[char]) -> Result<FoundNode<Option<AstS
             match word_literal {
                 ['l', 'e', 't'] => {
                     expected_space(cursor + 1, tokens, source)?;
-                    let name = tokens[cursor + 2].get_str(source);
+                    let name = tokens
+                        .get(cursor + 2)
+                        .ok_or(Error::EndOfInput)?
+                        .get_str(source);
                     expected_space(cursor + 3, tokens, source)?;
 
-                    let str_res = parse_quoted_string(&tokens[cursor + 4..end], source);
+                    // The statement can end before its value starts.
+                    let value = tokens.get(cursor + 4..end).ok_or(Error::EndOfInput)?;
+                    let str_res = parse_quoted_string(value, source);
 
                     if let Ok(str_contents) = str_res {
                         if tokens[str_contents.next_idx + cursor + 4..end]
@@ -150,13 +155,13 @@ fn parse_stmt(tokens: &[Token], source: &[char]) -> Result<FoundNode<Option<AstS
                             end + 1,
                         ))
                     } else {
-                        let open_brac_tok = &tokens[cursor + 4];
+                        let open_brac_tok = tokens.get(cursor + 4).ok_or(Error::EndOfInput)?;
                         if !open_brac_tok.kind.is_open_square() {
                             return Err(Error::UnexpectedToken(open_brac_tok.get_str(source)));
                         }
 
                         let matching = locate_matching_brace(
-                            &tokens[cursor + 4..end],
+                            value,
                             TokenKind::is_open_square,
                             TokenKind::is_close_square,
                         )
@@ -183,10 +188,14 @@ fn parse_stmt(tokens: &[Token], source: &[char]) -> Result<FoundNode<Option<AstS
                 }
                 ['e', 'x', 'p', 'r'] => {
                     expected_space(cursor + 1, tokens, source)?;
+                    let name = tokens
+                        .get(cursor + 2)
+                        .ok_or(Error::EndOfInput)?
+                        .get_str(source);
 
                     Ok(FoundNode::new(
                         Some(AstStmtNode::create_set_expr(
-                            tokens[cursor + 2].get_str(source),
+                            name,
                             AstExprNode::Seq(parse_seq(
                                 &tokens[(cursor + 4).min(end)..end],
                                 source,
@@ -200,7 +209,10 @@ fn parse_stmt(tokens: &[Token], source: &[char]) -> Result<FoundNode<Option<AstS
                     cursor += 1 + case.next_idx;
 
                     if cursor != end {
-                        return Err(Error::UnexpectedToken(tokens[cursor].get_str(source)));
+                        // A quoted string with a line break goes on after the statement's end,
+                        // and can be the last thing there is.
+                        let extra = tokens.get(cursor).ok_or(Error::EndOfInput)?;
+                        return Err(Error::UnexpectedToken(extra.get_str(source)));
                     }
 
                     Ok(FoundNode::new(
@@ -218,7 +230,10 @@ fn parse_stmt(tokens: &[Token], source: &[char]) -> Result<FoundNode<Option<AstS
                     cursor += 1 + sol.next_idx;
 
                     if cursor != end {
-                        return Err(Error::UnexpectedToken(tokens[cursor].get_str(source)));
+                        // A quoted string with a line break goes on after the statement's end,
+                        // and can be the last thing there is.
+                        let extra = tokens.get(cursor).ok_or(Error::EndOfInput)?;
+                        return Err(Error::UnexpectedToken(extra.get_str(source)));
                     }
 
                     Ok(FoundNode::new(
@@ -280,9 +295,8 @@ fn parse_quoted_string(tokens: &[Token], source: &[char]) -> Result<FoundNode<St
 
 #[cfg(test)]
 mod tests {
-    use quickcheck_macros::quickcheck;
-
     use crate::char_string::char_string;
+    use crate::property::{Outcome, Random, check};
 
     use super::{AstExprNode, AstStmtNode, AstVariable, Error, parse_str};
 
@@ -525,20 +539,51 @@ mod tests {
         );
     }
 
-    #[quickcheck]
-    fn catches_anything_after_test(a: String) {
-        if !a.is_empty() && !a.starts_with('\n') {
-            let code = format!("test \"\" \"\"{a}");
-            assert!(parse_str(code.as_str(), false).is_err())
+    #[test]
+    fn a_statement_cut_short_is_an_error() {
+        for code in [
+            "let",
+            "let ",
+            "let a",
+            "let a ",
+            "let \n \n",
+            "expr",
+            "expr ",
+            "test",
+            "test \"\"",
+            "test \"\" ",
+            "test \"\" \"a\nb\"",
+            "allows",
+            "allows \"a\nb\"",
+        ] {
+            assert!(parse_str(code, false).is_err(), "{code:?}");
         }
     }
 
-    #[quickcheck]
-    fn catches_anything_after_allows(a: String) {
-        if !a.is_empty() && !a.starts_with('\n') {
-            let code = format!("allows \"\" {a}");
-            assert!(parse_str(code.as_str(), false).is_err())
-        }
+    #[test]
+    fn catches_anything_after_test() {
+        check(Random::text, |text| {
+            if text.is_empty() || text.starts_with('\n') {
+                return Outcome::Discarded;
+            }
+
+            let code = format!("test \"\" \"\"{text}");
+            assert!(parse_str(code.as_str(), false).is_err());
+            Outcome::Checked
+        });
+    }
+
+    #[test]
+    fn catches_anything_after_allows() {
+        check(Random::text, |text| {
+            if text.is_empty() || text.starts_with('\n') {
+                return Outcome::Discarded;
+            }
+
+            let code = format!("allows \"\" {text}");
+            assert!(parse_str(code.as_str(), false).is_err());
+            Outcome::Checked
+        });
     }
 
     #[test]

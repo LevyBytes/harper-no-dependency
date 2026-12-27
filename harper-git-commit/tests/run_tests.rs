@@ -7,7 +7,7 @@ use harper_git_commit::GitCommitParser;
 /// `tests_sources`) produces the expected number of lints.
 macro_rules! create_test {
     ($filename:ident.txt, $correct_expected:expr) => {
-        paste::paste! {
+        harper_paste::paste! {
             #[test]
             fn [<lints_ $filename _correctly>]() {
                 let source = include_str!(

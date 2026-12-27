@@ -121,10 +121,9 @@ fn valid_unquoted_character(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use rand::RngExt;
-
     use super::super::hostname::tests::example_domain_parts;
     use super::{lex_email_address, validate_local_part};
+    use crate::property::{Random, check_cases};
 
     fn example_local_parts() -> impl Iterator<Item = Vec<char>> {
         [
@@ -190,14 +189,8 @@ mod tests {
     /// situations.
     #[test]
     fn survives_random_chars() {
-        let mut rng = rand::rng();
-
-        let mut buf = [' '; 128];
-
-        for _ in 0..1 << 16 {
-            buf.fill_with(|| rng.random());
-
-            lex_email_address(&buf);
-        }
+        check_cases(1 << 16, Random::any_chars::<128>, |buf| {
+            lex_email_address(buf);
+        });
     }
 }

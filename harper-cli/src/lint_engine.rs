@@ -15,7 +15,7 @@ use crate::{
     input::single_input::SingleInputTrait,
     lint::{
         FullInputInfo, InputInfo, JsonFileResult, JsonLint, JsonSpan, LintOneResult, ReportStyle,
-        file_dict_name, load_dict,
+        file_dict, load_dict,
     },
     lint_reporter::{char_index_to_line_col, single_input_report},
 };
@@ -34,7 +34,7 @@ pub fn lint_one_input(
     batch_mode: bool,
     // For the current input
     current: InputInfo,
-) -> anyhow::Result<LintOneResult> {
+) -> harper_error::Result<LintOneResult> {
     let LintOptions {
         count: _,
         ignore,
@@ -54,13 +54,13 @@ pub fn lint_one_input(
     let mut spellos: HashMap<String, usize> = HashMap::new();
     let mut json: Option<JsonFileResult> = None;
 
-    if let Some(single_input) = current.input.try_as_single_ref() {
+    if let Some(single_input) = current.input.as_single() {
         // Create a new merged dictionary for this input.
         let mut merged_dictionary = curated_plus_user_dict.clone();
 
         // If processing a file, try to load its per-file dictionary
-        if let Some(file) = single_input.try_as_file_ref() {
-            let dict_path = file_dict_path.join(file_dict_name(file.path()));
+        if let Some(file) = single_input.as_file() {
+            let dict_path = file_dict(file_dict_path, file.path());
             if let Ok(file_dictionary) = load_dict(&dict_path) {
                 merged_dictionary.add_dictionary(Arc::new(file_dictionary));
                 eprintln!(

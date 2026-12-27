@@ -3,7 +3,7 @@ macro_rules! merge_linters {
         pub use merge_rule_hidden::$name;
 
         mod merge_rule_hidden {
-            use paste::paste;
+            use harper_paste::paste;
             use crate::{Document, linting::{Lint, Linter}, remove_overlaps};
 
             $(

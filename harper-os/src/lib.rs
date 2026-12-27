@@ -1,0 +1,13 @@
+//! What Harper asks of the operating system: which folders are for a user's files, what a path
+//! in a setting means, what the file about a document is called, and to open a URL. Written for
+//! Harper with no dependencies.
+
+mod documents;
+mod folders;
+mod launch;
+#[cfg(windows)]
+mod windows;
+
+pub use documents::{document_file_name, existing_document_file};
+pub use folders::{config_dir, data_local_dir, resolve_in};
+pub use launch::open_url;

@@ -7,7 +7,7 @@ use harper_core::{Dialect, Document};
 /// `tests_sources`) produces the expected number of lints.
 macro_rules! create_test {
     ($filename:ident.md, $correct_expected:expr, $dialect:expr) => {
-        paste::paste! {
+        harper_paste::paste! {
             #[test]
             fn [<lints_ $filename _correctly>](){
                 let source = include_str!(
@@ -39,7 +39,7 @@ macro_rules! create_test {
 /// `tests_sources`) produces the expected number of lints.
 macro_rules! create_org_test {
     ($filename:ident.org, $correct_expected:expr, $dialect:expr) => {
-        paste::paste! {
+        harper_paste::paste! {
             #[test]
             fn [<lints_ $filename _correctly>](){
                 let source = include_str!(

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use ariadne::{Color, Fmt, Label, Report, ReportKind, Source};
 use hashbrown::HashMap;
 
 use harper_core::{
@@ -11,6 +10,7 @@ use harper_core::{
 use crate::{
     input::InputTrait,
     lint::{FullInputInfo, ReportStyle, print_formatted_items, rgb_for_lint_kind},
+    report::{Color, Label, Report},
 };
 
 pub fn single_input_report(
@@ -95,31 +95,38 @@ pub fn single_input_report(
         let input_identifier = input.input.get_identifier();
 
         if lint_count_after != 0 {
-            let mut report_builder = Report::build(ReportKind::Advice, (&input_identifier, 0..0));
+            let mut labels = Vec::with_capacity(lint_count_after);
 
             for (rule_name, lints) in named_lints {
                 for lint in lints {
                     let (r, g, b) = rgb_for_lint_kind(Some(&lint.lint_kind));
-                    report_builder = report_builder.with_label(
-                        Label::new((&input_identifier, lint.span.into()))
-                            .with_message(format!(
-                                "{} {}: {}",
-                                format_args!("[{}::{}]", lint.lint_kind, rule_name)
-                                    .fg(ariadne::Color::Rgb(r, g, b)),
-                                format_args!("(pri {})", lint.priority).fg(ariadne::Color::Rgb(
-                                    (r as f32 * 0.66) as u8,
-                                    (g as f32 * 0.66) as u8,
-                                    (b as f32 * 0.66) as u8
-                                )),
-                                lint.message
-                            ))
-                            .with_color(primary_color),
-                    );
+                    let darker = |part: u8| (part as f32 * 0.66) as u8;
+
+                    labels.push(Label {
+                        span: lint.span.into(),
+                        message: format!(
+                            "{} {}: {}",
+                            Color::Rgb(r, g, b).paint(
+                                format_args!("[{}::{}]", lint.lint_kind, rule_name),
+                                input.color
+                            ),
+                            Color::Rgb(darker(r), darker(g), darker(b))
+                                .paint(format_args!("(pri {})", lint.priority), input.color),
+                            lint.message
+                        ),
+                        color: primary_color,
+                    });
                 }
             }
 
-            let report = report_builder.finish();
-            report.print((&input_identifier, Source::from(source))).ok();
+            let report = Report {
+                title: "Advice",
+                title_color: Color::Fixed(147),
+                source_name: &input_identifier,
+                color: input.color,
+                labels,
+            };
+            report.print(source).ok();
         }
     }
 
