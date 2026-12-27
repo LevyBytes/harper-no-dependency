@@ -31,31 +31,17 @@ pub fn lex_hostname_token(source: &[char]) -> Option<FoundToken> {
 }
 
 pub fn lex_hostname(source: &[char]) -> Option<usize> {
-    let mut passed_chars = 0;
-
     // The beginning has different requirements from the rest of the hostname.
-    let first = source.first()?;
-
-    if !matches!(first,  'A'..='Z' |  'a'..='z' | '0'..='9' ) {
+    if !source.first()?.is_ascii_alphanumeric() {
         return None;
     }
 
-    for label in source.split(|c| *c == '.') {
-        for c in label {
-            passed_chars += 1;
-            if !matches!(c,  'A'..='Z' |  'a'..='z' | '0'..='9' | '-') {
-                return Some(passed_chars - 1);
-            }
-        }
+    // Every word comes here, so nothing after the hostname is read.
+    let end = source
+        .iter()
+        .position(|c| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '.'));
 
-        passed_chars += 1;
-    }
-
-    if passed_chars == 0 {
-        None
-    } else {
-        Some(passed_chars - 1)
-    }
+    Some(end.unwrap_or(source.len()))
 }
 
 const COMMON_TLDS: &[&[char]] = &[
@@ -116,6 +102,23 @@ pub mod tests {
         for domain in example_domain_parts() {
             dbg!(domain.iter().collect::<String>());
             assert_eq!(lex_hostname(&domain), Some(domain.len()));
+        }
+    }
+
+    #[test]
+    fn hostnames_end_at_other_characters() {
+        for (text, end) in [
+            ("example.com/a.b", Some(11)),
+            ("a-b.c d.e", Some(5)),
+            ("word", Some(4)),
+            ("end. Next", Some(4)),
+            ("a..b", Some(4)),
+            ("é.com", None),
+            (".com", None),
+            ("", None),
+        ] {
+            let chars: Vec<char> = text.chars().collect();
+            assert_eq!(lex_hostname(&chars), end, "{text}");
         }
     }
 

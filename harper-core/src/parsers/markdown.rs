@@ -614,6 +614,15 @@ Paragraph.
     }
 
     #[test]
+    fn wikilinks_around_code_with_a_separator() {
+        let parser = Markdown::new(MarkdownOptions::default());
+        for source in ["[[`x|`]]", "[[$x|$]]", "![[`x|`]]", "[[`x|`|word]]"] {
+            let tokens = parser.parse_str(format!("{source} word"));
+            assert!(tokens.last().unwrap().kind.is_word(), "{source}");
+        }
+    }
+
+    #[test]
     fn simple_headings_are_marked() {
         let opts = MarkdownOptions::default();
         let parser = Markdown::new(opts);

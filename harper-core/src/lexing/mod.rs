@@ -105,44 +105,44 @@ fn lex_word(source: &[char]) -> Option<FoundToken> {
 }
 
 fn lex_number(source: &[char]) -> Option<FoundToken> {
-    if source.is_empty() {
-        return None;
-    }
+    // Where the digits from `start` on end, if there are any.
+    let digits = |start: usize| {
+        let count = source
+            .get(start..)?
+            .iter()
+            .take_while(|c| c.is_ascii_digit());
+        Some(start + count.count()).filter(|&end| end > start)
+    };
 
-    if !source[0].is_numeric() {
-        return None;
-    }
-
-    let end = source
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(i, v)| v.is_ascii_digit().then_some(i))?;
-
-    let mut s: String = source[0..end + 1].iter().collect();
-
-    // Find the longest possible valid number
-    while !s.is_empty() {
-        if let Ok(n) = s.parse::<f64>() {
-            let precision = s.chars().rev().position(|c| c == '.').unwrap_or_default();
-
-            if !s.ends_with('.') {
-                return Some(FoundToken {
-                    token: TokenKind::Number(Number {
-                        value: n.into(),
-                        suffix: None,
-                        radix: 10,
-                        precision,
-                    }),
-                    next_index: s.len(),
-                });
-            }
+    // Find the longest possible valid number, without a look at what comes after it.
+    let mut end = digits(0)?;
+    let mut exponent = end;
+    if source.get(end) == Some(&'.') {
+        exponent = end + 1;
+        if let Some(fraction_end) = digits(end + 1) {
+            end = fraction_end;
+            exponent = end;
         }
-
-        s.pop();
+    }
+    if matches!(source.get(exponent), Some('e' | 'E')) {
+        let is_signed = matches!(source.get(exponent + 1), Some('+' | '-'));
+        if let Some(exponent_end) = digits(exponent + 1 + usize::from(is_signed)) {
+            end = exponent_end;
+        }
     }
 
-    None
+    let s: String = source[..end].iter().collect();
+    let precision = s.chars().rev().position(|c| c == '.').unwrap_or_default();
+
+    Some(FoundToken {
+        token: TokenKind::Number(Number {
+            value: s.parse::<f64>().ok()?.into(),
+            suffix: None,
+            radix: 10,
+            precision,
+        }),
+        next_index: end,
+    })
 }
 
 // Often in comments we mention partial- or pseudo- regexes. Here's an example from Ghidra:

@@ -3,7 +3,7 @@
 //! subscript and wikilinks, written for Harper with no dependencies.
 //!
 //! [`parse`] returns events with the byte range of the source each one covers, and
-//! [`push_html`] renders events as sanitized HTML.
+//! [`push_html`] renders Markdown as sanitized HTML.
 
 mod block;
 mod chars;

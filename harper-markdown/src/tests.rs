@@ -190,13 +190,163 @@ fn fences_tables_and_math() {
 }
 
 #[test]
+fn superscripts_and_subscripts_are_apart_from_words() {
+    // CommonMark has neither. These are the rules of pulldown-cmark.
+    assert_eq!(
+        render("x ^2^ (^3^)"),
+        "<p>x <sup>2</sup> (<sup>3</sup>)</p>\n"
+    );
+    assert_eq!(render("H ~2~ O"), "<p>H <sub>2</sub> O</p>\n");
+    for text in ["x^2^", "^2^x", "mc^2^ is", "H~2~O"] {
+        assert_eq!(render(text), format!("<p>{text}</p>\n"));
+    }
+}
+
+#[test]
+fn quotes_pair_around_markup() {
+    for (source, html) in [
+        ("\"**word**\"", "\u{201C}<strong>word</strong>\u{201D}"),
+        ("*\"word\"* x", "<em>\u{201C}word\u{201D}</em> x"),
+        ("say \"`code`\"", "say \u{201C}<code>code</code>\u{201D}"),
+        ("\"*a*, \"b\"", "\u{201C}<em>a</em>, \u{201C}b\u{201D}"),
+        ("'*word*'", "\u{2018}<em>word</em>\u{2019}"),
+        ("\"a&amp;\" b", "\u{201C}a&amp;\u{201D} b"),
+        ("\"a\nb\"", "\u{201C}a\nb\u{201D}"),
+        // A quote with a space on both sides opens nothing.
+        ("a \"\nb\"", "a \u{201C}\nb\u{201C}"),
+    ] {
+        assert_eq!(render(source), format!("<p>{html}</p>\n"), "{source}");
+    }
+    // An apostrophe after a link opens nothing, so the next one closes nothing.
+    let html = render("\"[Bob](u)\" and [Bob](u)'s dogs' bowl");
+    assert!(html.starts_with("<p>\u{201C}<a "), "{html}");
+    assert!(html.contains("</a>\u{201D} and"), "{html}");
+    assert!(
+        html.ends_with("</a>\u{2019}s dogs\u{2019} bowl</p>\n"),
+        "{html}"
+    );
+}
+
+#[test]
+fn escaped_punctuation_keeps_its_form() {
+    for (source, html) in [
+        (r#"\"a\" "b""#, "\"a\" \u{201C}b\u{201D}"),
+        (r"it\'s it's", "it's it\u{2019}s"),
+        (r"\-- \--- \... --", "-- -\u{2013} ... \u{2013}"),
+        ("&quot;a&#34; &#39;b&apos;", "\"a\" 'b'"),
+        // The second backslash is the escaped one.
+        (r#"\\"a""#, "\\\u{201C}a\u{201D}"),
+    ] {
+        assert_eq!(render(source), format!("<p>{html}</p>\n"), "{source}");
+    }
+}
+
+#[test]
+fn a_wikilink_next_to_other_brackets() {
+    const REL: &str = " rel=\"noopener noreferrer\"";
+    for (source, html) in [
+        (
+            "[![[a]]](u)",
+            "<p><a href=\"u\"><img src=\"a\" alt=\"a\" /></a></p>\n",
+        ),
+        ("![[a]]](u)", "<p><img src=\"a\" alt=\"a\" />](u)</p>\n"),
+        ("![[a]] b](u)", "<p><img src=\"a\" alt=\"a\" /> b](u)</p>\n"),
+        (
+            "![x [[a]] b](u)",
+            "<p><img src=\"u\" alt=\"x a b\" /></p>\n",
+        ),
+        // A link may not contain another link.
+        ("[x [[a]] b](u)", "<p>[x <a href=\"a\">a</a> b](u)</p>\n"),
+        ("[[a]] b](u)", "<p><a href=\"a\">a</a> b](u)</p>\n"),
+    ] {
+        let mut out = String::new();
+        push_html(&mut out, source);
+        assert_eq!(out.replace(REL, ""), html, "{source}");
+    }
+}
+
+#[test]
+fn separators_of_wikilinks() {
+    let link = |source: &str| -> (String, String) {
+        let events = parse(source);
+        let dest = events.iter().find_map(|(e, _)| match e {
+            Event::Start(Tag::Link { dest, .. } | Tag::Image { dest, .. }) => {
+                Some(dest.to_string())
+            }
+            _ => None,
+        });
+        let shown = events
+            .into_iter()
+            .filter_map(|(e, _)| match e {
+                Event::Text(t) | Event::Code(t) | Event::InlineMath(t) | Event::InlineHtml(t) => {
+                    Some(t.into_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        (dest.unwrap_or_default(), shown)
+    };
+    for (source, dest, shown) in [
+        ("[[a|b]]", "a", "b"),
+        ("[[a|b|c]]", "a", "b|c"),
+        ("[[a|`b|c` d]]", "a", "b|c d"),
+        // What is inside code, math or HTML is not a separator.
+        ("[[`x|`]]", "`x|`", "`x|`"),
+        ("[[$x|$]]", "$x|$", "$x|$"),
+        ("![[`x|`]]", "`x|`", "`x|`"),
+        ("[[`x|`|b]]", "`x|`", "b"),
+        ("[[$x|$|`b`]]", "$x|$", "b"),
+        ("[[<b a=\"|\">|c]]", "<b a=\"|\">", "c"),
+    ] {
+        assert_eq!(
+            link(source),
+            (dest.to_owned(), shown.to_owned()),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_caret_is_a_label() {
+    // The second one's range is that of its text, as for every link with empty brackets.
+    for (source, end) in [("[x][^]", 6), ("[^][]", 3), ("[^]", 3)] {
+        let events = outline(&format!("{source}\n\n[^]: /url"));
+        let link = format!("0..{end} +Link");
+        assert!(events.contains(&link), "{events:#?}");
+    }
+}
+
+#[test]
+fn a_delimiter_without_an_opener_hides_no_other() {
+    assert_eq!(render("~~a!~!b~~"), "<p><del>a!~!b</del></p>\n");
+    assert_eq!(render("^a!~!b^"), "<p><sup>a!~!b</sup></p>\n");
+    assert_eq!(render("~a!^!b~"), "<p><sub>a!^!b</sub></p>\n");
+    assert_eq!(render("~a!~~!b~"), "<p><sub>a!~~!b</sub></p>\n");
+    assert_eq!(render("**a!*!b**"), "<p><strong>a!*!b</strong></p>\n");
+}
+
+#[test]
+fn a_blank_line_before_more_text_ends_no_item() {
+    // The blank line is inside the inner item, so only the inner list is loose.
+    let html = render("- a\n  - b\n\n    c\n- d");
+    assert!(html.contains("<li>a<ul>"), "{html}");
+    assert!(html.contains("<p>b</p>\n<p>c</p>"), "{html}");
+    assert!(html.contains("<li>d</li>"), "{html}");
+}
+
+#[test]
+fn lines_of_text_do_not_visit_every_block_around_them() {
+    let count = 400_000;
+    let source = format!("{} a\n{}", ">".repeat(count), "a\n".repeat(count));
+    assert_eq!(texts(&source).len(), count + 1);
+}
+
+#[test]
 fn rendering_is_safe() {
     let mut html = String::new();
     push_html(
         &mut html,
-        parse("Say \"hi\" -- <script>x</script> [a](javascript:alert(1)) [b](https://x.y)")
-            .into_iter()
-            .map(|(e, _)| e),
+        "Say \"hi\" -- <script>x</script> [a](javascript:alert(1)) [b](https://x.y)",
     );
     assert!(!html.contains("<script"), "{html}");
     assert!(!html.contains("javascript:"), "{html}");
@@ -207,7 +357,7 @@ fn rendering_is_safe() {
 
 fn render(source: &str) -> String {
     let mut html = String::new();
-    push_html(&mut html, parse(source).into_iter().map(|(e, _)| e));
+    push_html(&mut html, source);
     html
 }
 

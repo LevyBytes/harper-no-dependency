@@ -38,7 +38,7 @@ impl InstalledWeirpack {
             name: pack
                 .manifest
                 .get_field("name")
-                .and_then(serde_json::Value::as_str)
+                .and_then(|name| name.as_str())
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or(filename.strip_suffix(".weirpack").unwrap_or(&filename))
                 .to_owned(),
