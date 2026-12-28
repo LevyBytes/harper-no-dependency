@@ -106,12 +106,12 @@ addnoun noun:
   echo "{{noun}}/$flags" >> "$DICT_FILE"
 
 # Search Harper's curated dictionary for a specific word
-search-dict-for word:
+search-dict-for $word:
   #!/usr/bin/env bash
   if command -v rg > /dev/null; then
-    cargo run --bin harper-cli -- words | rg {{word}}
+    cargo run --bin harper-cli -- words | rg -- "$word"
   else
-    cargo run --bin harper-cli -- words | grep {{word}}
+    cargo run --bin harper-cli -- words | grep -- "$word"
   fi
 
 # Find words in the user's `harper-ls/dictionary.txt` for words already in the curated dictionary.
@@ -120,6 +120,7 @@ user-dict-overlap:
   USER_DICT_FILE="$HOME/.config/harper-ls/dictionary.txt"
 
   while read -r line; do
+    [ -n "$line" ] || continue
     just search-dict-for "$line" 2> /dev/null
   done < $USER_DICT_FILE
 

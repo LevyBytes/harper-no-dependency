@@ -1,6 +1,6 @@
 # Set Up Your Environment
 
-[Rust](https://rustup.rs/) (latest stable) is all that the build and the tests need:
+The build and the tests need [Rust](https://rustup.rs/) (latest stable) and a linker: the Visual Studio C++ Build Tools on Windows, or `gcc` or `clang` on Linux.
 
 ```bash
 cargo test --workspace --all-features
