@@ -1,15 +1,10 @@
----
-title: Emacs
-description: Configure Emacs and Eglot to use the Harper language server for English grammar checking.
----
-
 # Emacs
 
 Our Emacs integration is powered by [`harper-ls`](./language-server.md).
 
 ## Required Setup
 
-Make sure you have [`harper-ls` installed](./language-server.md#Installation) on your system and available in your `PATH`.
+Make sure you have [`harper-ls` installed](./language-server.md#installation) on your system and available in your `PATH`.
 
 Since version 29, Emacs has had native support for the Language Server Protocol through [Eglot](https://www.gnu.org/software/emacs/manual/html_mono/eglot.html), so all you have to do is configure it to use `harper-ls` in your `init.el`:
 
@@ -19,7 +14,7 @@ Since version 29, Emacs has had native support for the Language Server Protocol 
                '(text-mode . ("harper-ls" "--stdio"))))
 ```
 
-where `text-mode` can be set to any, some, or all major modes that correspond to the [languages `harper-ls` supports](./language-server.md#Supported-Languages). Typically, if you want to use `harper-ls` to edit Markdown files and you have [`markdown-mode`](https://jblevins.org/projects/markdown-mode) installed, you can configure it like this:
+where `text-mode` can be set to any, some, or all major modes that correspond to the [languages `harper-ls` supports](./language-server.md#supported-languages). Typically, if you want to use `harper-ls` to edit Markdown files and you have [`markdown-mode`](https://jblevins.org/projects/markdown-mode) installed, you can configure it like this:
 
 ```elisp title=init.el
 (with-eval-after-load 'eglot
@@ -69,9 +64,9 @@ Additionally, you can also configure things like which linters to use or how you
 
 > **Note**
 >
-> This example only contains some of the available linters, check out our [rules page](../rules.md) to view the full list.
+> This example only contains some of the available linters. `harper-cli config` prints the full list.
 
-For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#Configuration) of our `harper-ls` documentation.
+For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#configuration) of our `harper-ls` documentation.
 
 ## Common Config Changes
 

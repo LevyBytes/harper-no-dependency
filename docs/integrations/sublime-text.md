@@ -1,15 +1,10 @@
----
-title: Sublime Text
-description: Set up the Harper language server in Sublime Text with LSP and customize its grammar checking configuration.
----
-
 # Sublime Text
 
 Our [Sublime Text](https://www.sublimetext.com/) integration is powered by [`harper-ls`](./language-server.md).
 
 ## Required Setup
 
-Make sure you have `harper-ls` installed and available on your global or Sublime Text's `PATH`. You can do this using the [supported installation methods](./language-server.md#Installation).
+Make sure you have `harper-ls` installed and available on your global or Sublime Text's `PATH`. The [installation section](./language-server.md#installation) of the language server page describes how.
 
 Ensure you have [LSP for Sublime Text](https://lsp.sublimetext.io/) installed.
 
@@ -63,7 +58,7 @@ Open `Preferences > Package Settings > LSP > Settings` and add the `harper-ls` c
 }
 ```
 
-For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#Configuration) of our `harper-ls` documentation.
+For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#configuration) of our `harper-ls` documentation.
 
 ## Linting Git Commit Messages
 

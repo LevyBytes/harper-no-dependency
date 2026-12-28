@@ -1,18 +1,11 @@
----
-title: Updating the Curated Dictionary
-description: Add words and annotations to the Harper curated English dictionary and validate dictionary changes.
----
-
 # Updating the Curated Dictionary
 
 The curated dictionary is the English dictionary Harper uses as reference internally when analyzing or modifying English text.
 It is common, especially with technical language, to come across words that are not in this dictionary.
-If this happens to you, please open a PR to get them in.
-
-PR [#343](https://github.com/Automattic/harper/pull/343) is a practical example of the ideas described here.
+[CONTRIBUTING](../../.github/CONTRIBUTING.md) describes how to propose a change.
 
 There are two files you need to worry about.
-[`harper-core/dictionary.dict`](https://github.com/Automattic/harper/blob/master/harper-core/dictionary.dict) and [`harper-core/annotations.json`](https://github.com/Automattic/harper/blob/master/harper-core/annotations.json) (formerly `affixes.json`).
+[`harper-core/dictionary.dict`](../../harper-core/dictionary.dict) and [`harper-core/annotations.json`](../../harper-core/annotations.json).
 The first is a list of words, tagged with modifiers defined in the second.
 
 For example, all words, such as "move", tagged with `L`, will be expanded to two dictionary entries, "move" and "movement".
@@ -38,7 +31,7 @@ In `annotations.json`, this expansion rule looks like this:
 			}
 		],
         // The metadata that should be applied to the expanded word.
-		"target": {},
+		"target": [],
         // The metadata that should be applied to the base word.
 		"base_metadata": {}
 	}
@@ -46,7 +39,7 @@ In `annotations.json`, this expansion rule looks like this:
 ```
 
 Those familiar with `hunspell` might notice some similarities with their dictionary format.
-The main differences are the [metadata fields.](https://docs.rs/harper-core/latest/harper_core/lexeme_metadata/struct.LexemeMetadata.html)
+The main differences are the [metadata fields](../../harper-core/src/dict_word_metadata.rs).
 
 There is a separate section, `properties` that is specifically for special rules that add only metadata to the words they're applied to.
 
@@ -59,4 +52,4 @@ Use the tool we have in the repo:
 just addnoun <YOUR NOUN HERE>
 ```
 
-If this command doesn't look familiar, [read our setup documentation for contributors](./environment.md).
+[Set Up Your Environment](./environment.md) describes `just`.

@@ -120,7 +120,7 @@ user-dict-overlap:
   USER_DICT_FILE="$HOME/.config/harper-ls/dictionary.txt"
 
   while read -r line; do
-    just searchdictfor $line 2> /dev/null
+    just search-dict-for "$line" 2> /dev/null
   done < $USER_DICT_FILE
 
 # Get the metadata associated with one or more words in Harper's dictionary as JSON.
@@ -189,9 +189,9 @@ register-linter module name:
 
   D="{{justfile_directory()}}/harper-core/src/linting"
 
-  sed -i "/pub use an_a::AnA;/a pub use {{module}}::{{name}};" "$D/mod.rs"
-  sed -i "/use super::an_a::AnA;/a use super::{{module}}::{{name}};" "$D/lint_group.rs"
-  sed -i "/insert_expr_rule!(ChockFull, true);/a \ \ \ \ insert_struct_rule!({{name}}, true);" "$D/lint_group.rs"
+  sed -i "/^mod an_a;/a mod {{module}};" "$D/mod.rs"
+  sed -i "/^use super::an_a::AnA;/a use super::{{module}}::{{name}};" "$D/lint_group/mod.rs"
+  sed -i "/insert_expr_rule!(ChockFull);/a \ \ \ \ \ \ \ \ insert_expr_rule!({{name}});" "$D/lint_group/mod.rs"
   just format
 
 # Print annotations and their descriptions from annotations.json

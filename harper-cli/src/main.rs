@@ -69,7 +69,7 @@ enum Args {
         /// without further details. Only valid with the default output format.
         #[arg(short, long, conflicts_with = "format")]
         count: bool,
-        /// Restrict linting to only a specific set of rules.
+        /// Leave out a specific set of rules.
         /// If omitted, `harper-cli` will run every rule.
         #[arg(long, delimiter = ",")]
         ignore: Option<Vec<String>>,

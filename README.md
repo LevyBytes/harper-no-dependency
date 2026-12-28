@@ -1,60 +1,106 @@
-<div id="header" align="center">
-    <img src="logo.svg" width="400px" />
-    <h1>Harper</h1>
-</div>
+# Harper No Dependency
 
-[![Harper Binaries](https://github.com/automattic/harper/actions/workflows/binaries.yml/badge.svg)](https://github.com/automattic/harper/actions/workflows/binaries.yml)
-[![Checks](https://github.com/automattic/harper/actions/workflows/just_checks.yml/badge.svg)](https://github.com/automattic/harper/actions/workflows/just_checks.yml)
-[![Crates.io](https://img.shields.io/crates/v/harper-ls)](https://crates.io/crates/harper-ls)
-![Downloads](https://img.shields.io/github/downloads/automattic/harper/total?label=Binary+Downloads)
+A fork of [Harper](https://github.com/Automattic/harper), the offline, privacy-first English grammar checker by Automattic, with zero dependencies. Everything it is built from is Rust code in this repository, so there are no outside packages to patch for CVEs.
 
-Harper is an English grammar checker designed to be _just right._
-I created it after years of dealing with the shortcomings of the competition.
+For what Harper is and how it started, see the [upstream README](https://github.com/Automattic/harper#readme).
 
-Grammarly was too expensive and too overbearing.
-Its suggestions lacked context, and were often just plain _wrong_.
-Not to mention: it's a privacy nightmare.
-Everything you write with Grammarly is sent to their servers.
-Their privacy policy claims they don't sell the data, but that doesn't mean they don't use it to train large language models and god knows what else.
-Not only that, but the round-trip-time of the network request makes revising your work all the more tedious.
+## Contents
 
-LanguageTool is great, if you have gigabytes of RAM to spare and are willing to download the ~16GB n-gram dataset.
-Besides the memory requirements, I found LanguageTool too slow: it would take several seconds to lint even a moderate-size document.
+| Part | Description |
+| --- | --- |
+| [harper-ls](docs/integrations/language-server.md) | Language server for [Visual Studio Code](docs/integrations/visual-studio-code.md), [Neovim](docs/integrations/neovim.md), [Helix](docs/integrations/helix.md), [Emacs](docs/integrations/emacs.md), [Sublime Text](docs/integrations/sublime-text.md) and [Zed](docs/integrations/zed.md) |
+| [harper-cli](harper-cli/README.md) | Checks text and files from the command line |
+| [harper-core](harper-core/README.md) | The grammar checker as a Rust library |
+| [Weir](docs/weir.md) | The language for writing your own rules |
 
-That's why I created Harper: it is the grammar checker that fits my needs.
-Not only does it take milliseconds to lint a document, take less than 1/50th of LanguageTool's memory footprint,
-but it is also completely private.
+It reads Markdown, HTML, LaTeX, Typst, AsciiDoc, Org Mode, Git commit messages and the comments in source code. The language server page has the [full list](docs/integrations/language-server.md#supported-languages).
 
-## Language Support
+Harper's browser extensions, its other plugins and `harper.js` are in the upstream repository.
 
-Harper currently only supports English, but the core is extensible to support other languages, so we welcome contributions that allow for other language support.
+## Installation
 
-## Performance Issues
+**Requirements:** [Rust](https://rustup.rs/) (latest stable) and [Git](https://git-scm.com/downloads). Rust also needs a linker: the Visual Studio C++ Build Tools on Windows, which its installer offers, or `gcc` or `clang` on Linux.
 
-We consider long lint times bugs.
-If you encounter any significant performance issues, please create an issue on the topic.
+```sh
+cargo install --locked --git https://github.com/LevyBytes/harper-no-dependency harper-ls harper-cli
+```
 
-If you find a fix to any performance issue, we would appreciate the contribution.
-Just please make sure to read [our contribution guidelines first.](https://writewithharper.com/docs/contributors/introduction)
+This builds both programs and puts them in `~/.cargo/bin`.
 
-## Links
+## Usage
 
-- [Frequently Asked Questions](https://writewithharper.com/#faqs)
-- [`harper-ls` Documentation](https://writewithharper.com/docs/integrations/language-server)
-- Supported Editors' Documentation
-  - [Visual Studio Code](https://writewithharper.com/docs/integrations/visual-studio-code)
-  - [Neovim](https://writewithharper.com/docs/integrations/neovim)
-  - [Helix](https://writewithharper.com/docs/integrations/helix)
-  - [Emacs](https://writewithharper.com/docs/integrations/emacs)
-  - [Zed](https://writewithharper.com/docs/integrations/zed)
-- [Official Discord Server](https://discord.com/invite/JBqcAaKrzQ)
+Check a file, the files in a folder or a sentence:
 
-## Huge Thanks
+```sh
+harper-cli lint README.md
+```
 
-This project would not be possible without the hard work from those who [contribute](https://writewithharper.com/docs/contributors/introduction).
+```sh
+harper-cli lint docs
+```
 
-<a href="https://github.com/automattic/harper/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=automattic/harper" />
-</a>
+```sh
+harper-cli lint --dialect British "The color of an test"
+```
 
-Harper's logo was designed by [Lukas Werner](https://lukaswerner.com/).
+List every rule with its description:
+
+```sh
+harper-cli config
+```
+
+To check as you type, connect `harper-ls` to your editor with the pages linked under Contents.
+
+## Differences from Upstream
+
+### Zero Dependencies
+
+`Cargo.lock` lists only the packages of this repository, and the [Checks](.github/workflows/checks.yml) workflow fails if one from outside is added. A build downloads no packages and compiles no C code. These crates do the work instead:
+
+| Crate | Provides |
+| --- | --- |
+| `harper-json` | Reading and writing JSON |
+| `harper-deflate` | DEFLATE, gzip and CRC-32 |
+| `harper-markdown` | CommonMark and GitHub Flavored Markdown |
+| `harper-scanner` | The cursor that the readers of source code and documents are built on |
+| `harper-args` | Command line arguments and help |
+| `harper-collections` | Hash tables, ordered maps, short vectors, a cache and iterator methods |
+| `harper-parallel` | Work on several threads |
+| `harper-derive`, `harper-paste` | Macros |
+| `harper-error` | Errors with their causes |
+| `harper-os` | Folders for settings and data, and opening links |
+| `harper-bench`, `harper-tempdir` | Benchmarks and temporary folders for tests |
+
+### Security
+
+- Links in a document open only if they are `http` or `https`, and without a command shell.
+- Weirpacks, the ZIP archives that hold rules, are checked before they are unpacked and have a size limit.
+- A Weir rule that is cut short, nested too deeply or too costly to match gives an error.
+
+### Windows
+
+- The dictionary and the ignored lints of a single file are saved in the folders you set.
+- Documents on network shares and in WSL work like local ones.
+- Paths in the settings can start with `~\`.
+
+### Documents and Source Code
+
+- Comments are found in source files that do not parse, such as C and C++ headers full of macros.
+- Haddock comments in Haskell are checked.
+- In HTML, text such as `AT&T` is read as one piece.
+- In AsciiDoc, code, anchors and macros are left out.
+- In commit messages, `fixup!`, `squash!` and `amend!` are left out, and a line such as `Note: ...` is checked unless it is one of the trailers at the end.
+
+### Command Line
+
+- `harper-cli lint` reads HTML files, and knows the words in a Weirpack's dictionary and those that `harper-ls` saved for a file.
+- All lints of a text are in one report, in the order of the text.
+- When a Weirpack is refused, the text is still checked with the others.
+
+## Contributing
+
+Pull requests are accepted from approved contributors. Open an issue that describes the proposed change; the maintainer reviews the issue and the GitHub account before approval. See [CONTRIBUTING](.github/CONTRIBUTING.md). This is to deal with the unsolicited advertisements and bot spam that now permeate the GitHub community.
+
+## License
+
+Licensed under **Apache-2.0**; see [LICENSE](LICENSE). Harper is by [Automattic](https://automattic.com/) and [its contributors](https://github.com/Automattic/harper/graphs/contributors). The sources of the data that orders spelling suggestions are in its [NOTICE](harper-context-ranker/data/NOTICE).

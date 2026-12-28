@@ -1,47 +1,26 @@
----
-title: Harper's Architecture
-description: Explore the Harper architecture and find the components that parse text, check grammar, and support integrations.
----
+# Architecture
 
-# Harper's Architecture
+Harper finds grammatical and spelling errors in English text and suggests corrections. An error with its corrections is called a lint.
 
-This document seeks to solve one simple problem:
+## The Way of a Text
 
-> "Roughly, it takes 2x more time to write a patch if you are unfamiliar with the project, but it takes 10x more time to figure out **where** you should change the code." - [Alex Kladov](https://matklad.github.io/2021/02/06/ARCHITECTURE.md.html)
+1. A [`Parser`](../../harper-core/src/parsers/mod.rs) turns the text into tokens. The parsers for other formats, such as [Markdown](../../harper-core/src/parsers/markdown.rs), first find the English in a file.
+2. A [`Document`](../../harper-core/src/document.rs) holds the tokens and what the dictionary knows about each word. [`TokenStringExt`](../../harper-core/src/token_string_ext.rs) has the methods to query them.
+3. Each [`Linter`](../../harper-core/src/linting/mod.rs) looks for one kind of error in the document and returns its lints. A [`LintGroup`](../../harper-core/src/linting/lint_group/mod.rs) holds all of them with their settings.
 
-This document is meant to serve as a kind of table of contents for the Harper project.
-Hopefully, we can reduce that 10x down to something a little more reasonable.
+## Crates
 
-## What does Harper do?
+| Crate | Holds |
+| --- | --- |
+| `harper-core` | The grammar checker: tokens, dictionary, rules and the Weir language |
+| `harper-ls` | The [language server](../integrations/language-server.md) |
+| `harper-cli` | The command line program |
+| `harper-comments` | The comments and names in source code |
+| `harper-asciidoc`, `harper-git-commit`, `harper-html`, `harper-ink`, `harper-jjdescription`, `harper-literate-haskell`, `harper-python`, `harper-tex`, `harper-typst` | A parser for each format |
+| `harper-dictionary-wordlist` | Dictionaries made from word lists |
+| `harper-pos-utils`, `harper-brill` | [Part-of-speech tagging](brill.md) and noun phrases, with their trained models |
+| `harper-context-ranker`, `harper-thesaurus` | The order of spelling suggestions, and synonyms |
+| `harper-stats` | [Local statistics](local-stats.md) |
+| `fuzz` | A program that looks for texts that make a parser fail |
 
-Harper tries to do one thing well: find grammatical and spelling errors in English text.
-If possible, provide suggestions to correct those errors.
-An error and its possible corrections together form what we call a lint.
-
-In this vein, Harper serves the role of a [Linter](<https://en.wikipedia.org/wiki/Lint_(software)>) for English.
-
-## `harper-core`
-
-`harper-core` is where all the magic happens.
-It contains the code needed to tokenize, parse, analyze and lint English text.
-
-At a high level, there are just a couple types you need to worry about.
-
-- [Document](https://docs.rs/harper-core/latest/harper_core/struct.Document.html): A representation of an English document. Implements [`TokenStringExt`](https://docs.rs/harper-core/latest/harper_core/trait.TokenStringExt.html) to make it easier to query.
-- [Parser](https://docs.rs/harper-core/latest/harper_core/parsers/trait.Parser.html): A trait that describes an object that consumes text and emits tokens. The name is somewhat of a misnomer since it is supposed to only lex English (and emit [Tokens](https://docs.rs/harper-core/latest/harper_core/struct.Token.html)), not parse it. It is called a parser since most types that implement this trait parse _other_ languages (JavaScript) to extract the English text.
-  - The [Markdown parser](https://docs.rs/harper-core/latest/harper_core/parsers/struct.Markdown.html) is a great example.
-- [Linter](https://docs.rs/harper-core/latest/harper_core/linting/trait.Linter.html): A trait that, provided a document, will produce zero or more [Lints](https://docs.rs/harper-core/latest/harper_core/linting/struct.Lint.html#). This is usually done using direct queries on the document or by implementing a [`PatternLinter`](https://docs.rs/harper-core/latest/harper_core/linting/trait.PatternLinter.html).
-
-If you want to add a linter to Harper, create a new file under the `linters` module in `harper-core` and create a public struct that implements the `Linter` trait.
-There are a couple places in other parts of the codebase you'll need to update before it will show up in editors and have persistent settings, but that's a problem for after you've opened your pull request.
-
-## `harper-ls`
-
-`harper-ls` is a language server that wraps around `harper-core`.
-In essence, it enables text editors and IDEs to access the capabilities of Harper over a network or via standard input/output.
-
-If you aren't familiar with what a language server does, I would suggest reading [this](https://tamerlan.dev/an-introduction-to-the-language-server-protocol/) or the [official language server protocol documentation](https://microsoft.github.io/language-server-protocol/).
-
-When Harper is used through Neovim, Visual Studio Code, Helix, Emacs or Sublime Text, `harper-ls` is the interface.
-
-You can read more about it [here](../integrations/language-server.md).
+The crates that take the place of outside packages are listed in the [README](../../README.md#zero-dependencies).
