@@ -153,11 +153,39 @@ fn a_slash_divides_or_starts_a_regular_expression() {
         "x = ",
         "x++;",
         "return ",
+        "if /* a */ (b) ",
+        "{} // a\n",
+        "{ {} }\n",
+        "() => {}\n",
+        "try {} finally {}\n",
+        "if (a) {} else {}\n",
+        "a: {}\n",
+        "{ a: {} }\n",
+        "class A { b() {} }\n",
+        "b ? c : d; a: {}\n",
+        "f(function () {}, {}, `${{}}`, a?.b, a ?? b); a: {}\n",
+        "`${() => {}}`;",
+        "f({ a: (b }); {}\n",
+        "f(...a, ...typeof ",
+        "for (const a of ",
+        "for (;;) {}\n",
+        "for (a;; {}) {}\n",
     ] {
         for id in ["javascript", "javascriptreact", "typescript"] {
             let source = format!("{start}/[//]b/.test(c); // d");
-            assert_eq!(found(id, &source).0, ["// d"], "{source}");
+            let comments = found(id, &source).0;
+            assert_eq!(comments.last().unwrap(), "// d", "{source}");
+            assert!(!comments.iter().any(|text| text.contains(']')), "{source}");
         }
+    }
+    // The cases of a `switch` have their own blocks.
+    for label in ["case a", "default", "case a ? b : c", "case a?b:c"] {
+        let source = format!("switch (a) {{ {label}: {{}}\n/[//]b/.test(c); // d\n}}");
+        assert_eq!(found("typescript", &source).0, ["// d"], "{source}");
+    }
+    for start in ["a!", "f(a)!", "type", "a as const", "a?.[b]!"] {
+        let source = format!("b = {start} / c!; // d / e");
+        assert_eq!(found("typescript", &source).0, ["// d / e"], "{source}");
     }
     for start in [
         "f(a)",
@@ -168,11 +196,34 @@ fn a_slash_divides_or_starts_a_regular_expression() {
         "a--",
         "$while(b)",
         "if (a) (b)",
+        "a = {}",
+        "a = { b: {} }",
+        "a = [{}]",
+        "a = b ? {} : {}",
+        "a = b?{}:{}",
+        "a = b?.5:{}",
+        "a = (b, {})",
+        "return {}",
+        "return /* a */ {}",
+        "a = /* b */ {}",
+        "a.default",
+        "a?.return",
+        "a.of",
+        "of",
+        "for (a; {}",
+        "for (a; b; {}",
+        "undefined",
+        "a = { b() {}, c: {} }",
+        "a = { b: () => {}, c: {} }",
     ] {
         let source = format!("{start} / 2; // c / d");
-        assert_eq!(found("javascript", &source).0, ["// c / d"], "{source}");
+        let comments = found("javascript", &source).0;
+        assert_eq!(comments.last().unwrap(), "// c / d", "{source}");
     }
+    let source = "a = `${{} / 2 / b}`; // c";
+    assert_eq!(found("javascript", source).0, ["// c"]);
     assert_eq!(found("groovy", "a++ / 2 // c / d").0, ["// c / d"]);
+    assert_eq!(found("groovy", "a.class / 2 // c / d").0, ["// c / d"]);
 }
 
 #[test]
@@ -189,16 +240,42 @@ fn a_shell_can_end_a_text_with_any_word() {
         ("<<EOF;", "EOF"),
         ("$((1 + 2)) <<EOF", "EOF"),
         ("a[1] <<EOF", "EOF"),
+        ("'a[b' <<EOF", "EOF"),
+        ("\"((\" <<EOF", "EOF"),
+        ("a[b <<EOF", "EOF"),
+        ("a['b]' <<EOF", "EOF"),
+        ("\\( \\[ <<EOF", "EOF"),
+        ("; ((a); b) <<EOF", "EOF"),
+        ("${a[\"b]\"]} <<EOF", "EOF"),
     ] {
         let source = format!("cat {start} # a\n# no\n{end}\n# b");
         assert_eq!(found("shellscript", &source).0, ["# a", "# b"], "{source}");
     }
+    for start in [
+        "echo 'a[b'",
+        "echo '(('",
+        "echo a[b",
+        "echo # ((",
+        "cat <<A\n((\nA",
+        "f() { ((a++)); }",
+        "a[1 << 2]=3",
+    ] {
+        let source = format!("{start}\ncat <<EOF\n# no\nEOF\n# b");
+        let comments = found("shellscript", &source).0;
+        assert_eq!(comments.last().unwrap(), "# b", "{source}");
+        assert!(!comments.contains(&"# no".to_owned()), "{source}");
+    }
+    // A command in arithmetic can have a text, and one in a string arithmetic.
+    let source = "a=$(( $(cat <<EOF\n# no\nEOF\n) << 2 )) # a\n\"$((1 << 2))\" # b\n2\n";
+    assert_eq!(found("shellscript", source).0, ["# a", "# b"]);
     for source in [
         "((a = 1 << 2)) # a\n# b\n2\n",
         "a=$(((1 + 2) << 3)) # a\n# b\n3\n",
         "a=$((1 +\n (2) << 3)) # a\n# b\n3\n",
         "a[1 << 2]=3 # a\n# b\n2\n",
         "a=$[1 << 2] # a\n# b\n2\n",
+        "a[b[1] << 2]=3 # a\n# b\n2\n",
+        "((a[1] << 2)) # a\n# b\n2\n",
         "a << # a\n# b\n",
     ] {
         assert_eq!(found("shellscript", source).0, ["# a", "# b"], "{source}");
@@ -229,8 +306,16 @@ fn long_ends_that_are_missing_take_no_time() {
         ),
         ("shellscript", marks("<<a ", count)),
         ("shellscript", marks("(", count) + &marks("<<1 ", count)),
+        ("shellscript", marks("a[", count)),
+        (
+            "shellscript",
+            marks("a[b]", count) + "\n" + &marks("a[\"b\"", count),
+        ),
         ("javascript", marks("if (", count) + &marks(") /", count)),
         ("javascript", marks("} /a\n", count)),
+        ("javascript", marks("{", count) + &marks(")", count)),
+        ("javascript", marks("a ? (", count) + &marks("]:{", count)),
+        ("javascript", marks("/**/ ", count) + &marks("{ (", count)),
     ] {
         found(id, &source);
     }
@@ -257,7 +342,7 @@ fn hostile_code_is_read_in_a_short_time() {
         "<a b={", "</a", "{", "(", "\\", "\"\\\"", "#", "r#", "r#\"", "R\"(", "$/", "''", "''${",
         "<<A\n", "<<A ", "<<<A\n", "%w[", "~r/", "[a|", "[[", "[=[", "--[", "\n", "\\\n",
         "// \\\n", "?>", "<?", "-", "\"\"\"", "'''", "@\"", "$\"{", "=begin\n", "a", "1", "1.",
-        "é", "/[",
+        "é", "/[", "a[", "a[\"$(", "((", "?", ":{", "? {", "!", "{}/",
     ];
     for id in LANGUAGES {
         for part in parts {

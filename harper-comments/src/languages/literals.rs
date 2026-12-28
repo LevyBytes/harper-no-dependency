@@ -2,7 +2,7 @@
 //!
 //! Each function gets the next character. It returns whether it has read something.
 
-use super::{HereDocument, Quote, Reader, is_in_name};
+use super::{HereDocument, Inside, Quote, Reader, is_in_name};
 
 /// A string in which a backslash takes the meaning from the next character.
 pub(super) const fn escaped(open: &'static str, close: &'static str) -> Quote {
@@ -402,6 +402,27 @@ pub(super) fn shell(reader: &mut Reader, c: char) -> bool {
             }
             reader.scanner.skip(1);
         }
+        '(' => {
+            let is_arithmetic = match reader.scanner.previous() {
+                Some('(') => true,
+                Some('$') => false,
+                _ => is_in_arithmetic(reader),
+            };
+            let inside = if is_arithmetic {
+                Inside::Arithmetic
+            } else {
+                Inside::Value
+            };
+            reader.open.push((c, inside));
+            return false;
+        }
+        '[' if reader
+            .scanner
+            .previous()
+            .is_some_and(|c| is_in_name(c) || c == '$') =>
+        {
+            index(reader);
+        }
         '<' if reader.scanner.eat("<<<") => {}
         '<' if reader.scanner.is_at("<<") && !is_in_arithmetic(reader) => {
             reader.scanner.skip(2);
@@ -449,30 +470,39 @@ fn shell_word(reader: &mut Reader) -> Option<Vec<char>> {
     word
 }
 
-/// Whether the cursor is in arithmetic, such as in `$((1 << 2))` or `a[1 << 2]`, so that `<<` moves
-/// bits.
+/// Whether the cursor is in arithmetic, such as in `$((1 << 2))`, so that `<<` moves bits.
 fn is_in_arithmetic(reader: &Reader) -> bool {
-    let before = &reader.scanner.source()[..reader.scanner.at()];
-    // How many brackets have their end before the cursor, and the last one that has not.
-    let (mut round, mut square) = (0, 0);
-    let mut open = None;
-    for (i, c) in before.iter().enumerate().rev().take(500) {
+    matches!(reader.open.last(), Some((_, Inside::Arithmetic)))
+}
+
+/// Read a place in an array, such as `[1 << 2]`. Where its end is not in this line, only go past the
+/// start.
+fn index(reader: &mut Reader) {
+    let start = reader.scanner.at();
+    reader.scanner.skip(1);
+    if reader.is_unclosed("[", start) {
+        return;
+    }
+
+    let comments = reader.found.comments.len();
+    let mut depth = 1;
+    while let Some(c) = reader.scanner.peek().filter(|c| *c != '\n') {
+        if reader.any_string() {
+            continue;
+        }
+        reader.scanner.skip(if c == '\\' { 2 } else { 1 });
         match c {
-            ')' => round += 1,
-            '(' if round > 0 => round -= 1,
-            '(' if open == Some(i + 1) => return true,
-            '(' => open = Some(i),
-            ']' => square += 1,
-            '[' if square > 0 => square -= 1,
-            '[' if open.is_none() => {
-                return before[..i]
-                    .last()
-                    .is_some_and(|c| is_in_name(*c) || *c == '$');
-            }
+            '[' => depth += 1,
+            ']' => depth -= 1,
             _ => {}
         }
+        if depth == 0 {
+            return;
+        }
     }
-    false
+    reader.set_unclosed("[");
+    reader.found.comments.truncate(comments);
+    reader.scanner.go_to(start + 1);
 }
 
 /// Read the start of a text that comes after this line, such as `<<-"END"`.

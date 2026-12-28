@@ -1,9 +1,31 @@
 //! Regular expressions, and the elements of JSX.
 
+use std::ops::Range;
+
 use super::literals::{doubled_sign, escaped};
-use super::{Quote, Reader, is_in_name};
+use super::{Inside, Quote, Reader, is_in_name};
 
 const TEMPLATE: Quote = escaped("`", "`").lines().code("${", '}');
+
+/// The words with a value after them, so that a slash does not divide.
+const BEFORE_VALUES: &[&str] = &[
+    "await",
+    "case",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "extends",
+    "in",
+    "instanceof",
+    "new",
+    "of",
+    "return",
+    "throw",
+    "typeof",
+    "void",
+    "yield",
+];
 
 pub(super) fn javascript(reader: &mut Reader, c: char) -> bool {
     match c {
@@ -11,19 +33,44 @@ pub(super) fn javascript(reader: &mut Reader, c: char) -> bool {
         '#' if reader.scanner.is_at_start() && reader.scanner.is_at("#!") => {
             reader.scanner.eat_line()
         }
-        // After a block, another statement starts.
-        '/' if !reader.is_after_value || is_after_block(before(reader)) => {
-            return regular_expression(reader);
+        '/' if !reader.is_after_value => return regular_expression(reader),
+        '(' | '[' | '{' => {
+            let is_statement = c == '(' && is_head(reader) || c == '{' && is_block(reader);
+            let inside = if is_statement {
+                Inside::Statement
+            } else {
+                Inside::Value
+            };
+            reader.open.push((c, inside));
+            return false;
         }
-        '(' => {
-            let is_head = is_after_head(before(reader));
-            reader.heads.push(is_head);
-            reader.is_after_value = false;
+        '?' => return question_mark(reader),
+        ':' => {
+            let is_choice = matches!(reader.open.last(), Some(('?', _)));
+            if is_choice {
+                reader.open.pop();
+            }
+            reader.is_after_label = !is_choice && is_in_block(reader);
+            return false;
+        }
+        // The mark of TypeScript for a value that is there, such as in `a! / 2`.
+        '!' if reader.is_after_value
+            && reader.scanner.peek_after(1) != Some('=')
+            && !reader.scanner.previous().is_some_and(char::is_whitespace) =>
+        {
             reader.scanner.skip(1);
         }
-        ')' => {
-            reader.is_after_value = !reader.heads.pop().unwrap_or(false);
-            reader.scanner.skip(1);
+        _ if is_in_name(c) || c == '$' => {
+            let (start, was_after_value) = (reader.scanner.at(), reader.is_after_value);
+            if !reader.name(c) {
+                return false;
+            }
+            // Many keywords can be names too, such as `of` where no value is before it.
+            if !reader.is_after_value {
+                let word = reader.scanner.since(start);
+                reader.is_after_value =
+                    !is_any(word, BEFORE_VALUES) || is_any(word, &["of"]) && !was_after_value;
+            }
         }
         // The end of an HTML comment, which hides the rest of its line.
         '-' if reader.scanner.is_first_in_line() && reader.scanner.is_at("-->") => {
@@ -36,43 +83,87 @@ pub(super) fn javascript(reader: &mut Reader, c: char) -> bool {
     true
 }
 
-/// The code before the cursor.
-fn before<'a>(reader: &Reader<'a>) -> &'a [char] {
-    &reader.scanner.source()[..reader.scanner.at()]
-}
-
-/// Divide code into its last word, which is empty after anything else, and what is before it.
-fn last_word(code: &[char]) -> (&[char], &[char]) {
-    let end = code
+fn is_any(word: &[char], words: &[&str]) -> bool {
+    words
         .iter()
-        .rposition(|c| !c.is_whitespace())
-        .map_or(0, |i| i + 1);
-    let code = &code[..end];
-    let start = code
-        .iter()
-        .rposition(|c| !is_in_name(*c) && *c != '$')
-        .map_or(0, |i| i + 1);
-    code.split_at(start)
+        .any(|other| other.chars().eq(word.iter().copied()))
 }
 
-fn is_after_block(code: &[char]) -> bool {
-    let (code, word) = last_word(code);
-    word.is_empty() && code.last() == Some(&'}')
-}
-
-/// Whether a bracket after this code is one such as in `if (a) b`, which has a statement after it.
-fn is_after_head(code: &[char]) -> bool {
-    let is_any = |word: &[char], words: &[&str]| {
-        words
-            .iter()
-            .any(|other| other.chars().eq(word.iter().copied()))
+/// The place of the last word before another place, or of the last character that is in no word.
+/// Whitespace and comments do not count.
+fn last_token(reader: &Reader, mut end: usize) -> Range<usize> {
+    let (source, comments) = (reader.scanner.source(), &reader.found.comments);
+    let after_last = |end: usize, fits: fn(char) -> bool| {
+        let last = source[..end].iter().rposition(|c| fits(*c));
+        last.map_or(0, |i| i + 1)
     };
-    let (mut code, mut word) = last_word(code);
-    if is_any(word, &["await"]) {
-        (code, word) = last_word(code);
-        return is_any(word, &["for"]) && code.last() != Some(&'.');
+    loop {
+        end = after_last(end, |c| !c.is_whitespace());
+        let count = comments.partition_point(|comment| comment.start < end);
+        match comments[..count].last() {
+            Some(comment) if comment.end >= end => end = comment.start,
+            _ => break,
+        }
     }
-    is_any(word, &["if", "while", "for", "with"]) && code.last() != Some(&'.')
+    let start = after_last(end, |c| !is_in_name(c) && c != '$');
+    start.min(end.saturating_sub(1))..end
+}
+
+/// Whether the round bracket at the cursor is one such as in `if (a) b`.
+fn is_head(reader: &Reader) -> bool {
+    let source = reader.scanner.source();
+    let mut place = last_token(reader, reader.scanner.at());
+    let mut words: &[&str] = &["if", "while", "for", "with"];
+    if is_any(&source[place.clone()], &["await"]) {
+        place = last_token(reader, place.start);
+        words = &["for"];
+    }
+    is_any(&source[place.clone()], words) && !reader.is_member(place.start)
+}
+
+/// Whether the curly bracket at the cursor starts a block or a body, and not an object.
+fn is_block(reader: &Reader) -> bool {
+    match &reader.scanner.source()[last_token(reader, reader.scanner.at())] {
+        // Such as in `f() {` and `class A {`.
+        _ if reader.is_after_value => true,
+        // A semicolon can also be in `for (a; b; c)`.
+        ['{' | ';'] => is_in_block(reader),
+        [':'] => reader.is_after_label,
+        // The last one is the end of `=>`, or of a type.
+        [] | ['}' | ')' | '>'] => true,
+        word => is_any(word, &["else", "do", "void"]),
+    }
+}
+
+/// Whether the cursor is between the statements of a block or of the file.
+fn is_in_block(reader: &Reader) -> bool {
+    match reader.open.last() {
+        Some(last) => *last == ('{', Inside::Statement),
+        None => reader.depth == 0,
+    }
+}
+
+/// Read `??`, or remember the start of a choice such as `a ? b : c`.
+fn question_mark(reader: &mut Reader) -> bool {
+    let next = reader.scanner.peek_after(1);
+    if next == Some('?') {
+        reader.scanner.skip(2);
+        reader.is_after_value = false;
+        return true;
+    }
+    let is_choice = match next {
+        Some('.') => reader
+            .scanner
+            .peek_after(2)
+            .is_some_and(|c| c.is_ascii_digit()),
+        // Something that can be missing, such as in `a?: b`.
+        Some(':' | ',' | ';' | ')' | ']' | '=') => false,
+        _ => true,
+    };
+    if is_choice {
+        reader.open.push(('?', Inside::Value));
+    }
+    false
 }
 
 pub(super) fn with_jsx(reader: &mut Reader, c: char) -> bool {

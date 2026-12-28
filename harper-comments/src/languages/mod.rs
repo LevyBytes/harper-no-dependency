@@ -65,6 +65,16 @@ struct HereDocument {
     has_code_after: bool,
 }
 
+/// What is in a pair of brackets, where that matters for the text in it or after it.
+#[derive(Clone, Copy, PartialEq)]
+enum Inside {
+    Value,
+    /// A block, or something such as `(a)` in `if (a) b`: a statement can come after it.
+    Statement,
+    /// Numbers, such as in `$((1 << 2))`.
+    Arithmetic,
+}
+
 struct Reader<'a> {
     scanner: Scanner<'a>,
     language: &'static Language,
@@ -72,9 +82,11 @@ struct Reader<'a> {
     depth: usize,
     /// Whether a value is before the cursor, so that a slash is a division.
     is_after_value: bool,
-    /// For every round bracket of JavaScript that is open, whether it belongs to a statement such as
-    /// `if (a) b`.
-    heads: Vec<bool>,
+    /// The brackets that are open, in the languages that need them. The question mark of `a ? b : c`
+    /// is one until its colon.
+    open: Vec<(char, Inside)>,
+    /// Whether the last colon was after a label such as `case a:`.
+    is_after_label: bool,
     here_documents: VecDeque<HereDocument>,
     /// Quotes that do not end, and the place up to which that is known.
     unclosed: Vec<(&'static str, usize)>,
@@ -92,7 +104,8 @@ impl Language {
             found: Found::default(),
             depth: 0,
             is_after_value: false,
-            heads: Vec::new(),
+            open: Vec::new(),
+            is_after_label: false,
             here_documents: VecDeque::new(),
             unclosed: Vec::new(),
             not_elements: BTreeSet::new(),
@@ -111,6 +124,7 @@ impl Reader<'_> {
             _ => '(',
         };
         let mut brackets = 0;
+        let outer = std::mem::take(&mut self.open);
 
         while let Some(c) = self.scanner.peek() {
             if (self.language.special)(self, c)
@@ -129,16 +143,37 @@ impl Reader<'_> {
             self.scanner.skip(1);
             if closing == Some(c) {
                 if brackets == 0 {
-                    return;
+                    break;
                 }
                 brackets -= 1;
             } else if closing.is_some() && c == opening {
                 brackets += 1;
             }
             if !c.is_whitespace() {
-                self.is_after_value = matches!(c, ')' | ']' | '}');
+                self.is_after_value = matches!(c, ')' | ']' | '}') && self.close(c);
             }
         }
+        self.open = outer;
+    }
+
+    /// Leave the brackets that this one closes. Returns whether a value ends here.
+    fn close(&mut self, bracket: char) -> bool {
+        let opening = match bracket {
+            ')' => '(',
+            ']' => '[',
+            _ => '{',
+        };
+        while let Some((open, inside)) = self.open.pop() {
+            if open == opening {
+                return inside != Inside::Statement;
+            }
+            // Only a curly bracket closes a block in which others were forgotten.
+            if open == '{' {
+                self.open.push((open, inside));
+                break;
+            }
+        }
+        true
     }
 
     fn comment(&mut self) -> bool {
@@ -254,9 +289,16 @@ impl Reader<'_> {
         self.scanner
             .eat_while(|c| is_in_name(c) || marks.contains(c));
         let name = self.scanner.since(start);
-        self.is_after_value =
-            self.add_name(self.scanner.range(start)) || *name == ['t', 'h', 'i', 's'];
+        self.is_after_value = self.add_name(self.scanner.range(start))
+            || *name == ['t', 'h', 'i', 's']
+            || self.is_member(start);
         true
+    }
+
+    /// Whether the word at a place is the name of a member, such as in `a.b`, and not in `...b`.
+    fn is_member(&self, start: usize) -> bool {
+        let before = &self.scanner.source()[..start];
+        before.ends_with(&['.']) && !before.ends_with(&['.', '.'])
     }
 
     /// Add a name, unless it is a keyword.
