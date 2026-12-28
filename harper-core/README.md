@@ -9,8 +9,6 @@ We are also happy to chat with you on [Discord](https://discord.com/invite/JBqcA
 
 [The documentation for `harper-core` is available online.](https://docs.rs/harper-core/latest/harper_core/)
 
-If you would prefer to run Harper from inside a JavaScript runtime, [we have a package for that as well.](https://www.npmjs.com/package/harper.js)
-
 ## Example
 
 Here's what a full end-to-end linting pipeline could look like using `harper-core`.

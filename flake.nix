@@ -25,11 +25,7 @@
               parallel
               rustup
               gcc
-              pnpm
               nodejs
-              wasm-pack
-              zip
-              wasm-bindgen-cli_0_2_100
             ];
 
             shellHook = ''

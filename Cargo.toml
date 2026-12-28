@@ -1,7 +1,7 @@
 [workspace]
-members = ["harper-cli", "harper-core", "harper-context-ranker", "harper-ls", "harper-comments", "harper-wasm", "harper-tree-sitter", "harper-html", "harper-literate-haskell", "harper-typst", "harper-stats", "harper-pos-utils", "harper-brill", "harper-ink", "harper-python", "harper-jjdescription", "harper-thesaurus", "harper-asciidoc", "fuzz", "harper-tex", "harper-git-commit/", "harper-deflate", "harper-json", "harper-tempdir", "harper-markdown", "harper-paste", "harper-bench", "harper-os", "harper-collections", "harper-error"]
+members = ["harper-cli", "harper-core", "harper-context-ranker", "harper-ls", "harper-comments", "harper-tree-sitter", "harper-html", "harper-literate-haskell", "harper-typst", "harper-stats", "harper-pos-utils", "harper-brill", "harper-ink", "harper-python", "harper-jjdescription", "harper-thesaurus", "harper-asciidoc", "fuzz", "harper-tex", "harper-git-commit/", "harper-deflate", "harper-json", "harper-tempdir", "harper-markdown", "harper-paste", "harper-bench", "harper-os", "harper-collections", "harper-error"]
 resolver = "2"
-exclude = ["harper-desktop/src-tauri", "third_party/tree-sitter", "third_party/typst-timing"]
+exclude = ["third_party/tree-sitter", "third_party/typst-timing"]
 
 [profile.test]
 opt-level = 1
@@ -13,9 +13,6 @@ opt-level = 3
 opt-level = 3
 panic = "abort"
 lto = "fat"
-# Stripping binaries triggers a bug in `wasm-opt`.
-# Disable it for now.
-# strip = true
 
 # Release profile with debug info.
 # Useful for debugging and profiling.

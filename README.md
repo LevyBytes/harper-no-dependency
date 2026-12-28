@@ -6,9 +6,7 @@
 [![Harper Binaries](https://github.com/automattic/harper/actions/workflows/binaries.yml/badge.svg)](https://github.com/automattic/harper/actions/workflows/binaries.yml)
 [![Checks](https://github.com/automattic/harper/actions/workflows/just_checks.yml/badge.svg)](https://github.com/automattic/harper/actions/workflows/just_checks.yml)
 [![Crates.io](https://img.shields.io/crates/v/harper-ls)](https://crates.io/crates/harper-ls)
-![NPM Version](https://img.shields.io/npm/v/harper.js)
 ![Downloads](https://img.shields.io/github/downloads/automattic/harper/total?label=Binary+Downloads)
-![Obsidian Plugin Downloads](https://img.shields.io/github/downloads/automattic/harper-obsidian-plugin/total?label=Obsidian+Plugin+Downloads)
 
 Harper is an English grammar checker designed to be _just right._
 I created it after years of dealing with the shortcomings of the competition.
@@ -27,8 +25,6 @@ That's why I created Harper: it is the grammar checker that fits my needs.
 Not only does it take milliseconds to lint a document, take less than 1/50th of LanguageTool's memory footprint,
 but it is also completely private.
 
-Harper is even small enough to load via [WebAssembly.](https://writewithharper.com)
-
 ## Language Support
 
 Harper currently only supports English, but the core is extensible to support other languages, so we welcome contributions that allow for other language support.
@@ -44,7 +40,6 @@ Just please make sure to read [our contribution guidelines first.](https://write
 ## Links
 
 - [Frequently Asked Questions](https://writewithharper.com/#faqs)
-- [Obsidian Documentation](https://writewithharper.com/docs/integrations/obsidian)
 - [`harper-ls` Documentation](https://writewithharper.com/docs/integrations/language-server)
 - Supported Editors' Documentation
   - [Visual Studio Code](https://writewithharper.com/docs/integrations/visual-studio-code)
@@ -52,7 +47,6 @@ Just please make sure to read [our contribution guidelines first.](https://write
   - [Helix](https://writewithharper.com/docs/integrations/helix)
   - [Emacs](https://writewithharper.com/docs/integrations/emacs)
   - [Zed](https://writewithharper.com/docs/integrations/zed)
-- [`harper.js` Documentation](https://writewithharper.com/docs/harperjs/introduction)
 - [Official Discord Server](https://discord.com/invite/JBqcAaKrzQ)
 
 ## Huge Thanks

@@ -1,3 +1,5 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use harper_core::{
     Document, FatStringToken,
     linting::{FlatConfig, Lint, LintKind},
@@ -19,27 +21,15 @@ impl Record {
     pub fn now(kind: RecordKind) -> Self {
         Self {
             kind,
-            when: unix_seconds(),
+            when: unix_seconds_at(SystemTime::now()),
             uuid: Uuid::new_v4(),
         }
     }
 }
 
 /// Whole seconds since the Unix epoch, rounded down.
-fn unix_seconds() -> i64 {
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    {
-        (js_sys::Date::now() / 1000.0).floor() as i64
-    }
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    {
-        unix_seconds_at(std::time::SystemTime::now())
-    }
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn unix_seconds_at(time: std::time::SystemTime) -> i64 {
-    match time.duration_since(std::time::UNIX_EPOCH) {
+fn unix_seconds_at(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_secs() as i64,
         Err(before) => {
             let before = before.duration();
@@ -70,7 +60,7 @@ impl RecordKind {
     }
 }
 
-#[cfg(all(test, not(all(target_arch = "wasm32", target_os = "unknown"))))]
+#[cfg(test)]
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
