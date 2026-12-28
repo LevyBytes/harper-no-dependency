@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
@@ -16,7 +16,7 @@ use crate::log::{error, info, warn};
 use crate::lsp::jsonrpc::Result as JsonResult;
 use crate::lsp::types::{
     CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability, CodeActionResponse,
-    ConfigurationItem, Diagnostic, DidChangeConfigurationParams, DidChangeTextDocumentParams,
+    ConfigurationItem, DidChangeConfigurationParams, DidChangeTextDocumentParams,
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, ExecuteCommandOptions,
     ExecuteCommandParams, FileChangeType, FileSystemWatcher, GlobPattern, InitializeParams,
@@ -172,7 +172,7 @@ impl Backend {
     }
 
     fn save_stats(&self) -> Result<()> {
-        let (config, stats) = (self.config.read().unwrap(), self.stats.read().unwrap());
+        let (config, mut stats) = (self.config.read().unwrap(), self.stats.write().unwrap());
 
         if let Some(parent) = config.stats_path.parent() {
             fs::create_dir_all(parent)?;
@@ -187,6 +187,8 @@ impl Backend {
         );
         stats.write(&mut writer)?;
         writer.flush()?;
+        // The next time, only what is new is added to the file.
+        stats.records.clear();
 
         Ok(())
     }
@@ -426,31 +428,30 @@ impl Backend {
         Ok(doc_state.generate_code_actions(range, &code_action_config))
     }
 
-    fn generate_diagnostics(&self, uri: &Uri) -> Vec<Diagnostic> {
-        // Copy necessary configuration to avoid holding lock.
-        let diagnostic_severity = {
-            let config = self.config.read().unwrap();
-            config.diagnostic_severity
-        };
-
-        let mut doc_states = self.doc_state.lock().unwrap();
-        let Some(doc_state) = doc_states.get_mut(uri) else {
-            return Vec::new();
-        };
-
-        doc_state.generate_diagnostics(diagnostic_severity)
+    fn publish_diagnostics(&self, uri: &Uri) {
+        self.publish_diagnostics_if(uri, || true);
     }
 
-    fn publish_diagnostics(&self, uri: &Uri) {
-        let diagnostics = self.generate_diagnostics(uri);
+    /// Publish the diagnostics of a document if they are still wanted once it is free. The document
+    /// cannot be closed or changed in between, so what is published last is what it has now.
+    fn publish_diagnostics_if(&self, uri: &Uri, is_wanted: impl FnOnce() -> bool) {
+        // Copy necessary configuration to avoid holding lock.
+        let diagnostic_severity = self.config.read().unwrap().diagnostic_severity;
 
-        let result = PublishDiagnosticsParams {
+        let mut doc_states = self.doc_state.lock().unwrap();
+        if !is_wanted() {
+            return;
+        }
+        let diagnostics = doc_states
+            .get_mut(uri)
+            .map(|doc_state| doc_state.generate_diagnostics(diagnostic_severity))
+            .unwrap_or_default();
+
+        self.client.publish_diagnostics(PublishDiagnosticsParams {
             uri: uri.clone(),
             diagnostics,
             version: None,
-        };
-
-        self.client.publish_diagnostics(result);
+        });
     }
 
     /// The pending diagnostics are discarded and diagnostics are created
@@ -508,7 +509,9 @@ impl Backend {
         thread::spawn(move || {
             let waited = dropped.recv_timeout(Duration::from_millis(delay_ms));
             if waited == Err(RecvTimeoutError::Timeout) {
-                backend.publish_diagnostics(&task_uri);
+                // While this waited for the document, it can have been closed or changed.
+                let is_wanted = || dropped.try_recv() == Err(TryRecvError::Empty);
+                backend.publish_diagnostics_if(&task_uri, is_wanted);
             }
         });
     }
@@ -882,5 +885,38 @@ impl LanguageServer for Backend {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::thread;
+    use std::time::Duration;
+
+    use super::Backend;
+    use crate::config::Config;
+    use crate::lsp::Client;
+    use crate::lsp::types::Uri;
+
+    #[test]
+    fn a_closed_document_gets_no_late_diagnostics() {
+        let (out, messages) = channel();
+        let backend = Backend::new(Client::new(out), Config::default());
+        let uri: Uri = "untitled:Untitled-1".parse().unwrap();
+
+        // The time is over while another thread has the documents, and closes this one.
+        let documents = backend.doc_state.lock().unwrap();
+        backend.schedule_diagnostics(&uri, 0);
+        thread::sleep(Duration::from_millis(100));
+        backend.abort_pending_diagnostics(&uri);
+        drop(documents);
+
+        let next = messages.recv_timeout(Duration::from_millis(300));
+        assert_eq!(next, Err(RecvTimeoutError::Timeout));
+
+        // Without that, they are published.
+        backend.schedule_diagnostics(&uri, 0);
+        assert!(messages.recv_timeout(Duration::from_secs(5)).is_ok());
     }
 }

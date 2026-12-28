@@ -121,20 +121,10 @@ impl Dictionary for FstDictionary {
         let word = word.normalized();
         let word_lower = word.to_lower();
 
-        let Some(mut found) = self.index.search(&word, max_distance) else {
-            // The index does not cover this search, which words that people write do not need.
-            let found = self
-                .mutable_dict
-                .fuzzy_match(&word, max_distance, usize::MAX);
-            return closest(found, max_results);
-        };
+        let mut found = self.index.search(&word, max_distance);
         if word_lower != word {
             // A word can be found with both, and then the smaller distance counts.
-            found.extend(
-                self.index
-                    .search(&word_lower, max_distance)
-                    .unwrap_or_default(),
-            );
+            found.extend(self.index.search(&word_lower, max_distance));
             found.sort_unstable();
             found.dedup_by_key(|(number, _)| *number);
         }
@@ -275,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_index_does_not_cover_is_still_found() {
+    fn long_words_and_many_edits() {
         let long = "a".repeat(70);
         let (_, fst) = test_dictionaries(&["spelling", "bell", &long]);
 
@@ -285,6 +275,20 @@ mod tests {
         );
         assert_eq!(fuzzy_matches(&fst, &long, 3, 10), []);
         assert_eq!(fuzzy_matches(&fst, &long[1..], 3, 10), [(long, 1)]);
+
+        // Two characters that are swapped are one edit in a word of any length.
+        for length in [62, 63, 64, 70] {
+            let word = format!("{}bc", "a".repeat(length - 2));
+            let swapped = format!("{}cb", "a".repeat(length - 2));
+            let (_, fst) = test_dictionaries(&[&word]);
+            assert_eq!(fuzzy_matches(&fst, &swapped, 1, 10), [(word, 1)]);
+        }
+
+        // In lowercase, the first character becomes two.
+        let word = format!("i\u{307}{}b", "a".repeat(61));
+        let (_, fst) = test_dictionaries(&[&word]);
+        let written = format!("\u{130}{}", "a".repeat(62));
+        assert_eq!(fuzzy_matches(&fst, &written, 1, 10), [(word, 1)]);
     }
 
     #[test]

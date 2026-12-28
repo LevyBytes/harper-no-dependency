@@ -1,4 +1,4 @@
-/// The longest text to search for, which has a bit for every place in it and one for its start.
+/// The longest text that is searched for quickly, which has a bit for every place in it and one for its start.
 const LONGEST: usize = u64::BITS as usize - 1;
 
 /// Finds the words of a list that are only a few edits away from a text.
@@ -51,20 +51,38 @@ impl FuzzyIndex {
     /// The numbers of the words that `text` becomes with at most `max_edits` edits, and how many it
     /// takes. An edit adds, removes or replaces a character, or swaps two that are next to each
     /// other.
-    ///
-    /// Returns `None` when the text is too long to search for, or the number of edits too high.
-    pub fn search(&self, text: &[char], max_edits: u8) -> Option<Vec<(usize, u8)>> {
-        if text.len() > LONGEST {
-            return None;
-        }
+    pub fn search(&self, text: &[char], max_edits: u8) -> Vec<(usize, u8)> {
         match max_edits {
-            0 => Some(self.search_places::<1>(text)),
-            1 => Some(self.search_places::<2>(text)),
-            2 => Some(self.search_places::<3>(text)),
-            3 => Some(self.search_places::<4>(text)),
-            4 => Some(self.search_places::<5>(text)),
-            _ => None,
+            _ if text.len() > LONGEST => self.compare_all(text, max_edits),
+            0 => self.search_places::<1>(text),
+            1 => self.search_places::<2>(text),
+            2 => self.search_places::<3>(text),
+            3 => self.search_places::<4>(text),
+            4 => self.search_places::<5>(text),
+            _ => self.compare_all(text, max_edits),
         }
+    }
+
+    /// The same as [`Self::search`], for texts of any length and any number of edits. It takes
+    /// longer, which does not matter for what people write.
+    fn compare_all(&self, text: &[char], max_edits: u8) -> Vec<(usize, u8)> {
+        let mut found = Vec::new();
+        let mut current = Vec::new();
+        let mut begin = 0;
+        for (number, word) in self.words.iter().enumerate() {
+            let ending = begin..word.end as usize;
+            begin = ending.end;
+            current.truncate(word.shared as usize);
+            current.extend(self.endings[ending].chars());
+
+            if current.len().abs_diff(text.len()) <= usize::from(max_edits)
+                && let Ok(edits) = u8::try_from(edits(text, &current))
+                && edits <= max_edits
+            {
+                found.push((number, edits));
+            }
+        }
+        found
     }
 
     fn search_places<const N: usize>(&self, text: &[char]) -> Vec<(usize, u8)> {
@@ -125,6 +143,31 @@ impl FuzzyIndex {
     }
 }
 
+/// How many edits it takes to get from one text to the other.
+fn edits(from: &[char], to: &[char]) -> usize {
+    // The edits between the beginnings of both, for the last two characters of `from` and this one.
+    let mut before_last = vec![0; to.len() + 1];
+    let mut last: Vec<usize> = (0..=to.len()).collect();
+    let mut row = vec![0; to.len() + 1];
+
+    for (i, c) in from.iter().enumerate() {
+        row[0] = i + 1;
+        for (j, other) in to.iter().enumerate() {
+            let mut least = (last[j] + usize::from(c != other))
+                .min(last[j + 1] + 1)
+                .min(row[j] + 1);
+            if i > 0 && j > 0 && *c == to[j - 1] && from[i - 1] == *other {
+                least = least.min(before_last[j - 1] + 1);
+            }
+            row[j + 1] = least;
+        }
+        std::mem::swap(&mut before_last, &mut last);
+        std::mem::swap(&mut last, &mut row);
+    }
+
+    last[to.len()]
+}
+
 /// Where every character is in a text. The bit `n` is set when it is character `n`, counting from 1.
 struct Pattern {
     ascii: [u64; 128],
@@ -176,7 +219,7 @@ mod tests {
     use crate::property::check;
 
     /// The number of edits, from a table of all beginnings of both words.
-    fn edits(a: &[char], b: &[char]) -> usize {
+    fn edits_in_table(a: &[char], b: &[char]) -> usize {
         let mut table = vec![vec![0; b.len() + 1]; a.len() + 1];
         for i in 0..=a.len() {
             for j in 0..=b.len() {
@@ -206,7 +249,7 @@ mod tests {
     fn search(words: &[&str], text: &str, max_edits: u8) -> Vec<(String, u8)> {
         let (index, words) = index(words);
         let text: Vec<char> = text.chars().collect();
-        let found = index.search(&text, max_edits).unwrap();
+        let found = index.search(&text, max_edits);
         found
             .into_iter()
             .map(|(number, edits)| (words[number].iter().collect(), edits))
@@ -237,12 +280,13 @@ mod tests {
     }
 
     #[test]
-    fn has_limits() {
+    fn has_no_limits() {
         let (index, words) = index(&["a", &"é".repeat(63), &"é".repeat(66)]);
-        assert_eq!(index.search(&words[1], 3), Some(vec![(1, 0), (2, 3)]));
-        assert_eq!(index.search(&words[2], 3), None);
-        assert_eq!(index.search(&['a'], 5), None);
-        assert_eq!(FuzzyIndex::new([]).search(&['a'], 3), Some(vec![]));
+        assert_eq!(index.search(&words[1], 3), [(1, 0), (2, 3)]);
+        assert_eq!(index.search(&words[2], 3), [(1, 3), (2, 0)]);
+        assert_eq!(index.search(&['b'], 5), [(0, 1)]);
+        assert_eq!(index.search(&['b'], u8::MAX), [(0, 1), (1, 63), (2, 66)]);
+        assert_eq!(FuzzyIndex::new([]).search(&['a'], 3), []);
     }
 
     #[test]
@@ -257,18 +301,25 @@ mod tests {
                 let mut words: Vec<_> = (0..30).map(|_| word()).collect();
                 words.sort();
                 words.dedup();
-                (words, word())
+                let text = word();
+                // A long beginning that all have does not change the number of edits.
+                let long = vec!['d'; [0, 0, 60, 70][random.below(4)]];
+                let words: Vec<_> = words
+                    .iter()
+                    .map(|word| [&long[..], word].concat())
+                    .collect();
+                (words, [long, text].concat())
             },
             |(words, text)| {
                 let index = FuzzyIndex::new(words.iter().map(Vec::as_slice));
-                for max_edits in 0..=4 {
+                for max_edits in 0..=7 {
                     let expected: Vec<_> = words
                         .iter()
-                        .map(|word| edits(word, &text) as u8)
+                        .map(|word| edits_in_table(word, &text) as u8)
                         .enumerate()
                         .filter(|(_, edits)| *edits <= max_edits)
                         .collect();
-                    assert_eq!(index.search(&text, max_edits), Some(expected));
+                    assert_eq!(index.search(&text, max_edits), expected);
                 }
             },
         );

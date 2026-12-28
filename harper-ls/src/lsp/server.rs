@@ -5,8 +5,9 @@
 //! Before a successful `initialize`, requests are answered with "Server not initialized" and
 //! notifications are dropped. After `shutdown`, requests are answered with "Invalid request".
 //! `exit` stops the server, as does the end of the input, or a message whose end is unknown.
-//! `$/cancelRequest` stops a running request and answers it with "Canceled". An `initialize` or
-//! `shutdown` that fails or is cancelled leaves the server as it was before.
+//! `$/cancelRequest` stops a running request and answers it with "Canceled", except for a command,
+//! which can have changed files already. An `initialize` or `shutdown` that fails or is cancelled
+//! leaves the server as it was before.
 
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -97,7 +98,7 @@ struct ClientInner {
 }
 
 impl Client {
-    fn new(out: Sender<Option<Value>>) -> Self {
+    pub(crate) fn new(out: Sender<Option<Value>>) -> Self {
         Self {
             inner: Arc::new(ClientInner {
                 out,
@@ -236,6 +237,7 @@ struct Task {
     /// The state to go back to unless the request succeeds, if it is one that changes the state.
     state_before: Option<u8>,
     is_cancelled: Arc<AtomicBool>,
+    is_command: bool,
 }
 
 /// Requests still running, by their id, for `$/cancelRequest`. A task commits its outcome only
@@ -321,8 +323,13 @@ pub fn serve<S: LanguageServer>(
                 let Some(id) = params.as_ref().and_then(|p| p.get("id")).cloned() else {
                     continue;
                 };
-                let entry = running.lock().unwrap().remove(&id.to_string());
-                if let Some(task) = entry {
+                let key = id.to_string();
+                let entry = running
+                    .lock()
+                    .unwrap()
+                    .extract_if(|other, task| *other == key && !task.is_command)
+                    .next();
+                if let Some((_, task)) = entry {
                     task.is_cancelled.store(true, Ordering::Relaxed);
                     // The task can no longer commit, so the state is free to change.
                     if let Some(before) = task.state_before {
@@ -439,6 +446,7 @@ fn handle_request<S: LanguageServer>(
             token,
             state_before,
             is_cancelled: is_cancelled.clone(),
+            is_command: method == "workspace/executeCommand",
         },
     );
     let (server, state) = (server.clone(), state.clone());

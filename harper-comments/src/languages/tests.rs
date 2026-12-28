@@ -140,6 +140,107 @@ fn finds_comments_in_odd_places() {
 }
 
 #[test]
+fn a_slash_divides_or_starts_a_regular_expression() {
+    for start in [
+        "if (a) ",
+        "if (f(a) && (b)) ",
+        "while(a)",
+        "for (const a of b)\n ",
+        "for await (const a of b) ",
+        "with (a) ",
+        "if (a) {}\n",
+        "function f() {}\n",
+        "x = ",
+        "x++;",
+        "return ",
+    ] {
+        for id in ["javascript", "javascriptreact", "typescript"] {
+            let source = format!("{start}/[//]b/.test(c); // d");
+            assert_eq!(found(id, &source).0, ["// d"], "{source}");
+        }
+    }
+    for start in [
+        "f(a)",
+        "a.if(b)",
+        "(a)",
+        "a[b]",
+        "a++",
+        "a--",
+        "$while(b)",
+        "if (a) (b)",
+    ] {
+        let source = format!("{start} / 2; // c / d");
+        assert_eq!(found("javascript", &source).0, ["// c / d"], "{source}");
+    }
+    assert_eq!(found("groovy", "a++ / 2 // c / d").0, ["// c / d"]);
+}
+
+#[test]
+fn a_shell_can_end_a_text_with_any_word() {
+    for (start, end) in [
+        ("<<123", "123"),
+        ("<<\\EOF", "EOF"),
+        ("<< \\E\\OF", "EOF"),
+        ("<<E'O'\"F\"", "EOF"),
+        ("<<EOF.txt", "EOF.txt"),
+        ("<<-'a b'", "\ta b"),
+        ("<<''", ""),
+        ("<<!", "!"),
+        ("<<EOF;", "EOF"),
+        ("$((1 + 2)) <<EOF", "EOF"),
+        ("a[1] <<EOF", "EOF"),
+    ] {
+        let source = format!("cat {start} # a\n# no\n{end}\n# b");
+        assert_eq!(found("shellscript", &source).0, ["# a", "# b"], "{source}");
+    }
+    for source in [
+        "((a = 1 << 2)) # a\n# b\n2\n",
+        "a=$(((1 + 2) << 3)) # a\n# b\n3\n",
+        "a=$((1 +\n (2) << 3)) # a\n# b\n3\n",
+        "a[1 << 2]=3 # a\n# b\n2\n",
+        "a=$[1 << 2] # a\n# b\n2\n",
+        "a << # a\n# b\n",
+    ] {
+        assert_eq!(found("shellscript", source).0, ["# a", "# b"], "{source}");
+    }
+}
+
+/// The time is not measured, but with time that grows with the square of the length, this would
+/// take minutes.
+#[test]
+fn long_ends_that_are_missing_take_no_time() {
+    let count = 200_000;
+    let marks = |mark: &str, count: usize| mark.repeat(count);
+    let (quotes, hashes, name) = (marks("\"", count), marks("#", count), marks("a", count));
+    for (id, source) in [
+        (
+            "csharp",
+            format!("{quotes} {}", marks(&(marks("\"", count / 2) + " "), 2)),
+        ),
+        ("rust", format!("r{hashes}\"\"{}", hashes.repeat(2))),
+        ("rust", format!("r{hashes}\"{}", marks("\"###", count))),
+        (
+            "cpp",
+            format!("R\"{name}({}", marks(&format!("){name}"), 3)),
+        ),
+        (
+            "lua",
+            format!("[{}[{}", marks("=", count), marks("]=", count)),
+        ),
+        ("shellscript", marks("<<a ", count)),
+        ("shellscript", marks("(", count) + &marks("<<1 ", count)),
+        ("javascript", marks("if (", count) + &marks(") /", count)),
+        ("javascript", marks("} /a\n", count)),
+    ] {
+        found(id, &source);
+    }
+    assert_eq!(
+        found("csharp", "a = \"\"\"\" \"\"\" // no \"\"\"\"; // b").0,
+        ["// b"]
+    );
+}
+
+#[test]
 fn keywords_are_in_order() {
     for id in LANGUAGES {
         if let Some(keywords) = language(id).unwrap().keywords {

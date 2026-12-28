@@ -119,6 +119,7 @@ fn describe_fields(fields: &Fields) -> Result<TokenStream, Failure> {
         field.options.allow(&[
             "short",
             "long",
+            "required",
             "default",
             "delimiter",
             "conflicts_with",
@@ -144,7 +145,9 @@ fn describe_fields(fields: &Fields) -> Result<TokenStream, Failure> {
             Shape::Flag => ("Nothing", false, None),
             Shape::Required(kind) => ("One", !has_default, Some(kind)),
             Shape::Optional(kind) => ("One", false, Some(kind)),
-            Shape::Several(kind) | Shape::SeveralOrNone(kind) => ("Several", false, Some(kind)),
+            Shape::Several(kind) | Shape::SeveralOrNone(kind) => {
+                ("Several", field.options.has("required"), Some(kind))
+            }
         };
         let choices = match kind {
             Some(kind) => code(

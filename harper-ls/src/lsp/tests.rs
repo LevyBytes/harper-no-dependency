@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write, pipe};
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -75,6 +76,9 @@ impl LanguageServer for Probe {
     fn did_change_configuration(&self, _: DidChangeConfigurationParams) {}
 
     fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<Value>> {
+        if params.command == "slow" {
+            thread::sleep(Duration::from_millis(200));
+        }
         *self.command.lock().unwrap() = params.command;
         Ok(None)
     }
@@ -294,6 +298,21 @@ fn cancelled_requests_answer_canceled() {
     let response = peer.receive();
     assert_eq!(response["id"], 7);
     assert_eq!(response["error"]["code"], -32800);
+}
+
+/// What a command changes stays, so it cannot be answered as if nothing had happened.
+#[test]
+fn a_command_is_not_cancelled() {
+    let mut peer = initialized_peer();
+    let params = json!({"command": "slow"});
+    peer.send(
+        json!({"jsonrpc": "2.0", "id": 2, "method": "workspace/executeCommand", "params": params}),
+    );
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 2}}));
+    let response = peer.receive();
+    assert_eq!(response["id"], 2);
+    assert_eq!(response["result"], Value::Null);
+    assert!(response.get("error").is_none());
 }
 
 #[test]
@@ -565,39 +584,71 @@ fn a_request_can_finish_at_the_end() {
     peer.sees_the_end();
 }
 
-/// Checks a document as an editor does, with a delay before the diagnostics.
-#[test]
-fn only_the_newest_text_gets_diagnostics() {
-    let folder = tempdir().unwrap();
-    let path = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
-    let settings = json!([{"harper-ls": {
+/// Settings that keep all files in one folder.
+fn settings(folder: &Path, delay: u64) -> Value {
+    let path = |name: &str| folder.join(name).to_str().unwrap().to_owned();
+    json!([{"harper-ls": {
         "userDictPath": path("user.txt"),
         "workspaceDictPath": path("workspace.txt"),
         "fileDictPath": path("files"),
         "ignoredLintsPath": path("ignored"),
         "statsPath": path("stats.txt"),
-        "diagnosticDelayMs": 300,
-    }}]);
+        "diagnosticDelayMs": delay,
+    }}])
+}
+
+/// Send a new text or new settings, and the settings when the server asks for them.
+fn change(peer: &mut Peer, settings: &Value, method: &str, params: Value) {
+    peer.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    let asked = peer.receive();
+    assert_eq!(asked["method"], "workspace/configuration");
+    peer.send(json!({"jsonrpc": "2.0", "id": asked["id"].clone(), "result": settings.clone()}));
+}
+
+/// How many diagnostics a message has.
+fn found(published: Value) -> usize {
+    assert_eq!(published["method"], "textDocument/publishDiagnostics");
+    published["params"]["diagnostics"].as_array().unwrap().len()
+}
+
+/// A shutdown can be sent again when the first one was cancelled or failed.
+#[test]
+fn statistics_are_saved_once() {
+    let folder = tempdir().unwrap();
+    let config = Config::from_lsp_config(folder.path(), settings(folder.path(), 0)[0].clone());
+    let (sender, backends) = channel();
+    let _peer = start_with(move |client| {
+        let backend = Backend::new(client, config.unwrap());
+        sender.send(backend.clone()).unwrap();
+        backend
+    });
+
+    let backend = backends.recv().unwrap();
+    let kind = r#"{"Lint":{"kind":"Spelling","context":[]}}"#;
+    let params = json!({"command": "HarperRecordLint", "arguments": [kind]});
+    backend
+        .execute_command(harper_json::from_value(params).unwrap())
+        .unwrap();
+    backend.shutdown().unwrap();
+    backend.shutdown().unwrap();
+    let stats = std::fs::read_to_string(folder.path().join("stats.txt")).unwrap();
+    assert_eq!(stats.lines().count(), 1, "{stats}");
+}
+
+/// Checks a document as an editor does, with a delay before the diagnostics.
+#[test]
+fn only_the_newest_text_gets_diagnostics() {
+    let folder = tempdir().unwrap();
+    let settings = settings(folder.path(), 300);
     let mut peer = start_with(|client| Backend::new(client, Config::default()));
     peer.request(1, "initialize", json!({}));
-
-    // Every new text makes the server ask for the settings.
-    let change = |peer: &mut Peer, method: &str, params: Value| {
-        peer.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
-        let asked = peer.receive();
-        assert_eq!(asked["method"], "workspace/configuration");
-        peer.send(json!({"jsonrpc": "2.0", "id": asked["id"].clone(), "result": settings.clone()}));
-    };
-    let found = |published: Value| {
-        assert_eq!(published["method"], "textDocument/publishDiagnostics");
-        published["params"]["diagnostics"].as_array().unwrap().len()
-    };
 
     let uri = "untitled:Untitled-1";
     let document =
         json!({"uri": uri, "languageId": "markdown", "version": 1, "text": "This is a test."});
     change(
         &mut peer,
+        &settings,
         "textDocument/didOpen",
         json!({"textDocument": document}),
     );
@@ -609,14 +660,14 @@ fn only_the_newest_text_gets_diagnostics() {
     ] {
         let document = json!({"uri": uri, "version": version});
         let params = json!({"textDocument": document, "contentChanges": [{"text": text}]});
-        change(&mut peer, "textDocument/didChange", params);
+        change(&mut peer, &settings, "textDocument/didChange", params);
     }
     assert_eq!(found(peer.receive()), 2);
 
     // Closing the document drops what is still to come.
     let document = json!({"uri": uri, "version": 4});
     let params = json!({"textDocument": document, "contentChanges": [{"text": "An test."}]});
-    change(&mut peer, "textDocument/didChange", params);
+    change(&mut peer, &settings, "textDocument/didChange", params);
     let params = json!({"textDocument": {"uri": uri}});
     peer.send(json!({"jsonrpc": "2.0", "method": "textDocument/didClose", "params": params}));
     assert_eq!(found(peer.receive()), 0);

@@ -28,6 +28,7 @@
 //! times, and any other type has to be given unless it has a `default`. These can be added:
 //!
 //! - `short = "o"` gives an option another letter than the first one of its name.
+//! - `required` refuses a `Vec<T>` without a value.
 //! - `delimiter = ","` divides one value into several.
 //! - `conflicts_with = "other"` refuses the option together with the field `other`.
 //! - `command` makes the field an enum, whose variants are commands with arguments of their own.

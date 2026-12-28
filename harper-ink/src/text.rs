@@ -97,7 +97,8 @@ impl Reader<'_> {
     fn string(&mut self) {
         self.scanner.skip(1);
         let start = self.scanner.at();
-        if self.scanner.eat_while(|c| !matches!(c, '"' | '\n')) > 0 {
+        skip_string(&mut self.scanner);
+        if self.scanner.at() > start {
             self.found.push(self.scanner.range(start));
         }
         self.scanner.eat("\"");
@@ -271,7 +272,7 @@ impl Reader<'_> {
             match c {
                 '"' if colon.is_none() => {
                     scanner.skip(1);
-                    scanner.eat_while(|c| !matches!(c, '"' | '\n'));
+                    skip_string(&mut scanner);
                 }
                 '\n' if brackets == 0 => {
                     let kind: String = scanner.since(start).iter().collect();
@@ -300,6 +301,16 @@ impl Reader<'_> {
             Braces::Condition
         } else {
             Braces::Value
+        }
+    }
+}
+
+/// Go to the quote that ends a string. One with a backslash before it is a part of the text.
+fn skip_string(scanner: &mut Scanner) {
+    while let Some(c) = scanner.peek().filter(|c| !matches!(c, '"' | '\n')) {
+        scanner.skip(1);
+        if c == '\\' && scanner.peek() != Some('\n') {
+            scanner.skip(1);
         }
     }
 }
@@ -335,6 +346,16 @@ mod tests {
             parts("VAR x = 5 // one\nTODO: no\nINCLUDE no.ink"),
             ["// one"]
         );
+    }
+
+    #[test]
+    fn a_backslash_takes_the_meaning_from_a_quote() {
+        assert_eq!(
+            parts("~ x = \"say \\\"one\\\"\" + y\ntwo \\\"three"),
+            ["say \\\"one\\\"", "two \\\"three"]
+        );
+        assert_eq!(parts("{x == \"\\\"|\": one}"), ["\\\"|", "one"]);
+        assert_eq!(parts("~ x = \"one\\\ntwo"), ["one\\", "two"]);
     }
 
     #[test]

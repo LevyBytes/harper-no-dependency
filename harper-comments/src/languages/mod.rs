@@ -72,6 +72,9 @@ struct Reader<'a> {
     depth: usize,
     /// Whether a value is before the cursor, so that a slash is a division.
     is_after_value: bool,
+    /// For every round bracket of JavaScript that is open, whether it belongs to a statement such as
+    /// `if (a) b`.
+    heads: Vec<bool>,
     here_documents: VecDeque<HereDocument>,
     /// Quotes that do not end, and the place up to which that is known.
     unclosed: Vec<(&'static str, usize)>,
@@ -89,6 +92,7 @@ impl Language {
             found: Found::default(),
             depth: 0,
             is_after_value: false,
+            heads: Vec::new(),
             here_documents: VecDeque::new(),
             unclosed: Vec::new(),
             not_elements: BTreeSet::new(),

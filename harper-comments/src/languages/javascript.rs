@@ -1,6 +1,6 @@
 //! Regular expressions, and the elements of JSX.
 
-use super::literals::escaped;
+use super::literals::{doubled_sign, escaped};
 use super::{Quote, Reader, is_in_name};
 
 const TEMPLATE: Quote = escaped("`", "`").lines().code("${", '}');
@@ -11,16 +11,68 @@ pub(super) fn javascript(reader: &mut Reader, c: char) -> bool {
         '#' if reader.scanner.is_at_start() && reader.scanner.is_at("#!") => {
             reader.scanner.eat_line()
         }
-        '/' if !reader.is_after_value => return regular_expression(reader),
+        // After a block, another statement starts.
+        '/' if !reader.is_after_value || is_after_block(before(reader)) => {
+            return regular_expression(reader);
+        }
+        '(' => {
+            let is_head = is_after_head(before(reader));
+            reader.heads.push(is_head);
+            reader.is_after_value = false;
+            reader.scanner.skip(1);
+        }
+        ')' => {
+            reader.is_after_value = !reader.heads.pop().unwrap_or(false);
+            reader.scanner.skip(1);
+        }
         // The end of an HTML comment, which hides the rest of its line.
         '-' if reader.scanner.is_first_in_line() && reader.scanner.is_at("-->") => {
             let start = reader.scanner.at();
             reader.scanner.eat_line();
             reader.found.comments.push(reader.scanner.range(start));
         }
-        _ => return false,
+        _ => return doubled_sign(reader, c),
     }
     true
+}
+
+/// The code before the cursor.
+fn before<'a>(reader: &Reader<'a>) -> &'a [char] {
+    &reader.scanner.source()[..reader.scanner.at()]
+}
+
+/// Divide code into its last word, which is empty after anything else, and what is before it.
+fn last_word(code: &[char]) -> (&[char], &[char]) {
+    let end = code
+        .iter()
+        .rposition(|c| !c.is_whitespace())
+        .map_or(0, |i| i + 1);
+    let code = &code[..end];
+    let start = code
+        .iter()
+        .rposition(|c| !is_in_name(*c) && *c != '$')
+        .map_or(0, |i| i + 1);
+    code.split_at(start)
+}
+
+fn is_after_block(code: &[char]) -> bool {
+    let (code, word) = last_word(code);
+    word.is_empty() && code.last() == Some(&'}')
+}
+
+/// Whether a bracket after this code is one such as in `if (a) b`, which has a statement after it.
+fn is_after_head(code: &[char]) -> bool {
+    let is_any = |word: &[char], words: &[&str]| {
+        words
+            .iter()
+            .any(|other| other.chars().eq(word.iter().copied()))
+    };
+    let (mut code, mut word) = last_word(code);
+    if is_any(word, &["await"]) {
+        (code, word) = last_word(code);
+        return is_any(word, &["for"]) && code.last() != Some(&'.');
+    }
+    is_any(word, &["if", "while", "for", "with"]) && code.last() != Some(&'.')
 }
 
 pub(super) fn with_jsx(reader: &mut Reader, c: char) -> bool {

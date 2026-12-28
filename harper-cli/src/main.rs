@@ -137,7 +137,10 @@ enum Args {
         brief: bool,
     },
     /// Get all the forms of a word using the affixes.
-    Forms { lines: Vec<String> },
+    Forms {
+        #[arg(required)]
+        lines: Vec<String>,
+    },
     /// Emit a decompressed, line-separated list of the words in Harper's dictionary.
     Words,
     /// Summarize a lint record
@@ -158,6 +161,7 @@ enum Args {
         /// The number of epochs (and patch rules) to train.
         epochs: usize,
         /// Path to a `.conllu` dataset to train on.
+        #[arg(required)]
         datasets: Vec<PathBuf>,
     },
     #[cfg(feature = "training")]
@@ -169,6 +173,7 @@ enum Args {
         /// The number of epochs (and patch rules) to train.
         epochs: usize,
         /// Path to a `.conllu` dataset to train on.
+        #[arg(required)]
         datasets: Vec<PathBuf>,
     },
     #[cfg(feature = "training")]
@@ -189,6 +194,7 @@ enum Args {
         dropout: f32,
         #[arg(short, long)]
         test_file: PathBuf,
+        #[arg(required)]
         datasets: Vec<PathBuf>,
     },
     /// Turn the corpus into context ranker examples and a vocabulary.

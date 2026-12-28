@@ -40,6 +40,12 @@ enum Work {
         new: String,
         times: Option<u32>,
     },
+    /// Join files.
+    Join {
+        into: PathBuf,
+        #[arg(required)]
+        files: Vec<PathBuf>,
+    },
     Words,
 }
 
@@ -149,6 +155,12 @@ fn optional_values_come_last() {
     };
     assert_eq!(read("rename a b").unwrap().command, renamed(None));
     assert_eq!(read("rename a b 3").unwrap().command, renamed(Some(3)));
+
+    let joined = Work::Join {
+        into: "a".into(),
+        files: vec!["b".into(), "c".into()],
+    };
+    assert_eq!(read("join a b c").unwrap().command, joined);
 }
 
 #[test]
@@ -174,6 +186,8 @@ fn says_what_is_wrong() {
             "invalid value \"long\" for `format`: this has to be one of short, long-lines",
         ),
         ("rename a", "<NEW> is missing"),
+        ("join", "<INTO> is missing"),
+        ("join a", "<FILES>... is missing"),
         (
             "rename a b c",
             "invalid value \"c\" for `times`: invalid digit found in string",
@@ -200,6 +214,7 @@ Commands:
 
                Reads the standard input when there are no files.
   rename       Rename a flag.
+  join         Join files.
   words
   help         Print this, or the help of a command.
 

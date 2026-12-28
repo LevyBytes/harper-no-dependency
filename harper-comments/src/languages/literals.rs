@@ -166,7 +166,12 @@ pub(super) fn c_sharp(reader: &mut Reader, c: char) -> bool {
         // Strings with three quotes or more, which can have fewer of them in the text.
         '"' if reader.scanner.is_at("\"\"\"") => {
             let quotes = reader.scanner.eat_while(|c| c == '"');
-            reader.scanner.eat_past(&"\"".repeat(quotes));
+            while !reader.scanner.is_done() {
+                reader.scanner.eat_while(|c| c != '"');
+                if reader.scanner.eat_while(|c| c == '"') >= quotes {
+                    break;
+                }
+            }
         }
         _ => return false,
     }
@@ -228,9 +233,19 @@ pub(super) fn groovy(reader: &mut Reader, c: char) -> bool {
         '$' if !reader.is_after_value && reader.scanner.is_at("$/") => {
             reader.string(&raw("$/", "/$").escape('$').lines());
         }
-        _ => return false,
+        _ => return doubled_sign(reader, c),
     }
     true
+}
+
+/// Read `++` or `--` after a value, which is a value again.
+pub(super) fn doubled_sign(reader: &mut Reader, c: char) -> bool {
+    let is_sign = matches!(c, '+' | '-') && reader.is_after_value;
+    let found = is_sign && reader.scanner.peek_after(1) == Some(c);
+    if found {
+        reader.scanner.skip(2);
+    }
+    found
 }
 
 pub(super) fn lua(reader: &mut Reader, c: char) -> bool {
@@ -389,23 +404,75 @@ pub(super) fn shell(reader: &mut Reader, c: char) -> bool {
         }
         '<' if reader.scanner.eat("<<<") => {}
         '<' if reader.scanner.is_at("<<") && !is_in_arithmetic(reader) => {
-            return here_document(reader, 2, "-", false);
+            reader.scanner.skip(2);
+            let is_indented = reader.scanner.eat("-");
+            reader.scanner.eat_while(|c| matches!(c, ' ' | '\t'));
+            if let Some(end) = shell_word(reader) {
+                reader.here_documents.push_back(HereDocument {
+                    end,
+                    is_indented,
+                    has_code_after: false,
+                });
+            }
         }
         _ => return false,
     }
     true
 }
 
-/// Whether `((` is before the cursor in the same line, so that `<<` moves bits.
+/// Read a word such as `EOF`, `"a b"` or `\EOF`, without its quotes and backslashes.
+fn shell_word(reader: &mut Reader) -> Option<Vec<char>> {
+    let mut word = None;
+    while let Some(c) = reader.scanner.peek() {
+        // A hash is a part of the word, but at its start, it starts a comment.
+        if c.is_whitespace() || ";&|<>()".contains(c) || c == '#' && word.is_none() {
+            break;
+        }
+        reader.scanner.skip(1);
+        let start = reader.scanner.at();
+        let word = word.get_or_insert_with(Vec::new);
+        match c {
+            '"' | '\'' => {
+                reader
+                    .scanner
+                    .eat_while(|other| other != c && other != '\n');
+                word.extend(reader.scanner.since(start));
+                reader.scanner.eat(if c == '"' { "\"" } else { "'" });
+            }
+            '\\' if reader.scanner.peek().is_some_and(|c| !c.is_whitespace()) => {
+                reader.scanner.skip(1);
+                word.extend(reader.scanner.since(start));
+            }
+            _ => word.push(c),
+        }
+    }
+    word
+}
+
+/// Whether the cursor is in arithmetic, such as in `$((1 << 2))` or `a[1 << 2]`, so that `<<` moves
+/// bits.
 fn is_in_arithmetic(reader: &Reader) -> bool {
-    let source = &reader.scanner.source()[..reader.scanner.at()];
-    let line = source.iter().rev().take_while(|c| **c != '\n').take(200);
-    let mut previous = ' ';
-    line.into_iter().any(|c| {
-        let found = (*c, previous) == ('(', '(');
-        previous = *c;
-        found
-    })
+    let before = &reader.scanner.source()[..reader.scanner.at()];
+    // How many brackets have their end before the cursor, and the last one that has not.
+    let (mut round, mut square) = (0, 0);
+    let mut open = None;
+    for (i, c) in before.iter().enumerate().rev().take(500) {
+        match c {
+            ')' => round += 1,
+            '(' if round > 0 => round -= 1,
+            '(' if open == Some(i + 1) => return true,
+            '(' => open = Some(i),
+            ']' => square += 1,
+            '[' if square > 0 => square -= 1,
+            '[' if open.is_none() => {
+                return before[..i]
+                    .last()
+                    .is_some_and(|c| is_in_name(*c) || *c == '$');
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Read the start of a text that comes after this line, such as `<<-"END"`.
