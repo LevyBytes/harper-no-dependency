@@ -24,7 +24,7 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots to help explain your problem.
 
 ## Platform
-What platform has the issue? Is it in Obsidian, Chrome or Firefox, Visual Studio Code, the Desktop app, Neovim, or something else?
+What platform has the issue? Is it in Visual Studio Code, Neovim, another editor, `harper-cli`, or something else?
 
 ## Additional context
 Add any other context about the problem here.

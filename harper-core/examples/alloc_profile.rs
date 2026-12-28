@@ -1,6 +1,5 @@
 //! Counts heap allocations made by `fuzzy_match` across the benchmark word lists.
-//! Allocation is relatively more expensive in WASM than on native, so reducing
-//! allocs/word helps spell-check latency on lower-end devices.
+//! Reducing allocs/word helps spell-check latency on lower-end devices.
 //!
 //! Run with: `cargo run --example alloc_profile -p harper-core --release`
 
@@ -48,8 +47,7 @@ static ALLOC: CountingAllocator = CountingAllocator {
     dealloc_count: AtomicUsize::new(0),
 };
 
-// Values duplicated across the WASM harness (harper-wasm/benches/wasm_bench.js)
-// and the spell-check bench (benches/spellcheck.rs) so numbers stay comparable.
+// Values shared with the spell-check bench (benches/spellcheck.rs) so numbers stay comparable.
 const MAX_EDIT_DISTANCE: u8 = 3;
 const MAX_RESULTS: usize = 200;
 

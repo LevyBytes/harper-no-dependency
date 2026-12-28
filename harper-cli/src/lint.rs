@@ -546,9 +546,6 @@ fn final_report(
     }
 }
 
-// Note: This must be kept synchronized with:
-// packages/lint-framework/src/lint/lintKindColor.ts
-// This can be removed when issue #1991 is resolved.
 fn lint_kind_to_rgb() -> &'static [(LintKind, (u8, u8, u8))] {
     &[
         (LintKind::Agreement, (0x22, 0x8B, 0x22)),

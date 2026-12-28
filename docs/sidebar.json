@@ -21,24 +21,8 @@
 		{
 			"title": "Integrations",
 			"section": "integrations",
-			"description": "Use Harper in your editor, your browser, and the other places you write.",
+			"description": "Use Harper in your editor.",
 			"items": [
-				{
-					"title": "Obsidian",
-					"page": "integrations/obsidian"
-				},
-				{
-					"title": "Chrome Extension",
-					"page": "integrations/chrome-extension"
-				},
-				{
-					"title": "Firefox Extension",
-					"page": "integrations/firefox-extension"
-				},
-				{
-					"title": "WordPress",
-					"page": "integrations/wordpress"
-				},
 				{
 					"title": "Language Server",
 					"page": "integrations/language-server"
@@ -66,41 +50,6 @@
 				{
 					"title": "Sublime Text",
 					"page": "integrations/sublime-text"
-				}
-			]
-		},
-		{
-			"title": "harper.js",
-			"section": "harperjs",
-			"description": "Add Harper grammar checking to JavaScript and TypeScript applications.",
-			"items": [
-				{
-					"title": "Introduction",
-					"page": "harperjs/introduction"
-				},
-				{
-					"title": "Linting",
-					"page": "harperjs/linting"
-				},
-				{
-					"title": "Spans",
-					"page": "harperjs/spans"
-				},
-				{
-					"title": "Configure Rules",
-					"page": "harperjs/configurerules"
-				},
-				{
-					"title": "Node.js",
-					"page": "harperjs/node"
-				},
-				{
-					"title": "CDN",
-					"page": "harperjs/CDN"
-				},
-				{
-					"title": "API Reference",
-					"href": "/docs/harperjs/ref"
 				}
 			]
 		},
@@ -136,30 +85,6 @@
 				{
 					"title": "Author a Rule",
 					"page": "contributors/author-a-rule"
-				},
-				{
-					"title": "Visual Studio Code",
-					"page": "contributors/visual-studio-code"
-				},
-				{
-					"title": "Chrome Extension",
-					"page": "contributors/chrome-extension"
-				},
-				{
-					"title": "Harper Desktop",
-					"page": "contributors/desktop"
-				},
-				{
-					"title": "Website",
-					"page": "contributors/website"
-				},
-				{
-					"title": "WordPress",
-					"page": "contributors/wordpress"
-				},
-				{
-					"title": "Obsidian",
-					"page": "contributors/obsidian"
 				},
 				{
 					"title": "Reviewing Pull Requests",

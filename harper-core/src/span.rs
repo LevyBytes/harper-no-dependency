@@ -13,8 +13,6 @@ use crate::Token;
 /// For a [`Span`] to be correct, its end index must be greater than or equal to its start
 /// index. Creating or using a [`Span`] which does not follow this rule may lead to unexpected
 /// behavior or panics.
-///
-/// Although specific to `harper.js`, [this page may clear up any questions you have](https://writewithharper.com/docs/harperjs/spans).
 #[derive(Debug, Serialize, Deserialize, Default, PartialEq, Eq, Hash)]
 pub struct Span<T> {
     /// The start index of the span.

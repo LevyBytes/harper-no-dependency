@@ -16,8 +16,7 @@ static MISSPELLED_MIXED: &str = include_str!("./misspelled_words/mixed.md");
 static MISSPELLED_LOWERCASE: &str = include_str!("./misspelled_words/lowercase.md");
 static MISSPELLED_CAPITALIZED: &str = include_str!("./misspelled_words/capitalized.md");
 
-// Shared with alloc_profile.rs (../examples/) and the WASM harness
-// (../../harper-wasm/benches/wasm_bench.js) so numbers stay comparable across tools.
+// Shared with alloc_profile.rs (../examples/) so numbers stay comparable across tools.
 const MAX_EDIT_DISTANCE: u8 = 3;
 const MAX_RESULTS: usize = 200;
 

@@ -293,10 +293,6 @@ Every time you want to test a change, you'll have to recompile `harper-ls` and r
 cargo build --release # Run in the monorepo to compile `harper-ls`.
 ```
 
-> **Note**
->
-> This workflow only works if all you're changing is the Rust code. If your changes include updates to the VS Code extension or if you'd like to test your new rule's setting in VS Code by adding it to `package.json`, then you'd need to open the extension in an [Extension Development Host](./visual-studio-code.md#Running-the-Extension).
-
 ## Elevate Your Pull Request
 
 Once you're satisfied with your rule, you can go ahead and elevate your pull request to mark it as "ready for review."

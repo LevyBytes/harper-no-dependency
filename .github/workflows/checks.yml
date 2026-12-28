@@ -53,7 +53,7 @@ jobs:
             target
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: rust-${{ runner.os }}-
-      # rustup installs the toolchain and the wasm32 target that rust-toolchain.toml names.
+      # rustup installs the toolchain that rust-toolchain.toml names.
       - name: Install clippy and rustfmt
         run: rustup component add clippy rustfmt
       - name: Formatting
@@ -65,9 +65,6 @@ jobs:
         run: cargo run --locked --bin harper-cli -- audit-dictionary harper-core
       - name: Tests
         run: cargo test --locked --workspace --all-features
-      - name: WebAssembly build
-        if: runner.os == 'Linux'
-        run: cargo build --locked -p harper-wasm --target wasm32-unknown-unknown
 
   dependencies:
     name: Dependencies

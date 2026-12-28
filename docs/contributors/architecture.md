@@ -45,10 +45,3 @@ If you aren't familiar with what a language server does, I would suggest reading
 When Harper is used through Neovim, Visual Studio Code, Helix, Emacs or Sublime Text, `harper-ls` is the interface.
 
 You can read more about it [here](../integrations/language-server.md).
-
-## `harper.js`
-
-`harper.js` is a JavaScript/TypeScript module that enables developers to use Harper on any platform that supports JavaScript and WebAssembly.
-Most of the JavaScript code in `harper.js` exists to load and manage the underlying WebAssembly module (otherwise known as `harper-wasm`).
-
-[There are more details about it in the documentation.](../harperjs/introduction.md)

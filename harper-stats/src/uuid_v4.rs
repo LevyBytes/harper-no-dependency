@@ -1,4 +1,5 @@
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -26,23 +27,10 @@ impl Uuid {
 }
 
 fn random_bits() -> u128 {
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    {
-        // Hash maps are not randomized in a browser, so this asks JavaScript. Its numbers are at
-        // least 0 and less than 1, and hold no more than 53 bits each.
-        (0..4).fold(0u128, |bits, _| {
-            (bits << 32) | (js_sys::Math::random() * 4_294_967_296.0) as u128
-        })
-    }
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    {
-        use std::hash::{BuildHasher, RandomState};
-
-        // The standard library gets the keys of its hash maps from the operating system's random
-        // number generator, and every state has keys of its own.
-        let state = RandomState::new();
-        (u128::from(state.hash_one(0u8)) << 64) | u128::from(state.hash_one(1u8))
-    }
+    // The standard library gets the keys of its hash maps from the operating system's random
+    // number generator, and every state has keys of its own.
+    let state = RandomState::new();
+    (u128::from(state.hash_one(0u8)) << 64) | u128::from(state.hash_one(1u8))
 }
 
 impl fmt::Display for Uuid {
