@@ -1,26 +1,18 @@
+mod text;
+
 use harper_core::parsers::{self, Parser, PlainEnglish};
-use harper_core::{Token, TokenKind};
-use harper_tree_sitter::TreeSitterMasker;
-use tree_sitter::Node;
+use harper_core::{FindText, Token, TokenKind};
+use text::text;
 
 pub struct HtmlParser {
     /// Used to grab the text nodes.
-    inner: parsers::Mask<TreeSitterMasker, PlainEnglish>,
-}
-
-impl HtmlParser {
-    fn node_condition(n: &Node) -> bool {
-        n.kind() == "text"
-    }
+    inner: parsers::Mask<FindText, PlainEnglish>,
 }
 
 impl Default for HtmlParser {
     fn default() -> Self {
         Self {
-            inner: parsers::Mask::new(
-                TreeSitterMasker::new(tree_sitter_html::LANGUAGE.into(), Self::node_condition),
-                PlainEnglish,
-            ),
+            inner: parsers::Mask::new(text, PlainEnglish),
         }
     }
 }

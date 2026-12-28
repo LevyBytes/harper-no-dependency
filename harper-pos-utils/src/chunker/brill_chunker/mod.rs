@@ -10,8 +10,8 @@ use crate::{
     chunker::{Chunker, upos_freq_dict::UPOSFreqDict},
 };
 
+use harper_json::{Deserialize, Serialize};
 use patch::Patch;
-use serde::{Deserialize, Serialize};
 
 /// A [`Chunker`] implementation based on the work by Eric Brill.
 ///
@@ -159,12 +159,9 @@ impl BrillChunker {
         let start = Instant::now();
 
         #[cfg(feature = "threaded")]
-        rayon::slice::ParallelSliceMut::par_sort_by_cached_key(
-            pruned_candidates.as_mut_slice(),
-            |candidate: &Patch| {
-                self.score_candidate(candidate.clone(), &sentences_flagged, &base_flags)
-            },
-        );
+        harper_parallel::sort_by_cached_key(&mut pruned_candidates, |candidate| {
+            self.score_candidate(candidate.clone(), &sentences_flagged, &base_flags)
+        });
 
         #[cfg(not(feature = "threaded"))]
         pruned_candidates.sort_by_cached_key(|candidate| {

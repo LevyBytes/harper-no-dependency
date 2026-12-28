@@ -8,6 +8,7 @@ readme = "README.md"
 repository = "https://github.com/automattic/harper"
 
 [dependencies]
+harper-args = { path = "../harper-args", version = "3.4.0" }
 harper-stats = { path = "../harper-stats", version = "3.0.0" }
 harper-dictionary-wordlist = { path = "../harper-dictionary-wordlist", version = "3.0.0" }
 harper-literate-haskell = { path = "../harper-literate-haskell", version = "3.0.0" }
@@ -20,12 +21,9 @@ harper-tex = { path = "../harper-tex", version = "3.0.0" }
 harper-html = { path = "../harper-html", version = "3.0.0" }
 harper-python = { path = "../harper-python", version = "3.0.0" }
 harper-asciidoc = { path = "../harper-asciidoc", version = "3.0.0" }
-tokio = { version = "1.52.1", default-features = false, features = ["fs", "io-std", "io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
-clap = { version = "4.6.1", default-features = false, features = ["color", "derive", "error-context", "help", "std", "suggestions", "usage"] }
 harper-os = { path = "../harper-os", version = "3.4.0" }
 harper-error = { path = "../harper-error", version = "3.4.0" }
 harper-json = { path = "../harper-json", version = "3.4.0" }
-serde = { version = "1.0.228", features = ["derive"] }
 harper-ink = { version = "3.0.0", path = "../harper-ink" }
 
 [dev-dependencies]

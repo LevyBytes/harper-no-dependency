@@ -5,8 +5,8 @@ use comment_parsers::{Go, JavaDoc, JsDoc, Lua, Solidity, Unit};
 use harper_core::Token;
 use harper_core::parsers::{self, MarkdownOptions, Parser};
 use harper_core::spell::MutableDictionary;
-use tree_sitter::Node;
 
+use crate::languages::language;
 use crate::masker::CommentMasker;
 
 pub struct CommentParser {
@@ -22,42 +22,7 @@ impl CommentParser {
         language_id: &str,
         markdown_options: MarkdownOptions,
     ) -> Option<Self> {
-        let language = match language_id {
-            "c" => tree_sitter_c::LANGUAGE,
-            "clojure" => tree_sitter_clojure::LANGUAGE,
-            "cmake" => tree_sitter_cmake::LANGUAGE,
-            "cpp" => tree_sitter_cpp::LANGUAGE,
-            "csharp" => tree_sitter_c_sharp::LANGUAGE,
-            "dart" => harper_tree_sitter_dart::LANGUAGE,
-            "gleam" => tree_sitter_gleam::LANGUAGE,
-            "elixir" => tree_sitter_elixir::LANGUAGE,
-            "go" => tree_sitter_go::LANGUAGE,
-            "groovy" => tree_sitter_groovy::LANGUAGE,
-            "haskell" => tree_sitter_haskell::LANGUAGE,
-            "hcl" | "terraform" | "terraform-vars" => tree_sitter_hcl::LANGUAGE,
-            "daml" => tree_sitter_haskell::LANGUAGE,
-            "java" => tree_sitter_java::LANGUAGE,
-            "javascript" => tree_sitter_javascript::LANGUAGE,
-            "javascriptreact" => tree_sitter_typescript::LANGUAGE_TSX,
-            "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
-            "lua" => tree_sitter_lua::LANGUAGE,
-            "nix" => tree_sitter_nix::LANGUAGE,
-            "php" => tree_sitter_php::LANGUAGE_PHP,
-            "powershell" => tree_sitter_powershell::LANGUAGE,
-            "r" => tree_sitter_r::LANGUAGE,
-            "ruby" => tree_sitter_ruby::LANGUAGE,
-            "rust" => tree_sitter_rust::LANGUAGE,
-            "scala" => tree_sitter_scala::LANGUAGE,
-            "shellscript" => tree_sitter_bash::LANGUAGE,
-            "solidity" => tree_sitter_solidity::LANGUAGE,
-            "swift" => tree_sitter_swift::LANGUAGE,
-            "toml" => tree_sitter_toml_ng::LANGUAGE,
-            "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-            "typescriptreact" => tree_sitter_typescript::LANGUAGE_TSX,
-            "zig" => tree_sitter_zig::LANGUAGE,
-            _ => return None,
-        };
-
+        let language = language(language_id)?;
         let comment_parser: Box<dyn Parser> = match language_id {
             "go" => Box::new(Go::new_markdown(markdown_options)),
             "java" => Box::new(JavaDoc::default()),
@@ -70,10 +35,7 @@ impl CommentParser {
         };
 
         Some(Self {
-            inner: parsers::Mask::new(
-                CommentMasker::new(language.into(), Self::node_condition),
-                comment_parser,
-            ),
+            inner: parsers::Mask::new(CommentMasker::new(language), comment_parser),
         })
     }
 
@@ -124,10 +86,6 @@ impl CommentParser {
             "zig" => "zig",
             _ => return None,
         })
-    }
-
-    fn node_condition(n: &Node) -> bool {
-        n.kind().contains("comment")
     }
 }
 

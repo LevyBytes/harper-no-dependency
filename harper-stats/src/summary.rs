@@ -1,9 +1,8 @@
 use std::{collections::HashMap, fmt::Display};
 
 use harper_core::linting::{FlatConfig, LintKind};
-use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default)]
 pub struct Summary {
     pub lint_counts: HashMap<LintKind, u32>,
     pub total_applied: u32,

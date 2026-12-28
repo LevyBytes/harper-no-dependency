@@ -6,9 +6,10 @@ publish = false
 repository = "https://github.com/automattic/harper"
 
 [dependencies]
+harper-args = { path = "../harper-args", version = "3.4.0" }
+harper-collections = { path = "../harper-collections", version = "3.4.0" }
+harper-parallel = { path = "../harper-parallel", version = "3.4.0" }
 harper-error = { path = "../harper-error", version = "3.4.0" }
-clap = { version = "4.6.1", features = ["color", "derive", "error-context", "help", "std", "string", "suggestions", "usage"], default-features = false }
-clap_complete = "4.6.3"
 harper-stats = { path = "../harper-stats", version = "3.0.0" }
 harper-os = { path = "../harper-os", version = "3.4.0" }
 harper-literate-haskell = { path = "../harper-literate-haskell", version = "3.0.0" }
@@ -20,11 +21,7 @@ harper-comments = { path = "../harper-comments", version = "3.0.0" }
 harper-html = { path = "../harper-html", version = "3.0.0" }
 harper-tex = { path = "../harper-tex", version = "3.0.0" }
 harper-typst = { path = "../harper-typst", version = "3.0.0" }
-hashbrown = "0.16.1"
-rayon = "1.12.0"
-serde = { version = "1.0.228", features = ["derive"] }
 harper-json = { path = "../harper-json", version = "3.4.0" }
-strum = "0.28.0"
 harper-ink = { version = "3.0.0", path = "../harper-ink" }
 harper-context-ranker = { path = "../harper-context-ranker", version = "3.1.0", optional = true }
 

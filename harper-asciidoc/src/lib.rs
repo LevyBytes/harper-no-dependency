@@ -1,28 +1,17 @@
+mod text;
+
 use harper_core::parsers::{self, Parser, PlainEnglish};
-use harper_core::{Token, TokenKind};
-use harper_tree_sitter::TreeSitterMasker;
-use tree_sitter::Node;
+use harper_core::{FindText, Token, TokenKind};
+use text::text;
 
 pub struct AsciidocParser {
-    inner: parsers::Mask<TreeSitterMasker, PlainEnglish>,
-}
-
-impl AsciidocParser {
-    fn node_condition(n: &Node) -> bool {
-        matches!(
-            n.kind(),
-            "line" | "body" | "table_cell_content" | "author" | "ident_block_line"
-        )
-    }
+    inner: parsers::Mask<FindText, PlainEnglish>,
 }
 
 impl Default for AsciidocParser {
     fn default() -> Self {
         Self {
-            inner: parsers::Mask::new(
-                TreeSitterMasker::new(tree_sitter_asciidoc::language(), Self::node_condition),
-                PlainEnglish,
-            ),
+            inner: parsers::Mask::new(text, PlainEnglish),
         }
     }
 }

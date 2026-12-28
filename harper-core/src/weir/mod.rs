@@ -11,10 +11,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 pub use error::Error;
-use hashbrown::{HashMap, HashSet};
-use is_macro::Is;
+use harper_collections::{HashMap, HashSet};
+use harper_derive::{FromName, Is};
 use parsing::{MAX_NESTING, parse_expr_str, parse_str};
-use strum_macros::{AsRefStr, EnumString};
 
 use crate::expr::{Expr, ExprExt};
 use crate::linting::{
@@ -34,16 +33,16 @@ const MAX_EXPR_STEPS: usize = 1_000_000;
 
 pub(crate) fn weir_expr_to_expr(weir_code: &str) -> Result<Box<dyn Expr>, Error> {
     let ast = parse_expr_str(weir_code, true)?;
-    ast.to_expr(&HashMap::new())
+    ast.to_expr(&HashMap::default())
 }
 
-#[derive(Debug, Is, EnumString, AsRefStr)]
+#[derive(Debug, Is, FromName)]
 enum ReplacementStrategy {
     MatchCase,
     Exact,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromName)]
 enum WeirScope {
     Chunk,
     Sentence,
@@ -230,7 +229,7 @@ impl WeirLinter {
             linter: &mut impl Linter,
         ) -> Option<String> {
             let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-            let mut seen: HashSet<String> = HashSet::new();
+            let mut seen: HashSet<String> = HashSet::default();
 
             queue.push_back((text.to_string(), 0));
             seen.insert(text.to_string());
@@ -398,8 +397,8 @@ impl ExprLinter for SentenceWeirLinter {
 }
 
 fn resolve_exprs(ast: &Ast) -> Result<HashMap<String, Lrc<Box<dyn Expr>>>, Error> {
-    let mut resolved_exprs = HashMap::new();
-    let mut extents = HashMap::new();
+    let mut resolved_exprs = HashMap::default();
+    let mut extents = HashMap::default();
 
     for (name, val) in ast.iter_exprs() {
         // The parser limits each expression, but not those that refer to each other.

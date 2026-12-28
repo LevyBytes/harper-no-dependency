@@ -1,7 +1,7 @@
 use std::{borrow::Cow, hash::BuildHasher};
 
-use foldhash::fast::FixedState;
-use serde::{Deserialize, Serialize};
+use harper_collections::FastState;
+use harper_json::{Deserialize, Serialize};
 
 use crate::{CharString, CharStringExt, spell::CanonicalWordId};
 
@@ -29,7 +29,7 @@ impl CaseFoldedWordId {
         let was_already_case_folded =
             matches!(normalized, Cow::Borrowed(_)) && matches!(lower, Cow::Borrowed(_));
 
-        let hash = FixedState::default().hash_one(lower);
+        let hash = FastState::fixed().hash_one(lower);
 
         (
             Self { hash },

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use crate::case::Case::Upper;
 use crate::char_ext::CharExt;

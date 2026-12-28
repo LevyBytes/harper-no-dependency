@@ -2,7 +2,7 @@ use super::{
     CanonicalWordId, CaseFoldedWordId, FstDictionary, FuzzyMatchResult, rune, word_map::WordMap,
 };
 use crate::edit_distance::edit_distance_min_alloc;
-use itertools::Itertools;
+use harper_collections::IterExt;
 use std::sync::Arc;
 use std::{borrow::Cow, sync::LazyLock};
 
@@ -194,7 +194,7 @@ impl Dictionary for MutableDictionary {
                     None
                 }
             })
-            .sorted_unstable_by_key(|a| a.1)
+            .sorted_by_key(|a| a.1)
             .take(max_results)
             .map(|(word, edit_distance)| FuzzyMatchResult {
                 word,
@@ -285,10 +285,8 @@ impl From<MutableDictionary> for FstDictionary {
 
 #[cfg(test)]
 mod tests {
+    use harper_collections::{HashSet, IterExt};
     use std::borrow::Cow;
-
-    use hashbrown::HashSet;
-    use itertools::Itertools;
 
     use crate::spell::{Dictionary, MutableDictionary};
     use crate::{DictWordMetadata, char_string::char_string};

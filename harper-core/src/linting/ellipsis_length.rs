@@ -1,4 +1,4 @@
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use super::{Lint, LintKind, Linter, Suggestion};
 use crate::TokenStringExt;

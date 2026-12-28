@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use crate::patch_criteria::PatchCriteria;
 #[cfg(feature = "training")]
@@ -14,8 +14,6 @@ pub struct Patch {
 impl Patch {
     pub fn generate_candidate_patches(relevant_words: &WordCounter) -> Vec<Self> {
         use crate::UPOS;
-        use strum::IntoEnumIterator;
-
         const TOP_N_WORDS: usize = 50;
         const REL_POS: [isize; 7] = [-3, -2, -1, 0, 1, 2, 3];
 

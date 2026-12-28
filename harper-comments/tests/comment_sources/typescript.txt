@@ -1,0 +1,6 @@
+// c1
+let a: Array<string> = <any>b; // c2
+function f<T extends U>(x: T): x is T { return x.replace(/'/g, "") } // c3
+const c = `\`// no`; // c4
+/** doc */
+@Foo() class B {} /* c5 */

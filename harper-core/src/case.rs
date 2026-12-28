@@ -1,6 +1,6 @@
 use std::borrow::Borrow;
 
-use smallvec::SmallVec;
+use harper_collections::InlineVec;
 
 use crate::{CharString, char_string::CHAR_STRING_INLINE_SIZE};
 
@@ -48,8 +48,8 @@ impl Case {
     /// character(s).
     pub fn apply_to(&self, char: char) -> impl Iterator<Item = char> + use<> {
         match self {
-            Self::Upper => char.to_uppercase().collect::<SmallVec<[char; 2]>>(),
-            Self::Lower => char.to_lowercase().collect::<SmallVec<[char; 2]>>(),
+            Self::Upper => char.to_uppercase().collect::<InlineVec<char, 3>>(),
+            Self::Lower => char.to_lowercase().collect::<InlineVec<char, 3>>(),
         }
         .into_iter()
     }
@@ -76,7 +76,7 @@ impl TryFrom<char> for Case {
 // generalized to work with char iterators.
 pub trait CaseIterExt {
     fn get_casing(self) -> impl Iterator<Item = Case>;
-    fn get_casing_unfiltered(self) -> SmallVec<[Option<Case>; CHAR_STRING_INLINE_SIZE]>;
+    fn get_casing_unfiltered(self) -> InlineVec<Option<Case>, CHAR_STRING_INLINE_SIZE>;
 }
 impl<I: IntoIterator<Item = T>, T: Borrow<char>> CaseIterExt for I {
     /// Get an iterator of [`Case`] from a collection of characters. Note that this will not
@@ -89,7 +89,7 @@ impl<I: IntoIterator<Item = T>, T: Borrow<char>> CaseIterExt for I {
     /// Get casing for the provided string. Unlike [`Self::get_casing`], the output will always
     /// be the same length as the input string. If a character is neither uppercase nor lowercase,
     /// its corresponding case will be `None`.
-    fn get_casing_unfiltered(self) -> SmallVec<[Option<Case>; CHAR_STRING_INLINE_SIZE]> {
+    fn get_casing_unfiltered(self) -> InlineVec<Option<Case>, CHAR_STRING_INLINE_SIZE> {
         self.into_iter()
             .map(|c| Case::try_from(*c.borrow()).ok())
             .collect()

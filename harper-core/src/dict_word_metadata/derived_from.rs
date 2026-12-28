@@ -3,7 +3,7 @@ use std::{
     iter::Extend,
 };
 
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use crate::spell::CanonicalWordId;
 

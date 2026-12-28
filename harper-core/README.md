@@ -42,4 +42,3 @@ It is not recommended unless you need thread safety (i.e. you want to use someth
 ## Other Relevant Packages
 
 - [`harper-ls`](https://crates.io/crates/harper-ls)
-- [`harper-tree-sitter`](https://crates.io/crates/harper-tree-sitter)

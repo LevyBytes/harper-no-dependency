@@ -1,71 +1,66 @@
 use harper_core::spell::MutableDictionary;
-use harper_core::{Mask, Masker, Span};
-use harper_tree_sitter::TreeSitterMasker;
+use harper_core::{DictWordMetadata, Mask, Masker, Span};
 
+use crate::languages::Language;
+
+/// What a comment has in it if it is not to be checked.
+const IGNORE_MARKS: [&str; 8] = [
+    "spellchecker:ignore",
+    "spellchecker: ignore",
+    "spell-checker:ignore",
+    "spell-checker: ignore",
+    "spellcheck:ignore",
+    "spellcheck: ignore",
+    "harper:ignore",
+    "harper: ignore",
+];
+
+/// Finds the comments in the source code of a programming language.
 pub struct CommentMasker {
-    inner: TreeSitterMasker,
-    ignore_condition: Box<dyn Fn(&String) -> bool + Send + Sync>,
+    language: &'static Language,
 }
 
 impl CommentMasker {
+    pub fn new(language: &'static Language) -> Self {
+        Self { language }
+    }
+
+    /// Collect the names in the code, so that comments can have them.
     pub fn create_ident_dict(&self, source: &[char]) -> Option<MutableDictionary> {
-        self.inner.create_ident_dict(source)
-    }
+        let mut names: Vec<&[char]> = self
+            .language
+            .read(source)
+            .names
+            .into_iter()
+            .map(|place| &source[place])
+            .collect();
+        names.sort_unstable();
+        names.dedup();
 
-    pub fn new(
-        language: tree_sitter::Language,
-        ts_node_condition: fn(&tree_sitter::Node) -> bool,
-    ) -> Self {
-        Self::new_with_ignore_condition(
-            language,
-            ts_node_condition,
-            Box::new(|text| {
-                text.contains("spellchecker:ignore")
-                    || text.contains("spellchecker: ignore")
-                    || text.contains("spell-checker:ignore")
-                    || text.contains("spell-checker: ignore")
-                    || text.contains("spellcheck:ignore")
-                    || text.contains("spellcheck: ignore")
-                    || text.contains("harper:ignore")
-                    || text.contains("harper: ignore")
-            }),
-        )
-    }
-
-    pub fn new_with_ignore_condition(
-        language: tree_sitter::Language,
-        ts_node_condition: fn(&tree_sitter::Node) -> bool,
-        ignore_condition: Box<dyn Fn(&String) -> bool + Send + Sync>,
-    ) -> Self {
-        Self {
-            inner: TreeSitterMasker::new(language, ts_node_condition),
-            ignore_condition,
-        }
+        let mut dictionary = MutableDictionary::new();
+        dictionary.extend_words(
+            names
+                .into_iter()
+                .map(|name| (name, DictWordMetadata::default())),
+        );
+        Some(dictionary)
     }
 }
 
 impl Masker for CommentMasker {
     fn create_mask(&self, source: &[char]) -> Mask {
-        self.inner
-            .create_mask(source)
+        Mask::of_text(self.language.read(source).comments, source)
             .iter_allowed(source)
-            .filter_map(|(span, chars)| {
-                let mut span = span;
-                let mut text: String = chars.iter().collect();
-
+            .filter_map(|(mut span, chars)| {
                 // A real shebang only applies to the first line of the file.
-                // If tree-sitter merged the shebang with following comments,
-                // keep linting the remainder of the comment block.
-                if span.start == 0 && text.starts_with("#!") {
+                // The comments after it are still checked.
+                if span.start == 0 && chars.starts_with(&['#', '!']) {
                     span = trim_leading_shebang(span, chars)?;
-                    text = span.get_content(source).iter().collect();
                 }
 
-                if (self.ignore_condition)(&text) {
-                    None
-                } else {
-                    Some(span)
-                }
+                let text: String = span.get_content(source).iter().collect();
+                let is_ignored = IGNORE_MARKS.iter().any(|mark| text.contains(mark));
+                (!is_ignored).then_some(span)
             })
             .collect()
     }

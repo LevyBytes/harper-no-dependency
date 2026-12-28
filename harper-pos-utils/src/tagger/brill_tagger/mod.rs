@@ -3,8 +3,8 @@ mod patch;
 #[cfg(feature = "training")]
 use std::path::Path;
 
+use harper_json::{Deserialize, Serialize};
 use patch::Patch;
-use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "training")]
 use super::FreqDict;
@@ -183,12 +183,9 @@ impl BrillTagger<FreqDict> {
         let start = Instant::now();
 
         #[cfg(feature = "threaded")]
-        rayon::slice::ParallelSliceMut::par_sort_by_cached_key(
-            pruned_candidates.as_mut_slice(),
-            |candidate: &Patch| {
-                self.score_candidate(candidate.clone(), &sentences_tagged, &base_tags)
-            },
-        );
+        harper_parallel::sort_by_cached_key(&mut pruned_candidates, |candidate| {
+            self.score_candidate(candidate.clone(), &sentences_tagged, &base_tags)
+        });
 
         #[cfg(not(feature = "threaded"))]
         pruned_candidates.sort_by_cached_key(|candidate| {

@@ -3,13 +3,13 @@ use std::path::{Path, PathBuf};
 use harper_core::{Dialect, linting::FlatConfig, parsers::MarkdownOptions};
 use harper_error::{Result, bail};
 use harper_json::Value;
+use harper_json::{Deserialize, Serialize};
 use harper_os::{config_dir, data_local_dir, resolve_in};
-use serde::{Deserialize, Serialize};
 
 use crate::glob::GlobSet;
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub enum DiagnosticSeverity {
     Error,
     Warning,

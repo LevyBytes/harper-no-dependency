@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use super::{Setting, StructuredConfig};
 
@@ -50,7 +50,7 @@ pub enum HumanReadableSetting {
     Bool {
         name: String,
         state: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[json(default, skip_none)]
         label: Option<String>,
     },
     /// Selects one of many rules.
@@ -59,7 +59,7 @@ pub enum HumanReadableSetting {
         names: Vec<String>,
         /// The selected linter name, if any.
         name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[json(default, skip_none)]
         labels: Option<Vec<String>>,
     },
     Group {
@@ -206,7 +206,7 @@ mod tests {
             ],
         };
 
-        let json = harper_json::to_string(&settings).unwrap();
+        let json = harper_json::to_string(&settings);
         let decoded: HumanReadableStructuredConfig = harper_json::from_str(&json).unwrap();
 
         assert_eq!(decoded, settings);

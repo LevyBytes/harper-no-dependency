@@ -1,0 +1,26 @@
+# frozen
+require "x" # c1
+class Foo < Bar # c2
+  NAME = %w[a # b] # c3
+  R = /a#b\/"/ # c4
+  def ok?(x) = x / 2 # c5
+  def y; x.gsub(/[#"]/, "#{z("#")}") end # c6
+  puts "a # #{b # inner
+  }" # c7
+  t = <<~EOS + "x" # c8
+    # no "
+  EOS
+  u = ?# # c9
+  v = :"a # b" # c10
+  $stderr.puts %q(it is (nested) # no) # c11
+  w = a % b # c12
+  w <<-E # c13
+  # no
+  E
+end
+=begin
+block "
+=end
+x = %r{#//}i # c14
+__END__
+# no

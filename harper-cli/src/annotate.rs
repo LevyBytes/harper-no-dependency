@@ -1,8 +1,7 @@
 use std::borrow::Cow;
 
-use clap::ValueEnum;
+use harper_args::Value;
 use harper_core::{Document, Span, TokenKind, TokenStringExt};
-use strum::IntoEnumIterator;
 
 use crate::report::{Color, Label, Report};
 
@@ -43,7 +42,8 @@ impl Annotation {
                             span,
                             annotation_text: pos_tag
                                 .map_or("NONE".to_owned(), |upos| upos.to_string()),
-                            color: pos_tag.map_or(Color::Red, get_color_for_enum_variant),
+                            color: pos_tag
+                                .map_or(Color::Red, |upos| get_color_for_index(upos as usize)),
                         })
                     } else {
                         // Not a word, or a word with no metadata.
@@ -63,7 +63,7 @@ impl Annotation {
 }
 
 /// Represents how the tokens should be annotated.
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, Value)]
 pub(super) enum AnnotationType {
     /// UPOS (part of speech)
     Upos,
@@ -117,19 +117,6 @@ const COLORS: [u8; 64] = [
     122, 169, 76, 126, 173, 104, 155, 202, 108, 159, 206, 113, 188, 94, 141, 192, 99, 145, 220,
     127, 174, 81, 131, 178, 109,
 ];
-
-/// Gets the `Color` for an enum variant.
-///
-/// A given enum variant's color is consistent, meaning it will not change throughout multiple
-/// calls of this function or multiple runs of the application.
-#[must_use]
-fn get_color_for_enum_variant<T: IntoEnumIterator + PartialEq>(variant_to_color: T) -> Color {
-    get_color_for_index(
-        T::iter()
-            .position(|variant| variant == variant_to_color)
-            .unwrap(),
-    )
-}
 
 /// Gets the `Color` for a numeric index.
 ///

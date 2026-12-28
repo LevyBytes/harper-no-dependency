@@ -1,0 +1,11 @@
+//! c1
+/// c2
+fn f<'a>(x: &'a str) -> char { '"' } // c3
+/* c4 /* c5 */ c6 */
+let a = r#"// " no"#; // c7
+let b = b'\''; let c = b"//"; // c8
+let d = "a
+// no"; // c9
+let r#type = '\u{1F600}'; // c10
+#[doc = "//"] // c11
+m! { 'a: loop {} } // c12

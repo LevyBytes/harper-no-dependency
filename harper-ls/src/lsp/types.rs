@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use harper_json::Value;
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 pub use super::uri::Uri;
 
@@ -27,7 +27,6 @@ macro_rules! numeric_enum {
     ($(#[$doc:meta])* $name:ident { $($constant:ident = $value:expr),* $(,)? }) => {
         $(#[$doc])*
         #[derive(Debug, Eq, PartialEq, Copy, Clone, Hash, Deserialize, Serialize)]
-        #[serde(transparent)]
         pub struct $name(pub i32);
 
         impl $name {
@@ -57,39 +56,25 @@ numeric_enum!(
     WatchKind { DELETE = 4 }
 );
 
-#[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum NumberOrString {
-    Number(i32),
-    String(String),
-}
-
-#[derive(Debug, PartialEq, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, PartialEq, Clone, Default, Serialize)]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct Diagnostic {
     pub range: Range,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<DiagnosticSeverity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code: Option<NumberOrString>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     pub code_description: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub related_information: Option<Vec<Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<i32>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
 }
 
 #[derive(Debug, PartialEq, Clone, Default, Deserialize, Serialize)]
+#[json(skip_none)]
 pub struct Command {
     pub title: String,
     pub command: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub arguments: Option<Vec<Value>>,
 }
 
@@ -104,53 +89,42 @@ impl Command {
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct TextEdit {
     pub range: Range,
     pub new_text: String,
 }
 
 #[derive(Debug, PartialEq, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct WorkspaceEdit {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<HashMap<Uri, Vec<TextEdit>>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub document_changes: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub change_annotations: Option<Value>,
 }
 
-#[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(transparent)]
+#[derive(Debug, Eq, PartialEq, Clone, Serialize)]
 pub struct CodeActionKind(pub Cow<'static, str>);
 
 impl CodeActionKind {
     pub const QUICKFIX: Self = Self(Cow::Borrowed("quickfix"));
 }
 
-#[derive(Debug, PartialEq, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, PartialEq, Clone, Default, Serialize)]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct CodeAction {
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<CodeActionKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<Vec<Diagnostic>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<WorkspaceEdit>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<Command>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_preferred: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
 }
 
-#[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[derive(Debug, PartialEq, Clone, Serialize)]
+#[json(untagged)]
 pub enum CodeActionOrCommand {
     Command(Command),
     CodeAction(Box<CodeAction>),
@@ -166,13 +140,13 @@ pub struct WorkspaceFolder {
 
 /// The parts of the `initialize` request harper-ls reads.
 #[derive(Debug, PartialEq, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct InitializeParams {
-    #[serde(default)]
+    #[json(default)]
     pub workspace_folders: Option<Vec<WorkspaceFolder>>,
-    #[serde(default)]
+    #[json(default)]
     pub root_uri: Option<Uri>,
-    #[serde(default)]
+    #[json(default)]
     pub root_path: Option<String>,
 }
 
@@ -180,74 +154,64 @@ pub struct InitializeParams {
 pub struct InitializedParams {}
 
 #[derive(Debug, PartialEq, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct InitializeResult {
     pub capabilities: ServerCapabilities,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub server_info: Option<ServerInfo>,
 }
 
 #[derive(Debug, PartialEq, Clone, Default, Serialize)]
+#[json(skip_none)]
 pub struct ServerInfo {
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct ServerCapabilities {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub text_document_sync: Option<TextDocumentSyncCapability>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub code_action_provider: Option<CodeActionProviderCapability>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub execute_command_provider: Option<ExecuteCommandOptions>,
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
-#[serde(untagged)]
+#[json(untagged)]
 pub enum TextDocumentSyncCapability {
     Options(TextDocumentSyncOptions),
 }
 
 #[derive(Debug, PartialEq, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct TextDocumentSyncOptions {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub open_close: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<TextDocumentSyncKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub will_save: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub will_save_wait_until: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub save: Option<TextDocumentSyncSaveOptions>,
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
-#[serde(untagged)]
+#[json(untagged)]
 pub enum TextDocumentSyncSaveOptions {
     Supported(bool),
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
-#[serde(untagged)]
+#[json(untagged)]
 pub enum CodeActionProviderCapability {
     Simple(bool),
 }
 
 #[derive(Debug, PartialEq, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct ExecuteCommandOptions {
     pub commands: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub work_done_progress: Option<bool>,
 }
 
 #[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct TextDocumentItem {
     pub uri: Uri,
     pub language_id: String,
@@ -267,30 +231,30 @@ pub struct VersionedTextDocumentIdentifier {
 }
 
 #[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct DidOpenTextDocumentParams {
     pub text_document: TextDocumentItem,
 }
 
 #[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct TextDocumentContentChangeEvent {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[json(default, skip_none)]
     pub range: Option<Range>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[json(default, skip_none)]
     pub range_length: Option<u32>,
     pub text: String,
 }
 
 #[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct DidChangeTextDocumentParams {
     pub text_document: VersionedTextDocumentIdentifier,
     pub content_changes: Vec<TextDocumentContentChangeEvent>,
 }
 
 #[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct DidCloseTextDocumentParams {
     pub text_document: TextDocumentIdentifier,
 }
@@ -298,7 +262,7 @@ pub struct DidCloseTextDocumentParams {
 #[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
 pub struct FileEvent {
     pub uri: Uri,
-    #[serde(rename = "type")]
+    #[json(rename = "type")]
     pub typ: FileChangeType,
 }
 
@@ -315,39 +279,37 @@ pub struct DidChangeConfigurationParams {
 #[derive(Debug, PartialEq, Clone, Deserialize, Serialize)]
 pub struct ExecuteCommandParams {
     pub command: String,
-    #[serde(default)]
+    #[json(default)]
     pub arguments: Vec<Value>,
 }
 
 /// The parts of the `textDocument/codeAction` request harper-ls reads.
 #[derive(Debug, PartialEq, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase")]
 pub struct CodeActionParams {
     pub text_document: TextDocumentIdentifier,
     pub range: Range,
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
+#[json(skip_none)]
 pub struct PublishDiagnosticsParams {
     pub uri: Uri,
     pub diagnostics: Vec<Diagnostic>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<i32>,
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
 pub struct LogMessageParams {
-    #[serde(rename = "type")]
+    #[json(rename = "type")]
     pub typ: MessageType,
     pub message: String,
 }
 
 #[derive(Debug, PartialEq, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct ConfigurationItem {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub scope_uri: Option<Uri>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
 }
 
@@ -357,11 +319,10 @@ pub struct ConfigurationParams {
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct Registration {
     pub id: String,
     pub method: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub register_options: Option<Value>,
 }
 
@@ -371,16 +332,15 @@ pub struct RegistrationParams {
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
-#[serde(untagged)]
+#[json(untagged)]
 pub enum GlobPattern {
     String(String),
 }
 
 #[derive(Debug, PartialEq, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[json(rename_all = "camelCase", skip_none)]
 pub struct FileSystemWatcher {
     pub glob_pattern: GlobPattern,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<WatchKind>,
 }
 

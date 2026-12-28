@@ -1,0 +1,9 @@
+// c1
+const a = /[/"]\/\/ /g; // c2
+const b = x / 2 / 3; // c3
+const c = `a ${b /* c4 */ + `//`} // no`; // c5
+const d = <div a="//" b={1 /* c6 */} // c7
+>http://no don't {/* c8 */} <b/> // no </div>; // c9
+const e = (<T,>(x: T) => x); // c10
+if (a < b && c > d) {} // c11
+return <><p>// no</p></>; // c12

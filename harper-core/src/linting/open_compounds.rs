@@ -1,9 +1,10 @@
+use harper_collections::HashMap;
+
 use crate::expr::{Expr, LongestMatchOf, SequenceExpr};
 use crate::{Lrc, Token, patterns::WordSet};
 
 use super::{ExprLinter, Lint, LintKind, Suggestion};
 use crate::linting::expr_linter::Chunk;
-use hashbrown::HashMap;
 
 pub struct OpenCompounds {
     expr: LongestMatchOf,
@@ -24,7 +25,7 @@ impl Default for OpenCompounds {
             "in front",
             "up to",
         ];
-        let mut compound_to_phrase = HashMap::new();
+        let mut compound_to_phrase = HashMap::default();
         for phrase in phrases {
             compound_to_phrase.insert(
                 phrase

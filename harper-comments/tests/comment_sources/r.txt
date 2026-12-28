@@ -1,0 +1,10 @@
+# c1
+f.x <- function(a, b = "# no") { # c2
+  c <- '# no "' # c3
+  d <- r"(# no ")" # c4
+  `a # b` <- 5 %in% c # c5
+  e$f[["g"]] ~ h # c6
+}
+x <- "multi
+# no
+" # c7

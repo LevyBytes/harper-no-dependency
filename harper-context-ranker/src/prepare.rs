@@ -1,16 +1,15 @@
 //! Turns the Common Pile subsets into training examples and a vocabulary.
 
+use harper_collections::{HashMap, HashSet};
+
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hashbrown::{HashMap, HashSet};
-use rayon::prelude::*;
-
 use crate::corpus::{
-    FileTask, Split, SplitMix, context_ids, file_tasks, for_each_document, is_target_shape,
-    make_typo, stable_hash, vocabulary, word_id, word_ids,
+    FileTask, Split, SplitMix, Vocabulary, context_ids, file_tasks, for_each_document,
+    is_target_shape, make_typo, stable_hash, vocabulary, word_id, word_ids,
 };
 use crate::ranker::CONTEXT_RADIUS;
 use crate::training::RankerExample;
@@ -54,7 +53,7 @@ struct Stats {
 /// What every example of one run shares.
 struct Run<'a, S: Speller> {
     speller: &'a S,
-    vocab: &'a HashMap<String, u16>,
+    vocab: &'a Vocabulary,
     seed: u64,
     stats: &'a Stats,
 }
@@ -83,7 +82,7 @@ fn count_words(
     speller: &impl Speller,
     seed: u64,
 ) -> io::Result<HashMap<String, u64>> {
-    let mut counts = HashMap::new();
+    let mut counts = HashMap::default();
 
     for_each_selected(task, speller, seed, |doc| {
         if doc.split == Split::Train {
@@ -243,14 +242,13 @@ fn build_vocabulary(
     vocab_size: usize,
     seed: u64,
 ) -> io::Result<Vec<String>> {
-    let per_file: Vec<HashMap<String, u64>> = tasks
-        .par_iter()
-        .map(|task| {
-            let counts = count_words(task, speller, seed)?;
-            eprintln!("counted {}", task.path.display());
-            Ok(counts)
-        })
-        .collect::<io::Result<_>>()?;
+    let per_file: Vec<HashMap<String, u64>> = harper_parallel::map(tasks, |task| {
+        let counts = count_words(task, speller, seed)?;
+        eprintln!("counted {}", task.path.display());
+        Ok(counts)
+    })
+    .into_iter()
+    .collect::<io::Result<_>>()?;
 
     Ok(vocabulary(
         per_file,
@@ -283,7 +281,7 @@ pub fn prepare(
     }
 
     let words = build_vocabulary(&tasks, speller, vocab_size, seed)?;
-    fs::write(output.join("vocab.json"), harper_json::to_vec(&words)?)?;
+    fs::write(output.join("vocab.json"), harper_json::to_string(&words))?;
     eprintln!("vocabulary has {} words", words.len());
 
     let vocab = word_ids(&words);
@@ -295,11 +293,13 @@ pub fn prepare(
         stats: &stats,
     };
 
-    tasks.par_iter().try_for_each(|task| {
+    harper_parallel::map(&tasks, |task| {
         write_examples(task, output, &run)?;
         eprintln!("wrote {}", task.path.display());
-        Ok::<(), io::Error>(())
-    })?;
+        Ok(())
+    })
+    .into_iter()
+    .collect::<io::Result<()>>()?;
 
     let summary = harper_json::json!({
         "scale": scale,
@@ -314,7 +314,7 @@ pub fn prepare(
     });
     fs::write(
         output.join("prepare-stats.json"),
-        harper_json::to_vec_pretty(&summary)?,
+        harper_json::to_string_pretty(&summary),
     )?;
     println!("{summary}");
 
@@ -323,11 +323,11 @@ pub fn prepare(
 
 #[cfg(test)]
 mod tests {
+    use harper_collections::HashSet;
     use std::fs;
     use std::path::Path;
 
     use harper_deflate::{Level, gzip};
-    use hashbrown::HashSet;
 
     use super::{SentenceWord, Speller, prepare};
     use crate::corpus::{GROUPS, Split};
@@ -362,7 +362,7 @@ mod tests {
     impl FakeSpeller {
         fn new(texts: &[&str]) -> Self {
             let speller = Self {
-                words: HashSet::new(),
+                words: HashSet::default(),
                 offers_candidates: true,
             };
             let words = texts

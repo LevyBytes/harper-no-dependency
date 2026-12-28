@@ -1,6 +1,6 @@
 use crate::expr::{Expr, ExprMap, FixedPhrase, LongestMatchOf};
-use hashbrown::HashMap;
-use serde::{Deserialize, Serialize};
+use harper_collections::HashMap;
+use harper_json::{Deserialize, Serialize};
 
 use super::{ExprLinter, LintGroup};
 use super::{Lint, LintKind, Suggestion};

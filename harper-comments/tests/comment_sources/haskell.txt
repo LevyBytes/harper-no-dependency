@@ -1,0 +1,14 @@
+{-# LANGUAGE X #-}
+-- c1
+module Foo where -- c2
+{- c3 {- c4 -} "-} -}
+import A
+x = "-- no" -- c5
+y' = '"' : foldl' f '\'' "{-" -- c6
+a --> b = a |-- b -- c7
+z = [q| -- no |] -- c8
+w = [x | x <- xs] -- c9
+--- c10
+--| no
+v = "a\
+    \-- no" -- c12

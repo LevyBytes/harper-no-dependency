@@ -1,6 +1,6 @@
 use std::{fmt::Display, marker::PhantomData, ops::Range};
 
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use crate::Token;
 
@@ -22,7 +22,7 @@ pub struct Span<T> {
     /// Note that [`Span`] represents an exclusive range. This means that a `Span::new(0, 5)` will
     /// cover the values `0, 1, 2, 3, 4`; it will not cover the `5`.
     pub end: usize,
-    #[serde(skip)]
+    #[json(skip)]
     span_type: PhantomData<T>,
 }
 

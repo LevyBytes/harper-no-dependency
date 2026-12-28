@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use super::{Parser, PlainEnglish};
 use crate::{Span, Token, TokenKind, TokenStringExt, VecExt, offsets::build_byte_to_char_map};

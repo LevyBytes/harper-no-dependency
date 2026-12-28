@@ -1,4 +1,4 @@
-use hashbrown::HashMap;
+use harper_collections::HashMap;
 
 use crate::{UPOS, word_counter::WordCounter};
 

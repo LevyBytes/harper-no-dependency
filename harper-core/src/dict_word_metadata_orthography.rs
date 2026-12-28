@@ -1,6 +1,6 @@
 use crate::CharStringExt;
 use crate::char_ext::CharExt;
-use serde::{Deserialize, Serialize};
+use crate::flags::flags;
 
 /// Orthography information.
 pub enum Orthography {
@@ -29,12 +29,11 @@ pub enum Orthography {
 /// properties in the future, we will need to switch this to a larger type.
 type OrthographyFlagsUnderlyingType = u16;
 
-bitflags::bitflags! {
+flags! {
     /// A collection of bit flags used to represent orthographic properties of a word.
     ///
     /// This is generally used to allow a word (or similar) to be tagged with multiple orthographic
     /// properties.
-    #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, PartialOrd, Serialize)]
     pub struct OrthFlags: OrthographyFlagsUnderlyingType {
         const LOWERCASE = Orthography::Lowercase as OrthographyFlagsUnderlyingType;
         const TITLECASE = Orthography::Titlecase as OrthographyFlagsUnderlyingType;

@@ -1,4 +1,4 @@
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use harper_core::{
     DictWordMetadata, Document, NounData, Number, OrderedFloat, Punctuation, TokenKind,

@@ -1,0 +1,14 @@
+# c1
+// c2
+/* c3 */
+resource "a" "b" { # c4
+  x = "http://a.b/#no" # c5
+  y = "${var.z["#"]} // no" // c6
+  z = <<EOT
+# no
+  EOT
+  w = <<-EOT # c7
+    // no
+    EOT
+  v = 1 / 2 // c8
+}

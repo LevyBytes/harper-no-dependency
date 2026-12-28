@@ -1,4 +1,4 @@
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use crate::expr::{Expr, FirstMatchOf, WordExprGroup};
 use crate::thesaurus_helper;

@@ -1,12 +1,12 @@
-use is_macro::Is;
-use serde::{Deserialize, Serialize};
+use harper_derive::Is;
+use harper_json::{Deserialize, Serialize};
 
 use crate::Currency;
 
 #[derive(
     Debug, Is, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Default, Hash,
 )]
-#[serde(tag = "kind")]
+#[json(tag = "kind")]
 pub enum Punctuation {
     /// `°`
     Degree,

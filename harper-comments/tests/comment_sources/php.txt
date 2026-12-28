@@ -1,0 +1,17 @@
+<html> # no // no
+<?php
+# c1
+// c2
+/* c3 */
+#[Attr] // c4
+$a = "x // no"; // c5
+$b = 'it\'s # no'; # c6
+$c = <<<EOT
+  // no
+  EOT; // c7
+$d = <<<'EOT'
+# no
+EOT . "x"; // c8
+$e = 1 / 2; // c9 ?> text // no
+<?= $x // c10 ?> don't # no
+<?php foo(); // c11

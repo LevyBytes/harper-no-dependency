@@ -1,0 +1,7 @@
+//// module
+/// doc
+pub fn main() { // c1
+  io.println("// no \" ") // c2
+  let x = 1 // c3
+}
+type Foo { Bar(x: Int) } // c4

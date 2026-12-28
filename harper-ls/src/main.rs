@@ -1,7 +1,9 @@
 #![doc = include_str!("../README.md")]
 
+use std::io;
+use std::net::TcpListener;
+
 use config::Config;
-use tokio::net::TcpListener;
 mod backend;
 mod config;
 mod diagnostics;
@@ -15,7 +17,7 @@ mod lsp;
 mod pos_conv;
 
 use backend::Backend;
-use clap::Parser;
+use harper_args::Arguments;
 
 static DEFAULT_ADDRESS: &str = "127.0.0.1:4000";
 
@@ -23,31 +25,28 @@ static DEFAULT_ADDRESS: &str = "127.0.0.1:4000";
 /// environments.
 ///
 /// Will listen on 127.0.0.1:4000 by default.
-#[derive(Debug, Parser)]
-#[command(version, about)]
+#[derive(Debug, Arguments)]
 struct Args {
     /// Set to listen on standard input / output rather than TCP.
-    #[arg(short, long, default_value_t = false)]
+    #[arg(short, long)]
     stdio: bool,
 }
 
-// Setting worker threads to one means the process will use about two threads total
-// This is because worker threads do not include blocking threads
-#[tokio::main(worker_threads = 1)]
-async fn main() -> harper_error::Result<()> {
+fn main() -> harper_error::Result<()> {
     let args = Args::parse();
     let config = Config::default();
 
     if args.stdio {
-        let stdin = tokio::io::stdin();
-        let stdout = tokio::io::stdout();
-        lsp::serve(stdin, stdout, |client| Backend::new(client, config)).await;
+        lsp::serve(io::stdin(), io::stdout(), |client| {
+            Backend::new(client, config)
+        });
     } else {
-        let listener = TcpListener::bind(DEFAULT_ADDRESS).await.unwrap();
+        let listener = TcpListener::bind(DEFAULT_ADDRESS)?;
         println!("Listening on {DEFAULT_ADDRESS}");
-        let (stream, _) = listener.accept().await.unwrap();
-        let (read, write) = tokio::io::split(stream);
-        lsp::serve(read, write, |client| Backend::new(client, config)).await;
+        let (stream, _) = listener.accept()?;
+        lsp::serve(stream.try_clone()?, stream, |client| {
+            Backend::new(client, config)
+        });
     }
 
     Ok(())

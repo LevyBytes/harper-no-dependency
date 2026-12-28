@@ -1,0 +1,13 @@
+// c1
+/* c2 /* c3 */ c4 */
+object Foo extends App { // c5
+  val a = '"' // c6
+  val b = "// no" // c7
+  val c = s"a ${b + "//"} $a" // c8
+  val d = """
+    // no " """ // c9
+  val e = 'sym // c10
+  /** doc */
+  def f[T](x: T): Unit = x match { case _ => () } // c11
+  val g = f"${x}%2.2f" // c12
+}

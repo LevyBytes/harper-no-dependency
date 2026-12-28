@@ -5,12 +5,15 @@
 //! in each direction, and the two hidden states of each word go through one linear layer. A
 //! word whose output is above 0.5 is part of a noun phrase.
 
-use hashbrown::HashMap;
+use harper_collections::HashMap;
 
 use crate::{UPOS, chunker::Chunker};
 
 #[cfg(feature = "training")]
 mod training;
+
+/// The words the model knows, with their numbers.
+type Vocabulary = HashMap<String, usize>;
 
 /// The vocabulary index of words the model has not seen.
 const UNK_IDX: usize = 1;
@@ -101,7 +104,7 @@ impl Lstm {
 /// A [`Chunker`] that runs the trained bidirectional LSTM directly.
 #[derive(Debug, Clone)]
 pub struct NeuralChunker {
-    vocab: HashMap<String, usize>,
+    vocab: Vocabulary,
     words: Matrix,
     tags: Matrix,
     forward: Lstm,
@@ -132,7 +135,7 @@ impl NeuralChunker {
         model_bytes: impl AsRef<[u8]>,
         vocab_bytes: impl AsRef<[u8]>,
     ) -> Result<Self, ModelError> {
-        let vocab: HashMap<String, usize> = harper_json::from_slice(vocab_bytes.as_ref())
+        let vocab: Vocabulary = harper_json::from_slice(vocab_bytes.as_ref())
             .map_err(|e| ModelError(format!("vocabulary: {e}")))?;
         let (record, _) = mpk::read(model_bytes.as_ref(), 0, 0)?;
         let item = record.get("item")?;

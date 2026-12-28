@@ -1,4 +1,4 @@
-use hashbrown::HashSet;
+use harper_collections::HashSet;
 
 use crate::{
     CharStringExt, Token, TokenStringExt,
@@ -58,7 +58,7 @@ impl<D: Dictionary> ExprLinter for MassPlurals<D> {
     fn match_to_lint(&self, toks: &[Token], src: &[char]) -> Option<Lint> {
         let invalid_plural_toks = toks;
 
-        let mut valid_singulars: HashSet<Box<[char]>> = HashSet::new();
+        let mut valid_singulars: HashSet<Box<[char]>> = HashSet::default();
 
         if invalid_plural_toks.len() != 1 {
             // Multiple tokens means we matched a fixed phrase

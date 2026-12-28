@@ -1,0 +1,14 @@
+# c1
+<# c2 #>
+function Get-Foo { # c3
+  $a = "x # no `" $(Get-Bar "y") ""q"" #" # c4
+  $b = 'a # '' no' # c5
+  $c = @"
+# no " it
+"@ # c6
+  $d = @{ a = 1 } # c7
+  [System.IO.File]::Exists($a) # c8
+  $e = a#b # c9
+  $f = `
+    1 # c10
+}

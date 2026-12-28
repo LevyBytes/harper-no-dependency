@@ -1,10 +1,9 @@
+use harper_collections::{HashMap, IndexMap};
+
 use std::{
     ops::Index,
     sync::{Arc, LazyLock},
 };
-
-use harper_collections::IndexMap;
-use hashbrown::HashMap;
 
 use crate::{
     DictWordMetadata,
@@ -154,7 +153,7 @@ impl WordMap {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             canonical: IndexMap::with_capacity(capacity),
-            case_folded: HashMap::new(),
+            case_folded: HashMap::default(),
         }
     }
 
@@ -208,21 +207,11 @@ impl WordMap {
 
 impl Extend<WordMapEntry> for WordMap {
     fn extend<T: IntoIterator<Item = WordMapEntry>>(&mut self, iter: T) {
-        // [Copied from HashBrown::map::HashMap::extend]
-        // Keys may be already present or show multiple times in the iterator.
-        // Reserve the entire hint lower bound if the map is empty.
-        // Otherwise reserve half the hint (rounded up), so the map
-        // will only resize twice in the worst case.
-        let iter = iter.into_iter();
-        let reserve = if self.is_empty() {
-            iter.size_hint().0
-        } else {
-            iter.size_hint().0.div_ceil(2)
-        };
-        self.reserve(reserve);
-        iter.for_each(move |wme| {
-            self.insert(wme);
-        });
+        let entries = iter.into_iter();
+        self.reserve(entries.size_hint().0);
+        for entry in entries {
+            self.insert(entry);
+        }
     }
 }
 

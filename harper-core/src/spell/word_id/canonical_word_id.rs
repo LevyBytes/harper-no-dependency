@@ -1,7 +1,7 @@
 use std::hash::BuildHasher;
 
-use foldhash::fast::FixedState;
-use serde::{Deserialize, Serialize};
+use harper_collections::FastState;
+use harper_json::{Deserialize, Serialize};
 
 use super::CaseFoldedWordId;
 use crate::CharString;
@@ -15,7 +15,7 @@ pub struct CanonicalWordId {
 impl CanonicalWordId {
     /// Create a Word ID from a character slice.
     pub fn from_word_chars(chars: impl AsRef<[char]>) -> Self {
-        let hash = FixedState::default().hash_one(chars.as_ref());
+        let hash = FastState::fixed().hash_one(chars.as_ref());
 
         Self { hash }
     }

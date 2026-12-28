@@ -1,6 +1,6 @@
 use crate::{Span, Token};
+use harper_collections::IterExt;
 use harper_paste::paste;
-use itertools::Itertools;
 
 macro_rules! create_fns_for {
     ($thing:ident) => {
@@ -97,17 +97,13 @@ pub trait TokenStringExt: private::Sealed {
     /// Grab the span that represents the beginning of the first element and the
     /// end of the last element.
     fn span(&self) -> Option<Span<char>> {
-        let min_max = self
-            .tokens()
-            .iter()
-            .flat_map(|v| [v.span.start, v.span.end].into_iter())
-            .minmax();
+        let ends = || {
+            self.tokens()
+                .iter()
+                .flat_map(|v| [v.span.start, v.span.end])
+        };
 
-        match min_max {
-            itertools::MinMaxResult::NoElements => None,
-            itertools::MinMaxResult::OneElement(min) => Some(Span::new(min, min)),
-            itertools::MinMaxResult::MinMax(min, max) => Some(Span::new(min, max)),
-        }
+        Some(Span::new(ends().min()?, ends().max()?))
     }
 
     /// Get a reference to a token by index, with negative numbers counting from the end.

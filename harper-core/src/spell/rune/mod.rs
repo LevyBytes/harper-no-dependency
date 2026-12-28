@@ -12,8 +12,8 @@ pub use self::word_list::parse_word_list;
 
 #[cfg(test)]
 mod tests {
+    use harper_collections::HashSet;
     use harper_json::json;
-    use hashbrown::HashSet;
     use std::sync::LazyLock;
 
     use super::super::word_map::WordMap;

@@ -1,0 +1,10 @@
+[package]
+name = "harper-derive"
+version = "3.4.0"
+edition = "2024"
+description = "Derives the methods and traits of the structs and enums in Harper, with no dependencies."
+license = "Apache-2.0"
+repository = "https://github.com/LevyBytes/harper-no-dependency"
+
+[lib]
+proc-macro = true

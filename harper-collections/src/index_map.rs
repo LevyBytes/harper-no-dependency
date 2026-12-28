@@ -4,7 +4,8 @@ use std::hash::{BuildHasher, Hash};
 use std::ops::Index;
 use std::vec;
 
-use hashbrown::{DefaultHashBuilder, HashTable};
+use crate::FastState;
+use crate::index_table::IndexTable;
 
 /// A hash map that keeps its entries in the order they were inserted, so that each can also be found
 /// by its index. Entries cannot be removed.
@@ -12,8 +13,8 @@ use hashbrown::{DefaultHashBuilder, HashTable};
 pub struct IndexMap<K, V> {
     entries: Vec<(K, V)>,
     /// The index of every entry, found by the hash of its key.
-    indices: HashTable<usize>,
-    hasher: DefaultHashBuilder,
+    indices: IndexTable,
+    hasher: FastState,
 }
 
 impl<K, V> IndexMap<K, V> {
@@ -24,8 +25,8 @@ impl<K, V> IndexMap<K, V> {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             entries: Vec::with_capacity(capacity),
-            indices: HashTable::with_capacity(capacity),
-            hasher: DefaultHashBuilder::default(),
+            indices: IndexTable::with_capacity(capacity),
+            hasher: FastState::default(),
         }
     }
 
@@ -56,25 +57,17 @@ impl<K, V> IndexMap<K, V> {
 impl<K: Hash + Eq, V> IndexMap<K, V> {
     /// Make room for at least `additional` more entries.
     pub fn reserve(&mut self, additional: usize) {
-        let Self {
-            entries,
-            indices,
-            hasher,
-        } = self;
-
-        entries.reserve(additional);
-        indices.reserve(additional, |&index| hasher.hash_one(&entries[index].0));
+        self.entries.reserve(additional);
+        self.indices.reserve(additional);
     }
 
     pub fn get_index_of<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> Option<usize>
     where
         K: Borrow<Q>,
     {
-        self.indices
-            .find(self.hasher.hash_one(key), |&index| {
-                self.entries[index].0.borrow() == key
-            })
-            .copied()
+        self.indices.find(self.hasher.hash_one(key), |index| {
+            self.entries[index].0.borrow() == key
+        })
     }
 
     pub fn get<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> Option<&V>
@@ -100,17 +93,9 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
             return (index, Some(old));
         }
 
-        let Self {
-            entries,
-            indices,
-            hasher,
-        } = self;
-        let index = entries.len();
-
-        indices.insert_unique(hasher.hash_one(&key), index, |&index| {
-            hasher.hash_one(&entries[index].0)
-        });
-        entries.push((key, value));
+        let index = self.entries.len();
+        self.indices.insert(self.hasher.hash_one(&key), index);
+        self.entries.push((key, value));
 
         (index, None)
     }

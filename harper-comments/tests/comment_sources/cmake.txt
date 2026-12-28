@@ -1,0 +1,7 @@
+# c1
+set(a "# no" b\#c) # c2
+#[[ c3
+]] message(STATUS [[# no]]) # c4
+#[=[ c5 ]] ]=]
+if(x) # c6
+endif()

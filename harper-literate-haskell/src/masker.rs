@@ -63,7 +63,12 @@ impl Masker for LiterateHaskellMasker {
 
             let end_loc = location + line.len();
             if (!in_code_env && self.text) || (in_code_env && self.code) {
-                let start_loc = if line_is_bird { location + 2 } else { location };
+                // A line that is being written can have only the mark.
+                let start_loc = if line_is_bird {
+                    (location + 2).min(end_loc)
+                } else {
+                    location
+                };
                 mask.push_allowed(Span::new(start_loc, end_loc));
             }
 
@@ -78,8 +83,8 @@ impl Masker for LiterateHaskellMasker {
 
 #[cfg(test)]
 mod tests {
+    use harper_collections::IterExt;
     use harper_core::{Masker, Span};
-    use itertools::Itertools;
 
     use super::LiterateHaskellMasker;
 
@@ -113,6 +118,23 @@ Text here
                 .collect_vec(),
             vec![Span::new(13, 39), Span::new(42, 52), Span::new(55, 78)],
         );
+    }
+
+    #[test]
+    fn a_line_with_only_the_mark_is_empty() {
+        for source in ["Text\n>", "\n>\n>\n"] {
+            let source = source.chars().collect_vec();
+            for masker in [
+                LiterateHaskellMasker::text_only(),
+                LiterateHaskellMasker::code_only(),
+            ] {
+                let mask = masker.create_mask(&source);
+                assert!(
+                    mask.iter_allowed(&source)
+                        .all(|(_, text)| !text.contains(&'>'))
+                );
+            }
+        }
     }
 
     #[test]

@@ -10,53 +10,44 @@
 
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::future::Future;
-use std::io::ErrorKind;
-use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use harper_json::{Map, Value};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::AbortHandle;
+use harper_json::{DeserializeOwned, Map, Serialize, Value};
 
 use super::jsonrpc::{Error, Result};
 use super::types::*;
 use crate::log::{error, info, warn};
 
-/// The handlers of the messages harper-ls answers.
+/// The handlers of the messages harper-ls answers. Every request has a thread of its own, and all
+/// notifications share one.
 pub trait LanguageServer: Send + Sync + 'static {
-    fn initialize(
-        &self,
-        params: InitializeParams,
-    ) -> impl Future<Output = Result<InitializeResult>> + Send;
-    fn initialized(&self, params: InitializedParams) -> impl Future<Output = ()> + Send;
-    fn shutdown(&self) -> impl Future<Output = Result<()>> + Send;
-    fn did_open(&self, params: DidOpenTextDocumentParams) -> impl Future<Output = ()> + Send;
-    fn did_change(&self, params: DidChangeTextDocumentParams) -> impl Future<Output = ()> + Send;
-    fn did_close(&self, params: DidCloseTextDocumentParams) -> impl Future<Output = ()> + Send;
-    fn did_change_watched_files(
-        &self,
-        params: DidChangeWatchedFilesParams,
-    ) -> impl Future<Output = ()> + Send;
-    fn did_change_configuration(
-        &self,
-        params: DidChangeConfigurationParams,
-    ) -> impl Future<Output = ()> + Send;
-    fn execute_command(
-        &self,
-        params: ExecuteCommandParams,
-    ) -> impl Future<Output = Result<Option<Value>>> + Send;
+    fn initialize(&self, params: InitializeParams) -> Result<InitializeResult>;
+    fn initialized(&self, params: InitializedParams);
+    fn shutdown(&self) -> Result<()>;
+    fn did_open(&self, params: DidOpenTextDocumentParams);
+    fn did_change(&self, params: DidChangeTextDocumentParams);
+    fn did_close(&self, params: DidCloseTextDocumentParams);
+    fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams);
+    fn did_change_configuration(&self, params: DidChangeConfigurationParams);
+    fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<Value>>;
+    /// Nothing is done with the answer once `is_cancelled` is set.
     fn code_action(
         &self,
         params: CodeActionParams,
-    ) -> impl Future<Output = Result<Option<CodeActionResponse>>> + Send;
+        is_cancelled: &AtomicBool,
+    ) -> Result<Option<CodeActionResponse>>;
 }
 
 /// The largest message body read, to keep a bad header from asking for any amount of memory.
 const MAX_BODY: usize = 1 << 30;
+
+/// How long the work that is not finished can go on after the last message.
+const GRACE: Duration = Duration::from_millis(200);
 
 const UNINITIALIZED: u8 = 0;
 const INITIALIZING: u8 = 1;
@@ -77,10 +68,6 @@ fn response(id: Value, outcome: Result<Value>) -> Value {
         Ok(result) => message([("id", id), ("result", result)]),
         Err(error) => message([("id", id), ("error", error.to_value())]),
     }
-}
-
-fn to_value(value: impl Serialize) -> Result<Value> {
-    harper_json::to_value(&value).map_err(|_| Error::internal_error())
 }
 
 /// Parameters a method requires.
@@ -104,13 +91,13 @@ pub struct Client {
 }
 
 struct ClientInner {
-    out: mpsc::UnboundedSender<Value>,
+    out: Sender<Option<Value>>,
     next_id: AtomicI64,
-    waiting: Mutex<HashMap<i64, oneshot::Sender<Result<Value>>>>,
+    waiting: Mutex<HashMap<i64, Sender<Result<Value>>>>,
 }
 
 impl Client {
-    fn new(out: mpsc::UnboundedSender<Value>) -> Self {
+    fn new(out: Sender<Option<Value>>) -> Self {
         Self {
             inner: Arc::new(ClientInner {
                 out,
@@ -122,30 +109,27 @@ impl Client {
 
     fn send(&self, message: Value) {
         // The writer is gone only once the server has stopped.
-        let _ = self.inner.out.send(message);
+        let _ = self.inner.out.send(Some(message));
     }
 
     fn notify(&self, method: &str, params: impl Serialize) {
-        match to_value(params) {
-            Ok(params) => self.send(message([
-                ("method", Value::from(method)),
-                ("params", params),
-            ])),
-            Err(_) => error!("Unable to serialize the parameters of {method}"),
-        }
+        self.send(message([
+            ("method", Value::from(method)),
+            ("params", harper_json::to_value(&params)),
+        ]));
     }
 
-    async fn request(&self, method: &str, params: impl Serialize) -> Result<Value> {
+    fn request(&self, method: &str, params: impl Serialize) -> Result<Value> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let (sender, receiver) = oneshot::channel();
+        let (sender, receiver) = mpsc::channel();
         self.inner.waiting.lock().unwrap().insert(id, sender);
         self.send(message([
             ("id", Value::from(id)),
             ("method", Value::from(method)),
-            ("params", to_value(params)?),
+            ("params", harper_json::to_value(&params)),
         ]));
         receiver
-            .await
+            .recv()
             .unwrap_or_else(|_| Err(Error::internal_error()))
     }
 
@@ -163,7 +147,7 @@ impl Client {
         }
     }
 
-    pub async fn log_message(&self, typ: MessageType, message: impl Display) {
+    pub fn log_message(&self, typ: MessageType, message: impl Display) {
         self.notify(
             "window/logMessage",
             LogMessageParams {
@@ -173,23 +157,20 @@ impl Client {
         );
     }
 
-    pub async fn publish_diagnostics(&self, params: PublishDiagnosticsParams) {
+    pub fn publish_diagnostics(&self, params: PublishDiagnosticsParams) {
         self.notify("textDocument/publishDiagnostics", params);
     }
 
-    pub async fn configuration(&self, items: Vec<ConfigurationItem>) -> Result<Vec<Value>> {
-        let result = self
-            .request("workspace/configuration", ConfigurationParams { items })
-            .await?;
+    pub fn configuration(&self, items: Vec<ConfigurationItem>) -> Result<Vec<Value>> {
+        let result = self.request("workspace/configuration", ConfigurationParams { items })?;
         harper_json::from_value(result).map_err(|_| Error::parse_error())
     }
 
-    pub async fn register_capability(&self, registrations: Vec<Registration>) -> Result<()> {
+    pub fn register_capability(&self, registrations: Vec<Registration>) -> Result<()> {
         self.request(
             "client/registerCapability",
             RegistrationParams { registrations },
         )
-        .await
         .map(|_| ())
     }
 }
@@ -197,16 +178,14 @@ impl Client {
 /// Reads one message body, or `None` at the end of the input. Without a length that can be read,
 /// nothing tells where the body ends and the next message starts, so that is an error of the kind
 /// [`ErrorKind::InvalidData`].
-async fn read_body<R: AsyncRead + Unpin>(
-    reader: &mut BufReader<R>,
-) -> std::io::Result<Option<Vec<u8>>> {
-    let invalid = |what: String| std::io::Error::new(ErrorKind::InvalidData, what);
+fn read_body(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+    let invalid = |what: String| io::Error::new(ErrorKind::InvalidData, what);
     let mut length = None;
     let mut in_header = false;
     let mut line = String::new();
     loop {
         line.clear();
-        if reader.read_line(&mut line).await? == 0 {
+        if reader.read_line(&mut line)? == 0 {
             return Ok(None);
         }
         let header = line.trim_end_matches(['\r', '\n']);
@@ -228,26 +207,16 @@ async fn read_body<R: AsyncRead + Unpin>(
     }
     let length = length.ok_or_else(|| invalid("a header without a length".to_owned()))?;
     let mut body = vec![0; length];
-    reader.read_exact(&mut body).await?;
+    reader.read_exact(&mut body)?;
     Ok(Some(body))
 }
 
-async fn write_messages<W: AsyncWrite + Unpin>(
-    mut output: W,
-    mut messages: mpsc::UnboundedReceiver<Value>,
-) {
-    while let Some(message) = messages.recv().await {
-        let Ok(body) = harper_json::to_vec(&message) else {
-            error!("Unable to serialize a message");
-            continue;
-        };
-        let header = format!("Content-Length: {}\r\n\r\n", body.len());
-        let written = async {
-            output.write_all(header.as_bytes()).await?;
-            output.write_all(&body).await?;
-            output.flush().await
-        };
-        if let Err(err) = written.await {
+/// Writes messages until there is `None`.
+fn write_messages(mut output: impl Write, messages: Receiver<Option<Value>>) {
+    while let Ok(Some(message)) = messages.recv() {
+        let body = harper_json::to_string(&message);
+        let written = write!(output, "Content-Length: {}\r\n\r\n{body}", body.len());
+        if let Err(err) = written.and_then(|()| output.flush()) {
             error!("Unable to write a message: {err}");
             return;
         }
@@ -266,55 +235,59 @@ struct Task {
     token: u64,
     /// The state to go back to unless the request succeeds, if it is one that changes the state.
     state_before: Option<u8>,
-    handle: Option<AbortHandle>,
+    is_cancelled: Arc<AtomicBool>,
 }
 
 /// Requests still running, by their id, for `$/cancelRequest`. A task commits its outcome only
-/// while its own entry is here, under this lock, so a cancelled task never commits.
+/// while its own entry is here, under this lock, so a cancelled task never commits. Its thread goes
+/// on until it is done.
 type Running = Arc<Mutex<HashMap<String, Task>>>;
 
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
 
 /// Serves the protocol on `input` and `output` with the server `build` makes, until `exit` or
 /// the end of the input.
-pub async fn serve<S, R, W>(input: R, output: W, build: impl FnOnce(Client) -> S)
-where
-    S: LanguageServer,
-    R: AsyncRead + Unpin + Send + 'static,
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    let (out, out_messages) = mpsc::unbounded_channel();
-    let writer = tokio::spawn(write_messages(output, out_messages));
+pub fn serve<S: LanguageServer>(
+    input: impl Read,
+    output: impl Write + Send + 'static,
+    build: impl FnOnce(Client) -> S,
+) {
+    let (out, messages) = mpsc::channel();
+    let (writer, written) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        write_messages(output, messages);
+        drop(writer);
+    });
     let client = Client::new(out.clone());
     let server = Arc::new(build(client.clone()));
     let state = Arc::new(AtomicU8::new(UNINITIALIZED));
     let running: Running = Arc::new(Mutex::new(HashMap::new()));
 
-    let (notify, mut notifications) = mpsc::unbounded_channel::<(String, Option<Value>)>();
-    let notifier = {
+    let (notify, notifications) = mpsc::channel::<(String, Option<Value>)>();
+    thread::spawn({
         let server = server.clone();
-        tokio::spawn(async move {
-            while let Some((method, params)) = notifications.recv().await {
-                handle_notification(&*server, &method, params).await;
+        move || {
+            for (method, params) in notifications {
+                handle_notification(&*server, &method, params);
             }
-        })
-    };
+        }
+    });
 
     let mut reader = BufReader::new(input);
     loop {
-        let body = match read_body(&mut reader).await {
+        let body = match read_body(&mut reader) {
             Ok(Some(body)) => body,
             Ok(None) => break,
             Err(err) => {
                 error!("Unable to read a message: {err}");
                 if err.kind() == ErrorKind::InvalidData {
-                    let _ = out.send(response(Value::Null, Err(Error::parse_error())));
+                    let _ = out.send(Some(response(Value::Null, Err(Error::parse_error()))));
                 }
                 break;
             }
         };
         let Ok(incoming) = harper_json::from_slice::<Value>(&body) else {
-            let _ = out.send(response(Value::Null, Err(Error::parse_error())));
+            let _ = out.send(Some(response(Value::Null, Err(Error::parse_error()))));
             continue;
         };
 
@@ -327,7 +300,7 @@ where
             // The ID in a response is the server's own, so it is not sent back.
             let id = id.filter(|id| method.is_some() && is_request_id(id));
             let id = id.unwrap_or(Value::Null);
-            let _ = out.send(response(id, Err(Error::invalid_request())));
+            let _ = out.send(Some(response(id, Err(Error::invalid_request()))));
             continue;
         }
         match (method, id) {
@@ -350,14 +323,12 @@ where
                 };
                 let entry = running.lock().unwrap().remove(&id.to_string());
                 if let Some(task) = entry {
-                    if let Some(handle) = task.handle {
-                        handle.abort();
-                    }
+                    task.is_cancelled.store(true, Ordering::Relaxed);
                     // The task can no longer commit, so the state is free to change.
                     if let Some(before) = task.state_before {
                         state.store(before, Ordering::SeqCst);
                     }
-                    let _ = out.send(response(id, Err(Error::request_cancelled())));
+                    let _ = out.send(Some(response(id, Err(Error::request_cancelled()))));
                 }
             }
             (Some(method), None) => {
@@ -372,46 +343,43 @@ where
                 client.resolve(&id, Err(Error::from_value(&incoming["error"])));
             }
             (None, id) => {
-                let _ = out.send(response(
+                let _ = out.send(Some(response(
                     id.unwrap_or(Value::Null),
                     Err(Error::invalid_request()),
-                ));
+                )));
             }
         }
     }
 
-    notifier.abort();
-    for handle in running
-        .lock()
-        .unwrap()
-        .drain()
-        .filter_map(|(_, t)| t.handle)
-    {
-        handle.abort();
+    // A request that saves something should not stop halfway, as long as it is quick, and messages
+    // already queued, such as the response to `shutdown`, should go out.
+    let begun = Instant::now();
+    while begun.elapsed() < GRACE && !running.lock().unwrap().is_empty() {
+        thread::sleep(Duration::from_millis(1));
     }
-    // Let messages already queued, such as the response to `shutdown`, go out.
-    drop(out);
-    drop(client);
-    drop(server);
-    let _ = tokio::time::timeout(std::time::Duration::from_millis(200), writer).await;
+    let _ = out.send(None);
+    let _ = written.recv_timeout(GRACE);
+
+    // A thread that waits for the client would wait forever.
+    client.inner.waiting.lock().unwrap().clear();
 }
 
 fn handle_request<S: LanguageServer>(
     server: &Arc<S>,
     state: &Arc<AtomicU8>,
     running: &Running,
-    out: &mpsc::UnboundedSender<Value>,
+    out: &Sender<Option<Value>>,
     method: String,
     id: Value,
     params: Option<Value>,
 ) {
-    let refuse = |out: &mpsc::UnboundedSender<Value>, current: u8| {
+    let refuse = |out: &Sender<Option<Value>>, current: u8| {
         let error = if current <= INITIALIZING {
             Error::not_initialized()
         } else {
             Error::invalid_request()
         };
-        let _ = out.send(response(id.clone(), Err(error)));
+        let _ = out.send(Some(response(id.clone(), Err(error))));
     };
 
     let current = state.load(Ordering::SeqCst);
@@ -427,7 +395,7 @@ fn handle_request<S: LanguageServer>(
                 .is_err()
             {
                 warn!("received duplicate `initialize` request, ignoring");
-                let _ = out.send(response(id, Err(Error::invalid_request())));
+                let _ = out.send(Some(response(id, Err(Error::invalid_request()))));
                 return;
             }
         }
@@ -438,7 +406,7 @@ fn handle_request<S: LanguageServer>(
             }
             // Bad parameters leave the server running.
             if let Err(err) = no_params(params.clone()) {
-                let _ = out.send(response(id, Err(err)));
+                let _ = out.send(Some(response(id, Err(err))));
                 return;
             }
             info!("shutdown request received, shutting down");
@@ -452,13 +420,14 @@ fn handle_request<S: LanguageServer>(
         _ => {
             let mut error = Error::method_not_found();
             error.data = Some(Value::from(method));
-            let _ = out.send(response(id, Err(error)));
+            let _ = out.send(Some(response(id, Err(error))));
             return;
         }
     }
 
     let key = id.to_string();
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let is_cancelled = Arc::new(AtomicBool::new(false));
     let state_before = match method.as_str() {
         "initialize" => Some(UNINITIALIZED),
         "shutdown" => Some(INITIALIZED),
@@ -469,69 +438,57 @@ fn handle_request<S: LanguageServer>(
         Task {
             token,
             state_before,
-            handle: None,
+            is_cancelled: is_cancelled.clone(),
         },
     );
-    let task = {
-        let (server, state, running, out, key) = (
-            server.clone(),
-            state.clone(),
-            running.clone(),
-            out.clone(),
-            key.clone(),
-        );
-        tokio::spawn(async move {
-            let outcome = match method.as_str() {
-                "initialize" => match parse_params::<InitializeParams>(params) {
-                    Ok(p) => server.initialize(p).await.and_then(to_value),
-                    Err(err) => Err(err),
-                },
-                "shutdown" => server.shutdown().await.map(|()| Value::Null),
-                "textDocument/codeAction" => match parse_params::<CodeActionParams>(params) {
-                    Ok(p) => server.code_action(p).await.and_then(to_value),
-                    Err(err) => Err(err),
-                },
-                "workspace/executeCommand" => match parse_params::<ExecuteCommandParams>(params) {
-                    Ok(p) => server
-                        .execute_command(p)
-                        .await
-                        .map(|v| v.unwrap_or(Value::Null)),
-                    Err(err) => Err(err),
-                },
-                _ => Err(Error::method_not_found()),
-            };
-            // A cancelled request has already been answered, and a replaced one belongs to
-            // the request that reused its id.
-            let mut running = running.lock().unwrap();
-            if running.get(&key).is_some_and(|task| task.token == token) {
-                running.remove(&key);
-                if outcome.is_ok() && method == "initialize" {
-                    state.store(INITIALIZED, Ordering::SeqCst);
-                } else if outcome.is_err()
-                    && let Some(before) = state_before
-                {
-                    state.store(before, Ordering::SeqCst);
-                }
-                let _ = out.send(response(id, outcome));
+    let (server, state) = (server.clone(), state.clone());
+    let (running, out) = (running.clone(), out.clone());
+    thread::spawn(move || {
+        if is_cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let outcome = match method.as_str() {
+            "initialize" => match parse_params::<InitializeParams>(params) {
+                Ok(p) => server
+                    .initialize(p)
+                    .map(|result| harper_json::to_value(&result)),
+                Err(err) => Err(err),
+            },
+            "shutdown" => server.shutdown().map(|()| Value::Null),
+            "textDocument/codeAction" => match parse_params::<CodeActionParams>(params) {
+                Ok(p) => server
+                    .code_action(p, &is_cancelled)
+                    .map(|result| harper_json::to_value(&result)),
+                Err(err) => Err(err),
+            },
+            "workspace/executeCommand" => match parse_params::<ExecuteCommandParams>(params) {
+                Ok(p) => server.execute_command(p).map(|v| v.unwrap_or(Value::Null)),
+                Err(err) => Err(err),
+            },
+            _ => Err(Error::method_not_found()),
+        };
+        // A cancelled request has already been answered, and a replaced one belongs to
+        // the request that reused its id.
+        let mut running = running.lock().unwrap();
+        if running.get(&key).is_some_and(|task| task.token == token) {
+            running.remove(&key);
+            if outcome.is_ok() && method == "initialize" {
+                state.store(INITIALIZED, Ordering::SeqCst);
+            } else if outcome.is_err()
+                && let Some(before) = state_before
+            {
+                state.store(before, Ordering::SeqCst);
             }
-        })
-    };
-    if let Some(entry) = running.lock().unwrap().get_mut(&key)
-        && entry.token == token
-    {
-        entry.handle = Some(task.abort_handle());
-    }
+            let _ = out.send(Some(response(id, outcome)));
+        }
+    });
 }
 
-async fn handle_notification<S: LanguageServer>(
-    server: &S,
-    method: &str,
-    params_value: Option<Value>,
-) {
+fn handle_notification<S: LanguageServer>(server: &S, method: &str, params_value: Option<Value>) {
     macro_rules! with_params {
         ($handler:ident) => {
             match parse_params(params_value) {
-                Ok(p) => server.$handler(p).await,
+                Ok(p) => server.$handler(p),
                 Err(err) => warn!("Ignoring {method} with bad parameters: {err}"),
             }
         };

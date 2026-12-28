@@ -1,10 +1,11 @@
 //! Document addresses as the protocol sends them: URI strings, compared as written.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use harper_json::{Deserialize, Key, Reader, Serialize, Writer};
 
 /// A URI, such as `file:///home/user/notes.md` or `untitled:Untitled-1`.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -209,16 +210,28 @@ impl fmt::Debug for Uri {
     }
 }
 
+impl Key for Uri {
+    fn to_key(&self) -> Cow<'_, str> {
+        self.0.as_str().into()
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        key.parse().ok()
+    }
+}
+
 impl Serialize for Uri {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
+    fn serialize(&self, writer: &mut Writer) {
+        writer.string(&self.0);
     }
 }
 
 impl<'de> Deserialize<'de> for Uri {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        text.parse().map_err(serde::de::Error::custom)
+    fn deserialize(reader: &mut Reader<'de>) -> harper_json::Result<Self> {
+        reader
+            .string()?
+            .parse()
+            .map_err(|error: InvalidUri| reader.error(error.to_string()))
     }
 }
 

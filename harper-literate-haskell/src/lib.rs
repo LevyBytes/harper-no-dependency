@@ -5,8 +5,8 @@ use harper_core::{
 };
 
 mod masker;
+use harper_collections::IterExt;
 use harper_core::spell::MutableDictionary;
-use itertools::Itertools;
 use masker::LiterateHaskellMasker;
 
 /// Parses a Literate Haskell document by masking out the code and considering text as Markdown.

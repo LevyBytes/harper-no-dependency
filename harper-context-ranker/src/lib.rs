@@ -147,7 +147,7 @@ mod tests {
     fn the_embedded_vocabulary_is_well_formed() {
         let words: Vec<String> =
             harper_json::from_slice(include_bytes!("../data/vocab.json")).unwrap();
-        let unique: hashbrown::HashSet<&String> = words.iter().collect();
+        let unique: harper_collections::HashSet<&String> = words.iter().collect();
 
         assert_eq!(&words[..4], ["<PAD>", "<UNK>", "<TARGET>", "<NUM>"]);
         assert_eq!(unique.len(), words.len());

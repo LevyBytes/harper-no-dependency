@@ -1,0 +1,182 @@
+use std::collections::BTreeSet;
+
+use super::language;
+
+const LANGUAGES: [&str; 34] = [
+    "c",
+    "clojure",
+    "cmake",
+    "cpp",
+    "csharp",
+    "daml",
+    "dart",
+    "elixir",
+    "gleam",
+    "go",
+    "groovy",
+    "haskell",
+    "hcl",
+    "java",
+    "javascript",
+    "javascriptreact",
+    "kotlin",
+    "lua",
+    "nix",
+    "php",
+    "powershell",
+    "r",
+    "ruby",
+    "rust",
+    "scala",
+    "shellscript",
+    "solidity",
+    "swift",
+    "terraform",
+    "terraform-vars",
+    "toml",
+    "typescript",
+    "typescriptreact",
+    "zig",
+];
+
+fn found(id: &str, source: &str) -> (Vec<String>, Vec<String>) {
+    let source: Vec<char> = source.chars().collect();
+    let found = language(id).unwrap().read(&source);
+    let texts = |places: Vec<std::ops::Range<usize>>| {
+        let texts = places.into_iter();
+        texts.map(|place| source[place].iter().collect()).collect()
+    };
+    (texts(found.comments), texts(found.names))
+}
+
+/// The files have comments with the words `c1`, `c2` and so on, and the word `no` in strings and
+/// code that look like comments.
+#[test]
+fn finds_all_comments_and_nothing_else() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/comment_sources");
+    let mut count = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        let id = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let source = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        let is_number = |word: &&str| {
+            word.strip_prefix('c')
+                .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+        };
+        let words = |text: &str| -> BTreeSet<String> {
+            text.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| is_number(word) || *word == "no")
+                .map(str::to_owned)
+                .collect()
+        };
+
+        let mut wanted = words(&source);
+        wanted.remove("no");
+        assert!(wanted.len() > 3, "{id}");
+        assert_eq!(words(&found(&id, &source).0.join("\n")), wanted, "{id}");
+        count += 1;
+    }
+    assert!(count > 25);
+}
+
+#[test]
+fn finds_the_names() {
+    let names = |id: &str, source: &str| found(id, source).1;
+    assert_eq!(
+        names(
+            "rust",
+            "pub fn áb<'a>(r#type: &'a Foo) { x1.y::<u8>(0x1f, 1.5e3) }"
+        ),
+        ["áb", "a", "r#type", "a", "Foo", "x1", "y"]
+    );
+    assert_eq!(
+        names("typescript", "const $a = this.b_c / \"no\".d // no"),
+        ["$a", "b_c", "d"]
+    );
+    assert_eq!(
+        names("javascriptreact", "return <a.b c-d={e}>no {f} no</a.b>"),
+        ["a", "b", "c-d", "e", "f", "a", "b"]
+    );
+    assert_eq!(names("nix", "a-b' = c.d;"), ["a-b'", "c", "d"]);
+    assert_eq!(
+        names("ruby", "class A; def b?(c) = @d + :e + c"),
+        ["b?", "c", "c"]
+    );
+    assert_eq!(
+        names("cmake", "if(A)\nfind_package(B c)\nendif()"),
+        ["find_package"]
+    );
+    assert_eq!(
+        names("powershell", "Get-A [System.IO.File] $b"),
+        ["System", "IO", "File"]
+    );
+    assert!(names("shellscript", "a=b; c $d").is_empty());
+}
+
+#[test]
+fn reads_code_that_is_being_written() {
+    let comments = |id: &str, source: &str| found(id, source).0;
+    // A quote without an end is no string.
+    assert_eq!(comments("rust", "let a = \"b; // c\nd"), ["// c"]);
+    assert_eq!(comments("java", "it's // a\n' // b"), ["// a", "// b"]);
+}
+
+#[test]
+fn finds_comments_in_odd_places() {
+    let comments = |id: &str, source: &str| found(id, source).0;
+    assert_eq!(
+        comments("javascript", "a-->b\n --> c\n<!-- d"),
+        ["--> c", "<!-- d"]
+    );
+    assert_eq!(comments("php", "a // b"), Vec::<String>::new());
+    assert_eq!(comments("shellscript", "\u{feff}# a"), ["# a"]);
+    assert_eq!(comments("rust", "/* a"), ["/* a"]);
+    assert_eq!(
+        comments("lua", "--[==[ a ]=] ]==] b --[ c"),
+        ["--[==[ a ]=] ]==]", "--[ c"]
+    );
+}
+
+#[test]
+fn keywords_are_in_order() {
+    for id in LANGUAGES {
+        if let Some(keywords) = language(id).unwrap().keywords {
+            assert!(keywords.is_sorted_by(|a, b| a < b), "{id}");
+        }
+    }
+    assert!(language("plaintext").is_none());
+}
+
+#[test]
+fn hostile_code_is_read_in_a_short_time() {
+    let parts = [
+        "\"", "'", "`", "\"${", "`${", "\"#{", "\"\\(", "\"$(", "/", "/*", "<", "<a", "<a>",
+        "<a b={", "</a", "{", "(", "\\", "\"\\\"", "#", "r#", "r#\"", "R\"(", "$/", "''", "''${",
+        "<<A\n", "<<A ", "<<<A\n", "%w[", "~r/", "[a|", "[[", "[=[", "--[", "\n", "\\\n",
+        "// \\\n", "?>", "<?", "-", "\"\"\"", "'''", "@\"", "$\"{", "=begin\n", "a", "1", "1.",
+        "é", "/[",
+    ];
+    for id in LANGUAGES {
+        for part in parts {
+            for rest in ["", " ", "a", "\""] {
+                let source: Vec<char> = part
+                    .chars()
+                    .chain(rest.chars())
+                    .cycle()
+                    .take(4_000)
+                    .collect();
+                let found = language(id).unwrap().read(&source);
+                let mut end = 0;
+                for place in found.comments {
+                    assert!(
+                        end <= place.start && place.end <= source.len(),
+                        "{id} {part:?}"
+                    );
+                    end = place.end;
+                }
+            }
+        }
+    }
+}

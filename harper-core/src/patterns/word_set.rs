@@ -1,15 +1,13 @@
 use super::SingleTokenPattern;
-use smallvec::SmallVec;
 
 use crate::{CharString, CharStringExt, Token, char_ext::CharExt};
 
 /// A [`super::Pattern`] that matches against any of a set of provided words.
-/// For small sets of short words, it doesn't allocate.
 ///
 /// Note that any capitalization of the contained words will result in a match.
 #[derive(Debug, Default, Clone)]
 pub struct WordSet {
-    words: SmallVec<[CharString; 4]>,
+    words: Vec<CharString>,
 }
 
 impl WordSet {

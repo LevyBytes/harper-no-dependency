@@ -11,4 +11,4 @@ mod word_counter;
 
 pub use chunker::{BrillChunker, CachedChunker, Chunker, ModelError, NeuralChunker, UPOSFreqDict};
 pub use tagger::{BrillTagger, FreqDict, FreqDictBuilder, Tagger};
-pub use upos::{UPOS, UPOSIter};
+pub use upos::UPOS;

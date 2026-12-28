@@ -1,41 +1,41 @@
-use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::mem;
 use std::sync::OnceLock;
 
-use hashbrown::HashMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use harper_collections::HashMap;
+use harper_json::{Deserialize, Reader, Serialize, Writer};
 
 use super::LintGroup;
 use crate::Dialect;
 use crate::spell::MutableDictionary;
 
-fn ser_ordered<S>(map: &HashMap<String, Option<bool>>, ser: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    let ordered: BTreeMap<_, _> = map.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    ordered.serialize(ser)
-}
-
-fn de_hashbrown<'de, D>(de: D) -> Result<HashMap<String, Option<bool>>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let ordered: BTreeMap<String, Option<bool>> = BTreeMap::deserialize(de)?;
-    Ok(ordered.into_iter().collect())
-}
-
 /// The rule-level configuration for a [`LintGroup`].
 /// Previously named `LintGroupConfig`.
 /// Each child linter can be enabled, disabled, or set to a curated value.
 /// So named because it represents the structure of a [`LintGroup`] exactly: it's flat.
-#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq, Eq)]
-#[serde(transparent)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FlatConfig {
-    /// We do this shenanigans with the [`BTreeMap`] to keep the serialized format consistent.
-    #[serde(serialize_with = "ser_ordered", deserialize_with = "de_hashbrown")]
     inner: HashMap<String, Option<bool>>,
+}
+
+/// An object of the rules, in the order of their names so that the same rules give the same text.
+impl Serialize for FlatConfig {
+    fn serialize(&self, writer: &mut Writer) {
+        let mut rules: Vec<_> = self.inner.iter().collect();
+        rules.sort_by_key(|(name, _)| *name);
+
+        let mut object = writer.object();
+        for (name, state) in rules {
+            object.field(name, state);
+        }
+        object.end();
+    }
+}
+
+impl<'de> Deserialize<'de> for FlatConfig {
+    fn deserialize(reader: &mut Reader<'de>) -> harper_json::Result<Self> {
+        HashMap::deserialize(reader).map(|inner| Self { inner })
+    }
 }
 
 impl FlatConfig {

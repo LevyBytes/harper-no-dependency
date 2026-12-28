@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
 
+use harper_collections::HashMap;
 use harper_json::Value;
 use harper_paste::paste;
-use hashbrown::HashMap;
 
 use super::Error;
 
@@ -43,9 +43,9 @@ impl WeirpackManifest {
     }
 
     /// Write a manifest to some bytes.
-    pub fn write_to(&self, writer: impl Write) -> Result<(), Error> {
+    pub fn write_to(&self, mut writer: impl Write) -> Result<(), Error> {
         self.validate_required()?;
-        harper_json::to_writer_pretty(writer, &self.data)?;
+        writer.write_all(harper_json::to_string_pretty(&self.data).as_bytes())?;
         Ok(())
     }
 

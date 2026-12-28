@@ -1,5 +1,5 @@
-use is_macro::Is;
-use serde::{Deserialize, Serialize};
+use harper_derive::Is;
+use harper_json::{Deserialize, Serialize};
 
 use crate::Number;
 

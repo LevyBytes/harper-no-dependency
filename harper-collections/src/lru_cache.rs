@@ -3,7 +3,8 @@ use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::num::NonZeroUsize;
 
-use hashbrown::{DefaultHashBuilder, HashTable};
+use crate::FastState;
+use crate::index_table::IndexTable;
 
 /// Stands for no entry in the links between entries.
 const NONE: usize = usize::MAX;
@@ -15,8 +16,8 @@ pub struct LruCache<K, V> {
     capacity: NonZeroUsize,
     entries: Vec<Entry<K, V>>,
     /// The index of every entry, found by the hash of its key.
-    indices: HashTable<usize>,
-    hasher: DefaultHashBuilder,
+    indices: IndexTable,
+    hasher: FastState,
     /// The index of the entry that was used last.
     newest: usize,
     /// The index of the entry that is replaced next.
@@ -37,8 +38,8 @@ impl<K: Hash + Eq, V> LruCache<K, V> {
         Self {
             capacity,
             entries: Vec::new(),
-            indices: HashTable::new(),
-            hasher: DefaultHashBuilder::default(),
+            indices: IndexTable::default(),
+            hasher: FastState::default(),
             newest: NONE,
             oldest: NONE,
         }
@@ -87,21 +88,13 @@ impl<K: Hash + Eq, V> LruCache<K, V> {
         } else {
             let index = self.oldest;
             let old_hash = self.hasher.hash_one(&self.entries[index].key);
-            if let Ok(place) = self.indices.find_entry(old_hash, |&i| i == index) {
-                place.remove();
-            }
+            self.indices.remove(old_hash, index);
             self.unlink(index);
             self.entries[index] = entry;
             index
         };
 
-        let Self {
-            entries,
-            indices,
-            hasher,
-            ..
-        } = self;
-        indices.insert_unique(hash, index, |&i| hasher.hash_one(&entries[i].key));
+        self.indices.insert(hash, index);
         self.link_as_newest(index);
     }
 
@@ -109,11 +102,9 @@ impl<K: Hash + Eq, V> LruCache<K, V> {
     where
         K: Borrow<Q>,
     {
-        self.indices
-            .find(self.hasher.hash_one(key), |&index| {
-                self.entries[index].key.borrow() == key
-            })
-            .copied()
+        self.indices.find(self.hasher.hash_one(key), |index| {
+            self.entries[index].key.borrow() == key
+        })
     }
 
     /// Link the neighbors of an entry to each other.

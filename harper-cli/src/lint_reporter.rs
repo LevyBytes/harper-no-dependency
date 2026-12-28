@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
-use hashbrown::HashMap;
-
+use harper_collections::HashMap;
 use harper_core::{
     Token, TokenKind,
     linting::{Lint, LintKind},

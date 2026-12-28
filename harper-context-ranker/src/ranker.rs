@@ -2,8 +2,8 @@ use std::borrow::Cow;
 #[cfg(any(test, feature = "training"))]
 use std::path::Path;
 
-use hashbrown::HashMap;
-use serde::{Deserialize, Serialize};
+use harper_collections::HashMap;
+use harper_json::{Deserialize, Serialize};
 
 pub const PAD_IDX: usize = 0;
 pub const UNK_IDX: usize = 1;
@@ -90,10 +90,10 @@ impl ContextRanker {
         }
 
         std::fs::write(dir.join("table.bin"), &self.table).unwrap();
-        std::fs::write(dir.join("vocab.json"), harper_json::to_vec(&words).unwrap()).unwrap();
+        std::fs::write(dir.join("vocab.json"), harper_json::to_string(&words)).unwrap();
         std::fs::write(
             dir.join("config.json"),
-            harper_json::to_vec_pretty(&self.config).unwrap(),
+            harper_json::to_string_pretty(&self.config),
         )
         .unwrap();
     }

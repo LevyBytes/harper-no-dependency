@@ -1,14 +1,11 @@
 use std::{
     borrow::Cow,
-    cell::RefCell,
     sync::{Arc, LazyLock},
 };
 
-use fst::{IntoStreamer, Map as FstMap, Streamer, map::StreamWithState};
-use hashbrown::HashMap;
-use levenshtein_automata::{DFA, LevenshteinAutomatonBuilder};
-
-use super::{CanonicalWordId, Dictionary, FuzzyMatchResult, MutableDictionary};
+use super::{
+    CanonicalWordId, Dictionary, FuzzyMatchResult, MutableDictionary, fuzzy_index::FuzzyIndex,
+};
 use crate::{CharString, CharStringExt, DictWordMetadata};
 
 /// An immutable dictionary allowing for very fast spellchecking.
@@ -18,26 +15,13 @@ use crate::{CharString, CharStringExt, DictWordMetadata};
 pub struct FstDictionary {
     /// Underlying [`super::MutableDictionary`] used for everything except fuzzy finding
     mutable_dict: Arc<MutableDictionary>,
-    /// Used for fuzzy-finding the WordId of words or metadata
-    word_map: FstMap<Vec<u8>>,
+    /// Used for fuzzy-finding the words, whose IDs are in the same order.
+    index: FuzzyIndex,
+    word_ids: Vec<CanonicalWordId>,
 }
-
-const EXPECTED_DISTANCE: u8 = 3;
-const TRANSPOSITION_COST_ONE: bool = true;
 
 static DICT: LazyLock<Arc<FstDictionary>> =
     LazyLock::new(|| Arc::new(FstDictionary::from_shared(MutableDictionary::curated())));
-
-thread_local! {
-    // Builders are computationally expensive and do not depend on the word, so we store a
-    // collection of builders and the associated edit distance here.
-    // Currently, the edit distance we use is three, but a value that does not exist in this
-    // collection will create a new builder of that distance and push it to the collection.
-    static AUTOMATON_BUILDERS: RefCell<Vec<(u8, LevenshteinAutomatonBuilder)>> = RefCell::new(vec![(
-        EXPECTED_DISTANCE,
-        LevenshteinAutomatonBuilder::new(EXPECTED_DISTANCE, TRANSPOSITION_COST_ONE),
-    )]);
-}
 
 impl PartialEq for FstDictionary {
     fn eq(&self, other: &Self) -> bool {
@@ -58,15 +42,10 @@ impl FstDictionary {
         words.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         words.dedup_by(|(a, _), (b, _)| a == b);
 
-        let word_map = build_word_map(words.iter().map(|(word_chars, _)| word_chars.as_slice()));
-
         let mut mutable_dict = MutableDictionary::new();
         mutable_dict.extend_words(words);
 
-        FstDictionary {
-            mutable_dict: Arc::new(mutable_dict),
-            word_map,
-        }
+        Self::from_shared(Arc::new(mutable_dict))
     }
 
     /// Build the fuzzy-finding index on top of an existing [`MutableDictionary`], sharing it
@@ -79,70 +58,30 @@ impl FstDictionary {
         words.sort_unstable();
         words.dedup();
 
-        let word_map = build_word_map(words.into_iter());
+        let index = FuzzyIndex::new(words.iter().copied());
+        let word_ids = words
+            .into_iter()
+            .map(CanonicalWordId::from_word_chars)
+            .collect();
 
         FstDictionary {
             mutable_dict,
-            word_map,
+            index,
+            word_ids,
         }
     }
 }
 
-/// Build the FST from words that are already sorted and deduplicated.
-fn build_word_map<'a>(words: impl Iterator<Item = &'a [char]>) -> FstMap<Vec<u8>> {
-    let mut builder = fst::MapBuilder::memory();
-    for word_chars in words {
-        let word = word_chars.iter().collect::<String>();
-        builder
-            .insert(word, CanonicalWordId::from_word_chars(word_chars).into())
-            .expect("Insertion not in lexicographical order!");
-    }
-
-    let fst_bytes = builder.into_inner().unwrap();
-    FstMap::new(fst_bytes).expect("Unable to build FST map.")
-}
-
-fn build_dfa(max_distance: u8, query: &str) -> DFA {
-    // Insert if it does not exist
-    AUTOMATON_BUILDERS.with_borrow_mut(|v| {
-        if !v.iter().any(|t| t.0 == max_distance) {
-            v.push((
-                max_distance,
-                LevenshteinAutomatonBuilder::new(max_distance, TRANSPOSITION_COST_ONE),
-            ));
-        }
+/// The matches with the fewest edits, without the word itself.
+fn closest(mut found: Vec<FuzzyMatchResult>, max_results: usize) -> Vec<FuzzyMatchResult> {
+    found.retain(|v| v.edit_distance > 0);
+    found.sort_unstable_by(|a, b| {
+        a.edit_distance
+            .cmp(&b.edit_distance)
+            .then_with(|| a.word.cmp(b.word))
     });
-
-    AUTOMATON_BUILDERS.with_borrow(|v| {
-        v.iter()
-            .find(|a| a.0 == max_distance)
-            .unwrap()
-            .1
-            .build_dfa(query)
-    })
-}
-
-/// Consumes a DFA stream and emits the WordID-edit distance pairs it produces.
-fn stream_distances_vec(stream: &mut StreamWithState<&DFA>, dfa: &DFA) -> Vec<(u64, u8)> {
-    let mut word_id_pairs = Vec::new();
-    while let Some((_, v, s)) = stream.next() {
-        word_id_pairs.push((v, dfa.distance(s).to_u8()));
-    }
-
-    word_id_pairs
-}
-
-/// Merges WordID-distance pairs, keeping the smallest distance for each word.
-fn merge_best_distances(
-    best_distances: &mut HashMap<u64, u8>,
-    distances: impl IntoIterator<Item = (u64, u8)>,
-) {
-    for (word_id, dist) in distances {
-        best_distances
-            .entry(word_id)
-            .and_modify(|existing| *existing = (*existing).min(dist))
-            .or_insert(dist);
-    }
+    found.truncate(max_results);
+    found
 }
 
 impl Dictionary for FstDictionary {
@@ -179,56 +118,43 @@ impl Dictionary for FstDictionary {
         max_distance: u8,
         max_results: usize,
     ) -> Vec<FuzzyMatchResult<'_>> {
-        let misspelled_word_charslice = word.normalized();
-        let misspelled_word_string = misspelled_word_charslice.to_string();
-        let misspelled_lower = misspelled_word_string.to_lowercase();
-        let is_already_lower = misspelled_lower == misspelled_word_string;
+        let word = word.normalized();
+        let word_lower = word.to_lower();
 
-        // Actual FST search
-        let dfa = build_dfa(max_distance, &misspelled_word_string);
-        let mut word_ids_stream = self.word_map.search_with_state(&dfa).into_stream();
-        let upper_dists = stream_distances_vec(&mut word_ids_stream, &dfa);
-
-        // Merge the two results, keeping the smallest distance when both DFAs match.
-        // The uppercase and lowercase searches can return different result counts, so
-        // we can't simply zip the vectors without losing matches.
-        let mut best_distances = HashMap::<u64, u8>::new();
-
-        merge_best_distances(&mut best_distances, upper_dists);
-
-        // Only build the lowercase DFA when the query is not already lowercase.
-        if !is_already_lower {
-            let dfa_lowercase = build_dfa(max_distance, &misspelled_lower);
-            let mut word_ids_lowercase_stream = self
-                .word_map
-                .search_with_state(&dfa_lowercase)
-                .into_stream();
-            let lower_dists = stream_distances_vec(&mut word_ids_lowercase_stream, &dfa_lowercase);
-
-            merge_best_distances(&mut best_distances, lower_dists);
+        let Some(mut found) = self.index.search(&word, max_distance) else {
+            // The index does not cover this search, which words that people write do not need.
+            let found = self
+                .mutable_dict
+                .fuzzy_match(&word, max_distance, usize::MAX);
+            return closest(found, max_results);
+        };
+        if word_lower != word {
+            // A word can be found with both, and then the smaller distance counts.
+            found.extend(
+                self.index
+                    .search(&word_lower, max_distance)
+                    .unwrap_or_default(),
+            );
+            found.sort_unstable();
+            found.dedup_by_key(|(number, _)| *number);
         }
 
-        let mut merged = Vec::with_capacity(best_distances.len());
-        for (word_id, edit_distance) in best_distances {
-            let word = self.mutable_dict.get_word_from_id(&word_id.into()).unwrap();
-            let metadata = self.mutable_dict.get_word_metadata_exact(word).unwrap();
-            merged.push(FuzzyMatchResult {
-                word,
-                edit_distance,
-                metadata: Cow::Borrowed(metadata),
-            });
-        }
-
-        // Ignore exact matches
-        merged.retain(|v| v.edit_distance > 0);
-        merged.sort_unstable_by(|a, b| {
-            a.edit_distance
-                .cmp(&b.edit_distance)
-                .then_with(|| a.word.cmp(b.word))
-        });
-        merged.truncate(max_results);
-
-        merged
+        let found = found
+            .into_iter()
+            .map(|(number, edit_distance)| {
+                let word = self
+                    .mutable_dict
+                    .get_word_from_id(&self.word_ids[number])
+                    .unwrap();
+                let metadata = self.mutable_dict.get_word_metadata_exact(word).unwrap();
+                FuzzyMatchResult {
+                    word,
+                    edit_distance,
+                    metadata: Cow::Borrowed(metadata),
+                }
+            })
+            .collect();
+        closest(found, max_results)
     }
 
     fn fuzzy_match_str(
@@ -279,10 +205,10 @@ impl Dictionary for FstDictionary {
 
 #[cfg(test)]
 mod tests {
-    use itertools::Itertools;
+    use harper_collections::IterExt;
 
-    use crate::CharStringExt;
     use crate::DictWordMetadata;
+    use crate::edit_distance::edit_distance_min_alloc;
     use crate::spell::{CanonicalWordId, Dictionary, MutableDictionary};
 
     use super::FstDictionary;
@@ -324,55 +250,41 @@ mod tests {
     }
 
     #[test]
-    fn damerau_transposition_costs_one() {
-        let lev_automata =
-            levenshtein_automata::LevenshteinAutomatonBuilder::new(1, true).build_dfa("woof");
-        assert_eq!(
-            lev_automata.eval("wofo"),
-            levenshtein_automata::Distance::Exact(1)
-        );
-    }
-
-    #[test]
-    fn damerau_transposition_costs_two() {
-        let lev_automata =
-            levenshtein_automata::LevenshteinAutomatonBuilder::new(1, false).build_dfa("woof");
-        assert_eq!(
-            lev_automata.eval("wofo"),
-            levenshtein_automata::Distance::AtLeast(2)
-        );
-    }
-
-    #[test]
-    fn fst_map_contains_all_in_mutable_dict() {
+    fn every_curated_word_finds_the_same_words_as_a_table_of_edits() {
         let dict = FstDictionary::curated();
+        let words: Vec<_> = dict.words_iter().sorted().collect();
+        let (mut row, mut next) = (Vec::new(), Vec::new());
 
-        for word in dict.words_iter() {
-            let misspelled_normalized = word.normalized();
-            let misspelled_word = misspelled_normalized.to_string();
-            let misspelled_lower = misspelled_normalized.to_lower().to_string();
+        // Swapped characters count as one edit here and as two there.
+        for word in ["speling", "Haloween", "teh", "acomodate", "sdkjfh"] {
+            let found = dict.fuzzy_match_str(word, 3, usize::MAX);
+            let lower = word.to_lowercase();
+            let texts = [word, &lower].map(|text| text.chars().collect::<Vec<_>>());
 
-            dbg!(&misspelled_lower);
-
-            assert!(!misspelled_word.is_empty());
-            assert!(dict.word_map.contains_key(misspelled_word));
+            for word in &words {
+                let edits = texts
+                    .iter()
+                    .map(|text| edit_distance_min_alloc(text, word, &mut row, &mut next))
+                    .min();
+                if matches!(edits, Some(1..=3)) {
+                    let found = found.iter().find(|found| found.word == *word);
+                    assert!(found.is_some_and(|found| Some(found.edit_distance) <= edits));
+                }
+            }
         }
     }
 
     #[test]
-    fn fst_contains_hello() {
-        let dict = FstDictionary::curated();
+    fn what_the_index_does_not_cover_is_still_found() {
+        let long = "a".repeat(70);
+        let (_, fst) = test_dictionaries(&["spelling", "bell", &long]);
 
-        let word: Vec<_> = "hello".chars().collect();
-        let misspelled_normalized = word.normalized();
-        let misspelled_word = misspelled_normalized.to_string();
-        let misspelled_lower = misspelled_normalized.to_lower().to_string();
-
-        assert!(dict.contains_word(&misspelled_normalized));
-        assert!(
-            dict.word_map.contains_key(misspelled_lower)
-                || dict.word_map.contains_key(misspelled_word)
+        assert_eq!(
+            fuzzy_matches(&fst, "spe", 5, 10),
+            [("bell".to_owned(), 4), ("spelling".to_owned(), 5)]
         );
+        assert_eq!(fuzzy_matches(&fst, &long, 3, 10), []);
+        assert_eq!(fuzzy_matches(&fst, &long[1..], 3, 10), [(long, 1)]);
     }
 
     #[test]

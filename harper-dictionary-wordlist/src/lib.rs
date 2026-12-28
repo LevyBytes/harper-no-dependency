@@ -1,62 +1,59 @@
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, BufWriter, Result, Write};
 use std::path::Path;
 
+use harper_collections::IterExt;
 use harper_core::{
     Dialect, DialectFlags, DictWordMetadata,
     spell::{Dictionary, MutableDictionary},
 };
-use itertools::Itertools;
-use tokio::fs::{self, File};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, BufWriter, Result};
 
 /// Save the contents of a dictionary to a file.
 /// Ensures that the path to the destination exists.
-pub async fn save_dict(path: impl AsRef<Path>, dict: impl Dictionary) -> Result<()> {
+pub fn save_dict(path: impl AsRef<Path>, dict: impl Dictionary) -> Result<()> {
     if let Some(parent) = path.as_ref().parent() {
-        fs::create_dir_all(parent).await?;
+        fs::create_dir_all(parent)?;
     }
 
-    let file = File::create(path.as_ref()).await?;
+    let file = File::create(path.as_ref())?;
     let mut write = BufWriter::new(file);
 
-    write_word_list(dict, &mut write).await?;
-    write.flush().await?;
+    write_word_list(dict, &mut write)?;
+    write.flush()?;
 
     Ok(())
 }
 
 /// Write a dictionary somewhere.
-async fn write_word_list(dict: impl Dictionary, mut w: impl AsyncWrite + Unpin) -> Result<()> {
+fn write_word_list(dict: impl Dictionary, mut w: impl Write) -> Result<()> {
     let mut cur_str = String::new();
 
     for word in dict.words_iter().sorted() {
         cur_str.clear();
         cur_str.extend(word);
 
-        w.write_all(cur_str.as_bytes()).await?;
-        w.write_all(b"\n").await?;
+        w.write_all(cur_str.as_bytes())?;
+        w.write_all(b"\n")?;
     }
 
     Ok(())
 }
 
 /// Load a dictionary from a file on disk.
-pub async fn load_dict(path: impl AsRef<Path>, dialect: Dialect) -> Result<MutableDictionary> {
-    let file = File::open(path.as_ref()).await?;
+pub fn load_dict(path: impl AsRef<Path>, dialect: Dialect) -> Result<MutableDictionary> {
+    let file = File::open(path.as_ref())?;
     let read = BufReader::new(file);
 
-    dict_from_word_list(read, dialect).await
+    dict_from_word_list(read, dialect)
 }
 
 /// Load a dictionary from a list of words.
 /// It could definitely be optimized to use less memory.
 /// Right now it isn't an issue.
-async fn dict_from_word_list(
-    mut r: impl AsyncRead + Unpin,
-    dialect: Dialect,
-) -> Result<MutableDictionary> {
+fn dict_from_word_list(mut r: impl BufRead, dialect: Dialect) -> Result<MutableDictionary> {
     let mut str = String::new();
 
-    r.read_to_string(&mut str).await?;
+    r.read_to_string(&mut str)?;
 
     let mut dict = MutableDictionary::new();
     dict.extend_words(str.lines().map(|l| {
@@ -112,12 +109,11 @@ mod tests {
         test_unsorted_dict
     }
 
-    #[tokio::test]
-    async fn writes_sorted_word_list() {
+    #[test]
+    fn writes_sorted_word_list() {
         let test_unsorted_dict = get_test_unsorted_dict();
         let mut test_writer = Cursor::new(Vec::new());
         write_word_list(test_unsorted_dict, &mut test_writer)
-            .await
             .expect("writing to Vec<u8> should not fail. (Unless OOM?)");
         assert_eq!(
             // Append trailing newline to match write_word_list output format.

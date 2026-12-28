@@ -1,39 +1,71 @@
-//! JSON (RFC 8259) reading and writing for any type that implements serde's traits, written for
-//! Harper with serde as its only dependency.
+//! JSON (RFC 8259) reading and writing, without a dependency from outside Harper.
 //!
-//! Strings without escapes are borrowed from the input, object keys may stand for numbers or
-//! booleans, nesting stops at 128 levels, and floats are written with the shortest digits that
-//! read back as the same value.
+//! A type is written with [`Serialize`] and read with [`Deserialize`], and both can be derived:
+//!
+//! ```
+//! use harper_json::{Deserialize, Serialize};
+//!
+//! #[derive(Debug, Deserialize, PartialEq, Serialize)]
+//! #[json(rename_all = "camelCase")]
+//! struct Page {
+//!     line_count: usize,
+//!     #[json(default)]
+//!     words: Vec<String>,
+//!     title: Option<String>,
+//! }
+//!
+//! let page: Page = harper_json::from_str(r#"{"lineCount": 3, "words": ["a", "b"]}"#).unwrap();
+//! assert_eq!(page.line_count, 3);
+//! assert_eq!(page.title, None);
+//! assert_eq!(
+//!     harper_json::to_string(&page),
+//!     r#"{"lineCount":3,"words":["a","b"],"title":null}"#
+//! );
+//! ```
+//!
+//! A struct is an object, and one with a single unnamed field is only that field. The members that
+//! a struct does not know are ignored, and `None` stands for null and for a member that is not
+//! there. A variant of an enum is its name, or an object of its name and its content:
+//! `"Dot"`, `{"Circle": 1.5}` or `{"Box": {"width": 1}}`. This can be changed with `#[json(..)]`:
+//!
+//! - On a struct or an enum, `rename_all = "camelCase"` or `"snake_case"` changes the names of all
+//!   fields of the struct, or of all variants of the enum.
+//! - On a field or a variant, `rename = "type"` gives it another name.
+//! - On a field, `default` reads a missing member as the default value, and `skip` leaves the field
+//!   out and reads it as the default value.
+//! - On a field or a struct, `skip_none` leaves out members that are `None`.
+//! - On an enum, `tag = "kind"` writes the name of the variant as the member `kind` of its content,
+//!   `tag = "kind", content = "value"` writes the name and the content as two members, and
+//!   `untagged` writes only the content.
+//!
+//! Strings without escapes are borrowed from the input when the type borrows, nesting stops at 128
+//! levels, and floats are written with the shortest digits that read back as the same value.
+
+// The derives name this crate, also in its own tests.
+extern crate self as harper_json;
 
 mod error;
 mod macros;
 mod read;
-mod ser;
+mod types;
 mod value;
-mod value_de;
-mod value_ser;
+mod write;
 
-use std::io::{Read, Write};
-
-use serde::Serialize;
-use serde::de::{Deserialize, DeserializeOwned};
+use std::io;
 
 pub use error::{Error, Result};
-pub use read::Deserializer;
-pub use ser::Serializer;
+pub use harper_derive::{Deserialize, Serialize};
+pub use read::{Deserialize, DeserializeOwned, Kind, Reader};
+pub use types::Key;
 pub use value::{Map, Number, Value, ValueIndex};
+pub use write::{ObjectWriter, Serialize, Writer};
 
 /// Reads a value from JSON bytes.
 pub fn from_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T> {
-    let mut deserializer = Deserializer::from_slice(bytes);
-    let value = T::deserialize(&mut deserializer).and_then(|value| {
-        deserializer.end()?;
-        Ok(value)
-    });
-    value.map_err(|error| {
-        let (line, column) = deserializer.line_column();
-        error.with_position(line, column)
-    })
+    let mut reader = Reader::from_slice(bytes);
+    let value = T::deserialize(&mut reader).map_err(|error| reader.locate(error))?;
+    reader.end()?;
+    Ok(value)
 }
 
 /// Reads a value from JSON text.
@@ -42,7 +74,7 @@ pub fn from_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T> {
 }
 
 /// Reads a value from JSON read to the end of a reader.
-pub fn from_reader<R: Read, T: DeserializeOwned>(mut reader: R) -> Result<T> {
+pub fn from_reader<R: io::Read, T: DeserializeOwned>(mut reader: R) -> Result<T> {
     let mut bytes = Vec::new();
     reader
         .read_to_end(&mut bytes)
@@ -52,46 +84,28 @@ pub fn from_reader<R: Read, T: DeserializeOwned>(mut reader: R) -> Result<T> {
 
 /// Reads a typed value out of a [`Value`].
 pub fn from_value<T: DeserializeOwned>(value: Value) -> Result<T> {
-    T::deserialize(value)
+    T::deserialize(&mut Reader::from_value(value))
 }
 
-/// Turns a serializable value into a [`Value`].
-pub fn to_value<T: ?Sized + Serialize>(value: &T) -> Result<Value> {
-    value.serialize(value_ser::ValueSerializer)
+/// Turns a value into a [`Value`].
+pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Value {
+    let mut writer = Writer::tree();
+    value.serialize(&mut writer);
+    writer.into_value()
 }
 
-/// Writes compact JSON to a writer.
-pub fn to_writer<W: Write, T: ?Sized + Serialize>(writer: W, value: &T) -> Result<()> {
-    value.serialize(&mut Serializer::new(writer))
+/// Writes compact JSON.
+pub fn to_string<T: Serialize + ?Sized>(value: &T) -> String {
+    let mut writer = Writer::compact();
+    value.serialize(&mut writer);
+    writer.into_text()
 }
 
-/// Writes JSON indented by two spaces to a writer.
-pub fn to_writer_pretty<W: Write, T: ?Sized + Serialize>(writer: W, value: &T) -> Result<()> {
-    value.serialize(&mut Serializer::pretty(writer))
-}
-
-/// Writes compact JSON to bytes.
-pub fn to_vec<T: ?Sized + Serialize>(value: &T) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(128);
-    to_writer(&mut out, value)?;
-    Ok(out)
-}
-
-/// Writes JSON indented by two spaces to bytes.
-pub fn to_vec_pretty<T: ?Sized + Serialize>(value: &T) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(128);
-    to_writer_pretty(&mut out, value)?;
-    Ok(out)
-}
-
-/// Writes compact JSON to a string.
-pub fn to_string<T: ?Sized + Serialize>(value: &T) -> Result<String> {
-    Ok(String::from_utf8(to_vec(value)?).expect("JSON output is UTF-8"))
-}
-
-/// Writes JSON indented by two spaces to a string.
-pub fn to_string_pretty<T: ?Sized + Serialize>(value: &T) -> Result<String> {
-    Ok(String::from_utf8(to_vec_pretty(value)?).expect("JSON output is UTF-8"))
+/// Writes JSON indented by two spaces.
+pub fn to_string_pretty<T: Serialize + ?Sized>(value: &T) -> String {
+    let mut writer = Writer::pretty();
+    value.serialize(&mut writer);
+    writer.into_text()
 }
 
 #[cfg(test)]

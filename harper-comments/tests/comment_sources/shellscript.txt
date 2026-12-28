@@ -1,0 +1,21 @@
+#!/bin/bash
+# c1
+a=b#no # c2
+echo "a # $(echo "b" # c3
+) no" # c4
+echo ${#a} ${a#b} ${a##*/} $# # c5
+cat <<EOF | grep x # c6
+# no "
+EOF
+cat <<-'E F' # c7
+	# no
+	E F
+echo 'it'\''s # no' # c8
+echo \# no # c9
+if ((x << 2)); then :; fi # c10
+cat <<< "x" # c11
+(echo x) # c12
+x=$'\' # no' # c13
+case x in a) ;; # c14
+esac
+echo $(a)#no

@@ -1,3 +1,5 @@
+use harper_collections::HashSet;
+
 use crate::{
     Token,
     char_string::CharStringExt,
@@ -7,7 +9,6 @@ use crate::{
     linting::{ExprLinter, Lint, LintKind, Suggestion, expr_linter::Chunk},
     spell::Dictionary,
 };
-use hashbrown::HashSet;
 
 pub struct RegularIrregulars<D> {
     exp: Box<dyn Expr>,
@@ -54,7 +55,7 @@ impl<D: Dictionary> ExprLinter for RegularIrregulars<D> {
         let chars = span.get_content(src);
         let word = span.get_content_string(src);
 
-        let mut suggs: HashSet<String> = HashSet::new();
+        let mut suggs: HashSet<String> = HashSet::default();
 
         handle_plural_nouns(&self.dict, &mut suggs, chars);
         handle_past_verbs(&self.dict, &mut suggs, chars);
@@ -206,7 +207,7 @@ fn handle_plural_nouns(dict: &dyn Dictionary, suggs: &mut HashSet<String>, chars
 }
 
 fn handle_past_verbs(dict: &dyn Dictionary, suggs: &mut HashSet<String>, chars: &[char]) {
-    let mut pasts: HashSet<Vec<char>> = HashSet::new();
+    let mut pasts: HashSet<Vec<char>> = HashSet::default();
     let mut vp_candidates = vec![];
 
     if chars.ends_with_ignore_ascii_case_chars(&['e', 'd']) {

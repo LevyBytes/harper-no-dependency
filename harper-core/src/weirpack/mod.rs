@@ -1,9 +1,9 @@
 //! See [our main documentation](https://writewithharper.com/docs/weir#Weirpacks) on Weir and the Weirpack format.
 
+use harper_collections::HashMap;
+
 use std::io::{Read, Write};
 use std::path::Path;
-
-use hashbrown::HashMap;
 
 use crate::linting::LintGroup;
 use crate::spell::MutableDictionary;
@@ -32,7 +32,7 @@ impl Weirpack {
     /// Create an empty Weirpack.
     pub fn new(manifest: WeirpackManifest) -> Self {
         Self {
-            rules: HashMap::new(),
+            rules: HashMap::default(),
             annotations: None,
             dictionary: None,
             manifest,
@@ -51,7 +51,7 @@ impl Weirpack {
 
     /// Run all the tests within all the Weir rules in this Weirpack.
     pub fn run_tests(&self) -> Result<HashMap<String, Vec<TestResult>>, Error> {
-        let mut failures = HashMap::new();
+        let mut failures = HashMap::default();
 
         for (name, rule) in &self.rules {
             let mut linter = WeirLinter::new(rule)?;
@@ -126,7 +126,7 @@ impl Weirpack {
         let mut budget = archive::MAX_TOTAL_SIZE;
 
         let mut manifest = None;
-        let mut rules = HashMap::new();
+        let mut rules = HashMap::default();
         let mut dictionary = None;
         let mut annotations = None;
 

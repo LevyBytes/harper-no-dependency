@@ -2,5 +2,6 @@
 
 mod comment_parser;
 mod comment_parsers;
+mod languages;
 mod masker;
 pub use comment_parser::CommentParser;

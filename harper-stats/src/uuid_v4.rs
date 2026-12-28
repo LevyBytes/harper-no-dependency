@@ -2,7 +2,7 @@ use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::str::FromStr;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use harper_json::{Deserialize, Reader, Serialize, Writer};
 
 /// A universally unique identifier (RFC 9562), written as lowercase hexadecimal digits in groups
 /// of 8, 4, 4, 4 and 12.
@@ -107,16 +107,17 @@ impl FromStr for Uuid {
 }
 
 impl Serialize for Uuid {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
+    fn serialize(&self, writer: &mut Writer) {
+        writer.string(&self.to_string());
     }
 }
 
 impl<'de> Deserialize<'de> for Uuid {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?
+    fn deserialize(reader: &mut Reader<'de>) -> harper_json::Result<Self> {
+        reader
+            .string()?
             .parse()
-            .map_err(serde::de::Error::custom)
+            .map_err(|error: InvalidUuid| reader.error(error.to_string()))
     }
 }
 

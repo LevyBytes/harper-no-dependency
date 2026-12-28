@@ -1,78 +1,123 @@
-mod offset_cursor;
-mod typst_translator;
+mod syntax;
 
-use typst_translator::TypstTranslator;
-
-use harper_core::{Token, parsers::Parser};
-use itertools::Itertools;
-use typst_syntax::{
-    Source, SyntaxNode,
-    ast::{AstNode, Expr, Markup},
+use harper_core::{
+    Punctuation, Quote, Span, Token, TokenKind,
+    parsers::{Parser, PlainEnglish},
 };
+use syntax::{Kind, Node};
 
 /// A parser that wraps Harper's `PlainEnglish` parser allowing one to ingest Typst files.
 pub struct Typst;
 
 impl Parser for Typst {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let source_str: String = source.iter().collect();
-
-        // Transform the source into an AST through the `typst_syntax` crate
-        let typst_document = Source::detached(source_str);
-        let typst_tree = Markup::from_untyped(typst_document.root())
-            .expect("Unable to create typst document from parsed tree!");
-
-        // Recurse through AST to create tokens
-        let parse_helper = TypstTranslator::new(&typst_document);
-        let mut buf = Vec::new();
-        let exprs = typst_tree.exprs().collect_vec();
-        let exprs = convert_parbreaks(&mut buf, &exprs);
-        parse_helper.parse_exprs(&exprs)
+        let mut translator = Translator {
+            source,
+            tokens: Vec::new(),
+        };
+        translator.markup(&syntax::parse(source));
+        translator.tokens
     }
 }
 
-/// Converts newlines after certain elements to paragraph breaks
-/// This is accomplished here instead of in the translating module because at this point there is
-/// still semantic information associated with the elements.
-///
-/// Newlines are separate expressions in the parse tree (as the Space variant)
-fn convert_parbreaks<'a>(buf: &'a mut Vec<SyntaxNode>, exprs: &'a [Expr]) -> Vec<Expr<'a>> {
-    // Owned collection of nodes forcibly casted to paragraph breaks
-    *buf = exprs
-        .iter()
-        .map(|e| {
-            let mut node = SyntaxNode::placeholder(typst_syntax::SyntaxKind::Parbreak);
-            node.synthesize(e.span());
-            node
-        })
-        .collect_vec();
+/// Turns the parts of a document into tokens.
+struct Translator<'a> {
+    source: &'a [char],
+    tokens: Vec<Token>,
+}
 
-    let should_parbreak = |e1, e2, e3| {
-        matches!(e2, Expr::Space(_))
-            && (matches!(e1, Expr::Heading(_) | Expr::ListItem(_))
-                || matches!(e3, Expr::Heading(_) | Expr::ListItem(_)))
-    };
+impl Translator<'_> {
+    fn push(&mut self, start: usize, end: usize, kind: TokenKind) {
+        self.tokens.push(Token {
+            span: Span::new(start, end),
+            kind,
+        });
+    }
 
-    let mut res: Vec<Expr> = Vec::new();
-    let mut last_element: Option<Expr> = None;
-    for ((i, expr), (_, next_expr)) in exprs.iter().enumerate().tuple_windows() {
-        let mut current_expr = *expr;
-        if let Some(last_element) = last_element
-            && should_parbreak(last_element, *expr, *next_expr)
-        {
-            let pbreak = typst_syntax::ast::Parbreak::from_untyped(&buf[i])
-                .expect("Unable to convert expression to Parbreak");
-            current_expr = Expr::Parbreak(pbreak);
+    fn english(&mut self, start: usize, end: usize) {
+        let tokens = PlainEnglish.parse(&self.source[start..end]);
+        self.tokens.extend(tokens.into_iter().map(|mut token| {
+            token.span.push_by(start);
+            token
+        }));
+    }
+
+    fn markup(&mut self, nodes: &[Node]) {
+        let is_block =
+            |node: Option<&Node>| node.is_some_and(|node| matches!(node.kind, Kind::Block(_)));
+
+        let mut i = 0;
+        while let Some(node) = nodes.get(i) {
+            let last = i + self.contraction(&nodes[i..]);
+            if last > i {
+                self.english(node.range.start, nodes[last].range.end);
+            } else if node.kind == Kind::Space
+                && i > 0
+                && i + 1 < nodes.len()
+                && (is_block(nodes.get(i - 1)) || is_block(nodes.get(i + 1)))
+            {
+                self.push(node.range.start, node.range.end, TokenKind::ParagraphBreak);
+            } else {
+                self.node(node);
+            }
+            i = last + 1;
         }
-        res.push(current_expr);
-        last_element = Some(*expr)
-    }
-    // Push last element because it will be excluded by tuple_windows() above
-    if let Some(last) = exprs.iter().last() {
-        res.push(*last);
     }
 
-    res
+    /// How many of the nodes after the first one belong to the same word or text, since there is
+    /// only an apostrophe between them.
+    fn contraction(&self, nodes: &[Node]) -> usize {
+        nodes
+            .windows(3)
+            .step_by(2)
+            .take_while(|nodes| {
+                let [left, quote, right] = nodes else {
+                    return false;
+                };
+                (&left.kind, &quote.kind, &right.kind)
+                    == (&Kind::Text, &Kind::SingleQuote, &Kind::Text)
+                    && left.range.end == quote.range.start
+                    && quote.range.end == right.range.start
+                    && self.source[left.range.end - 1].is_alphabetic()
+                    && self.source[right.range.start].is_alphabetic()
+            })
+            .count()
+            * 2
+    }
+
+    fn node(&mut self, node: &Node) {
+        let (start, end) = (node.range.start, node.range.end);
+        let kind = match &node.kind {
+            Kind::Text => return self.english(start, end),
+            // Without the quotes.
+            Kind::String => return self.english(start + 1, end - 1),
+            Kind::Block(body) | Kind::Inline(body) => return self.markup(body),
+            Kind::Code(parts) => return parts.iter().for_each(|part| self.node(part)),
+            Kind::Content(body) => {
+                // What is around the content is not in the same paragraph.
+                let first = self.tokens.len();
+                self.push(start + 1, start + 1, TokenKind::ParagraphBreak);
+                self.markup(body);
+                if let Some(token) = self.tokens.get(first + 1) {
+                    self.tokens[first].span = Span::empty(token.span.start);
+                }
+                let end = self.tokens[self.tokens.len() - 1].span.end;
+                return self.push(end, end, TokenKind::ParagraphBreak);
+            }
+            Kind::Space if self.source[start] == '\n' => TokenKind::Newline(1),
+            Kind::Space => TokenKind::Space(end - start),
+            Kind::LineBreak => TokenKind::Newline(1),
+            Kind::ParagraphBreak => TokenKind::ParagraphBreak,
+            Kind::SingleQuote => TokenKind::Punctuation(Punctuation::Apostrophe),
+            Kind::DoubleQuote => {
+                TokenKind::Punctuation(Punctuation::Quote(Quote { twin_loc: None }))
+            }
+            Kind::Link => TokenKind::Url,
+            Kind::Field => TokenKind::Word(None),
+            Kind::Opaque => TokenKind::Unlintable,
+        };
+        self.push(start, end, kind);
+    }
 }
 
 #[cfg(test)]
@@ -90,11 +135,120 @@ mod tests {
     #[test]
     fn issue_2126_show_rule_preserves_token_order() {
         let tokens = Typst.parse_str("#show \"a\": \"a\"");
-        let spans = tokens
+        let spans: Vec<_> = tokens
             .iter()
             .map(|token| (token.span.start, token.span.end))
-            .collect_vec();
+            .collect();
 
         assert_eq!(spans, vec![(7, 8), (12, 13)]);
+    }
+
+    /// The words that are checked, and `|` between paragraphs.
+    fn words(source: &str) -> Vec<String> {
+        let characters: Vec<char> = source.chars().collect();
+        Typst
+            .parse(&characters)
+            .iter()
+            .filter_map(|token| match token.kind {
+                TokenKind::ParagraphBreak => Some("|".to_owned()),
+                TokenKind::Word(_) => Some(token.span.get_content_string(&characters)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn list_items_can_hold_other_items() {
+        assert_eq!(
+            words("- one\n  two\n  - three\n- = four\nfive"),
+            ["one", "two", "|", "three", "|", "four", "|", "five"]
+        );
+    }
+
+    #[test]
+    fn a_comment_does_not_end_a_list_item() {
+        assert_eq!(
+            words("- one\n// comment\n  two\n= three"),
+            ["one", "two", "|", "three"]
+        );
+    }
+
+    #[test]
+    fn a_heading_ends_with_its_line_or_label() {
+        assert_eq!(
+            words("= one two <label>\nthree\n=four"),
+            ["one", "two", "|", "three", "four"]
+        );
+    }
+
+    #[test]
+    fn statements_leave_no_line_break() {
+        let kinds = |source: &str| {
+            let tokens = Typst.parse_str(source);
+            tokens.iter().filter(|t| t.kind.is_newline()).count()
+        };
+        assert_eq!(
+            kinds("#let x = 1\n#set text(red)\n#import \"a.typ\"\nText"),
+            0
+        );
+        assert_eq!(kinds("#let x = 1;\n#x\nText"), 2);
+    }
+
+    #[test]
+    fn text_in_code_is_checked() {
+        assert_eq!(
+            words(
+                "#let note(body, title: \"one\") = { if body == 1 [two] else { text(\"three\") } }"
+            ),
+            ["one", "|", "two", "|", "three"]
+        );
+        assert_eq!(
+            words("#(a: [one], \"b\": (\"two\", 3pt))"),
+            ["|", "one", "|", "b", "two"]
+        );
+        assert_eq!(words("#x => \"one\" #f(x => \"two\")"), ["one", "two"]);
+    }
+
+    #[test]
+    fn arguments_without_prose_are_not_checked() {
+        assert!(words("#image(\"some/path.png\", width: 50%)").is_empty());
+        assert!(words("#std.cite(<label>, style: \"apa\")").is_empty());
+        assert_eq!(words("#image(\"a.png\", alt: \"one\")"), ["one"]);
+    }
+
+    #[test]
+    fn code_that_is_not_valid_does_not_hide_the_text() {
+        assert_eq!(
+            words("#) one #12px two #else three"),
+            ["one", "two", "three"]
+        );
+        assert_eq!(words("] one } two"), ["one", "two"]);
+    }
+
+    #[test]
+    fn everything_can_be_at_the_nesting_limit() {
+        for part in [
+            "s[a]", "s(a)", "[a]", "(a)", "{a}", "if a [b]", "\"a\"", "$a$", "x => a", "-a",
+        ] {
+            for depth in 0..=super::syntax::MAX_DEPTH {
+                Typst.parse_str(&format!("#{}{part}", "{".repeat(depth)));
+                Typst.parse_str(&format!("{}*{part}*", "#[".repeat(depth)));
+            }
+        }
+    }
+
+    #[test]
+    fn hostile_documents_are_read_in_a_short_time() {
+        for part in [
+            "[", "#[", "#(", "#{", "#f(", "*", "*_", "$", "$#", "`", "\"", "#\"", "/*", "//\n",
+            "- ", "- a\n", "= ", "/ a", "<a", "@a", "#a.", "#not ", "#(-", "#let ", "#show ",
+            "#if ", "#x=>", "#(..", "#(a:", "\n//a\n", "\n /**/", "\\", "\\u{", "http://(",
+            "\r\n ",
+        ] {
+            let source: Vec<char> = part.chars().cycle().take(60_000).collect();
+            for token in Typst.parse(&source) {
+                assert!(token.span.start <= token.span.end && token.span.end <= source.len());
+            }
+        }
     }
 }

@@ -1,6 +1,6 @@
 use harper_brill::UPOS;
-use serde::{Deserialize, Serialize};
-use smallvec::{SmallVec, ToSmallVec};
+use harper_collections::InlineVec;
+use harper_json::{Deserialize, Serialize};
 
 use crate::Token;
 
@@ -8,13 +8,13 @@ use super::Pattern;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct UPOSSet {
-    allowed_tags: SmallVec<[UPOS; 10]>,
+    allowed_tags: InlineVec<UPOS, 10>,
 }
 
 impl UPOSSet {
     pub fn new(allowed: &[UPOS]) -> Self {
         Self {
-            allowed_tags: allowed.to_smallvec(),
+            allowed_tags: allowed.into(),
         }
     }
 }

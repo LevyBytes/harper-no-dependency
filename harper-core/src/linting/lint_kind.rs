@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
-use is_macro::Is;
-use serde::{Deserialize, Serialize};
+use harper_derive::Is;
+use harper_json::{Deserialize, Serialize};
 
 /// The general category a [`Lint`](super::Lint) falls into.
 /// There's no reason not to add a new item here if you are adding a new rule that doesn't fit
