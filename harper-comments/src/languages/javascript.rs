@@ -56,9 +56,14 @@ pub(super) fn javascript(reader: &mut Reader, c: char) -> bool {
         // The mark of TypeScript for a value that is there, such as in `a! / 2`.
         '!' if reader.is_after_value
             && reader.scanner.peek_after(1) != Some('=')
-            && !reader.scanner.previous().is_some_and(char::is_whitespace) =>
+            && !is_after_line_break(reader) =>
         {
             reader.scanner.skip(1);
+        }
+        '0'..='9' => {
+            reader.number(c);
+            // A point can be the end of a number, such as in `1. / 2`.
+            reader.scanner.eat(".");
         }
         _ if is_in_name(c) || c == '$' => {
             let (start, was_after_value) = (reader.scanner.at(), reader.is_after_value);
@@ -89,24 +94,19 @@ fn is_any(word: &[char], words: &[&str]) -> bool {
         .any(|other| other.chars().eq(word.iter().copied()))
 }
 
+/// Whether a line break is between the cursor and the code before it.
+fn is_after_line_break(reader: &Reader) -> bool {
+    let at = reader.scanner.at();
+    reader.scanner.source()[reader.end_of_code(at)..at].contains(&'\n')
+}
+
 /// The place of the last word before another place, or of the last character that is in no word.
 /// Whitespace and comments do not count.
-fn last_token(reader: &Reader, mut end: usize) -> Range<usize> {
-    let (source, comments) = (reader.scanner.source(), &reader.found.comments);
-    let after_last = |end: usize, fits: fn(char) -> bool| {
-        let last = source[..end].iter().rposition(|c| fits(*c));
-        last.map_or(0, |i| i + 1)
-    };
-    loop {
-        end = after_last(end, |c| !c.is_whitespace());
-        let count = comments.partition_point(|comment| comment.start < end);
-        match comments[..count].last() {
-            Some(comment) if comment.end >= end => end = comment.start,
-            _ => break,
-        }
-    }
-    let start = after_last(end, |c| !is_in_name(c) && c != '$');
-    start.min(end.saturating_sub(1))..end
+fn last_token(reader: &Reader, end: usize) -> Range<usize> {
+    let end = reader.end_of_code(end);
+    let code = &reader.scanner.source()[..end];
+    let before = code.iter().rposition(|c| !is_in_name(*c) && *c != '$');
+    before.map_or(0, |i| i + 1).min(end.saturating_sub(1))..end
 }
 
 /// Whether the round bracket at the cursor is one such as in `if (a) b`.

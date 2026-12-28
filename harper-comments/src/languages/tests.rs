@@ -170,6 +170,11 @@ fn a_slash_divides_or_starts_a_regular_expression() {
         "for (const a of ",
         "for (;;) {}\n",
         "for (a;; {}) {}\n",
+        "a\n!",
+        "a // b\n! ",
+        "a /*\n*/ !",
+        "if (a) !",
+        "f(1., ",
     ] {
         for id in ["javascript", "javascriptreact", "typescript"] {
             let source = format!("{start}/[//]b/.test(c); // d");
@@ -183,9 +188,20 @@ fn a_slash_divides_or_starts_a_regular_expression() {
         let source = format!("switch (a) {{ {label}: {{}}\n/[//]b/.test(c); // d\n}}");
         assert_eq!(found("typescript", &source).0, ["// d"], "{source}");
     }
-    for start in ["a!", "f(a)!", "type", "a as const", "a?.[b]!"] {
+    for start in [
+        "a!",
+        "f(a)!",
+        "a !",
+        "f(a)\t! !",
+        "a /* b */ !",
+        "{} !",
+        "type",
+        "a as const",
+        "a?.[b]!",
+    ] {
         let source = format!("b = {start} / c!; // d / e");
-        assert_eq!(found("typescript", &source).0, ["// d / e"], "{source}");
+        let comments = found("typescript", &source).0;
+        assert_eq!(comments.last().unwrap(), "// d / e", "{source}");
     }
     for start in [
         "f(a)",
@@ -209,6 +225,13 @@ fn a_slash_divides_or_starts_a_regular_expression() {
         "a.default",
         "a?.return",
         "a.of",
+        "a . default",
+        "a.\n    default",
+        "a. /* b */ default",
+        "a. if (b)",
+        "1.",
+        "1.5",
+        "[1., 2.]",
         "of",
         "for (a; {}",
         "for (a; b; {}",

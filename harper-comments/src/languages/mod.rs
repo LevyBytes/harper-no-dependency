@@ -297,8 +297,22 @@ impl Reader<'_> {
 
     /// Whether the word at a place is the name of a member, such as in `a.b`, and not in `...b`.
     fn is_member(&self, start: usize) -> bool {
-        let before = &self.scanner.source()[..start];
+        let before = &self.scanner.source()[..self.end_of_code(start)];
         before.ends_with(&['.']) && !before.ends_with(&['.', '.'])
+    }
+
+    /// The end of the code before a place. Whitespace and comments do not count.
+    fn end_of_code(&self, mut end: usize) -> usize {
+        let (source, comments) = (self.scanner.source(), &self.found.comments);
+        loop {
+            let last = source[..end].iter().rposition(|c| !c.is_whitespace());
+            end = last.map_or(0, |i| i + 1);
+            let count = comments.partition_point(|comment| comment.start < end);
+            match comments[..count].last() {
+                Some(comment) if comment.end >= end => end = comment.start,
+                _ => return end,
+            }
+        }
     }
 
     /// Add a name, unless it is a keyword.
