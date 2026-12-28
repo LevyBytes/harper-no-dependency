@@ -1,15 +1,16 @@
 # `harper-cli`
 
-## What?
+Checks text and files from the command line, such as in continuous integration. For a folder, it checks the files directly in it. It also has commands to look at tokens, words and rules while working on Harper.
 
-`harper-cli` is a small, experimental frontend for Harper.
-It can be used in any situation where you might need to check a large number of files automatically (like in continuous integration).
+```sh
+harper-cli lint README.md docs
+```
 
-Right now it is quite feature barren, mainly because an external use-case has not been defined yet.
-If you have any thoughts, feel free to reach out.
+- `--format json` and `--format compact` give output for other programs.
+- `--only` and `--ignore` take the names of rules, separated by commas. `harper-cli config` lists them.
+- `--dialect` sets the dialect of English.
+- `--weirpacks` loads the rules of a [Weirpack](../docs/weir.md#weirpacks).
 
-## Possible Future Features
+The exit status is 0 when there are no lints and 1 when there are.
 
-- On-disk caching
-- Custom dictionaries (maybe use the same ones as `harper-ls`?)
-- Machine-readable output
+`harper-cli help` lists the other commands.

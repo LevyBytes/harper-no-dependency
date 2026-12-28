@@ -1,8 +1,3 @@
----
-title: Local Statistics
-description: Understand Harper local writing statistics, their storage, and the stats.txt format used by integrations.
----
-
 # Local Statistics
 
 Harper keeps track of certain aspects of your writing.
@@ -14,7 +9,7 @@ Things like:
 
 Harper does this to help _you_ improve _your_ writing.
 In the interest of maintaining our user's data sovereignty, Harper aims to do all this processing __on the device__.
-None of this data is sent anywhere without your explicit permission.
+None of this data is sent anywhere.
 
 This document seeks to detail how Harper's statistics logging works under the hood.
 

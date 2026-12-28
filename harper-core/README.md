@@ -1,17 +1,17 @@
 # `harper-core`
 
-`harper-core` is the fundamental engine behind [Harper](https://writewithharper.com), the private grammar checker.
+The grammar checker of Harper as a Rust library. It has no dependencies outside this repository.
 
-`harper-core` is [available on `crates.io`](https://crates.io/crates/harper-core) to enable Rust engineers to integrate high-quality grammar checking directly into their apps and workflows.
-Feel free to use `harper-core` in your projects.
-If you run into problems with the code, open an issue or, even better, create a pull request.
-We are also happy to chat with you on [Discord](https://discord.com/invite/JBqcAaKrzQ).
+Add it to a project's `Cargo.toml`:
 
-[The documentation for `harper-core` is available online.](https://docs.rs/harper-core/latest/harper_core/)
+```toml
+[dependencies]
+harper-core = { git = "https://github.com/LevyBytes/harper-no-dependency" }
+```
+
+`cargo doc -p harper-core --open` builds the documentation.
 
 ## Example
-
-Here's what a full end-to-end linting pipeline could look like using `harper-core`.
 
 ```rust
 use harper_core::linting::{LintGroup, Linter};
@@ -36,9 +36,8 @@ for lint in lints {
 
 ## Features
 
-`concurrent`: Whether to use thread-safe primitives (`Arc` vs `Rc`). Disabled by default.
-It is not recommended unless you need thread safety (i.e. you want to use something like `tokio`).
+All of them are on by default.
 
-## Other Relevant Packages
-
-- [`harper-ls`](https://crates.io/crates/harper-ls)
+- `concurrent`: thread-safe types (`Arc` instead of `Rc`).
+- `thesaurus`: synonyms.
+- `context-ranking`: orders spelling suggestions by the words around the misspelled one.

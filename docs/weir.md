@@ -1,8 +1,3 @@
----
-title: The Weir Language
-description: Define custom Harper grammar rules with Weir expressions, replacements, tests, and Weirpacks.
----
-
 # The Weir Language
 
 Most large organizations have a style guide.
@@ -12,8 +7,6 @@ It could declare that a certain word should be capitalized in a specific context
 
 Harper can cover *most* of the rules in *most* style guides, but there will always be outliers that we can't support (or simply don't know about).
 That is why it is critical that Harper allow individuals and organizations to define rules and conventions for Harper to enforce.
-
-Try the in-browser [Weir studio](/weir/studio) to experiment with rules and tests.
 
 ## Introducing Weir
 

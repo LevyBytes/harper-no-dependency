@@ -1,6 +1,6 @@
 //! Frameworks and rules that locate errors in text.
 //!
-//! See the [`Linter`] trait and the [documentation for authoring a rule](https://writewithharper.com/docs/contributors/author-a-rule) for more information.
+//! See the [`Linter`] trait and the [documentation for authoring a rule](https://github.com/LevyBytes/harper-no-dependency/blob/master/docs/contributors/author-a-rule.md) for more information.
 
 mod a_bit_of_plural;
 mod a_part;

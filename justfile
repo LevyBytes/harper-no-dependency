@@ -106,12 +106,12 @@ addnoun noun:
   echo "{{noun}}/$flags" >> "$DICT_FILE"
 
 # Search Harper's curated dictionary for a specific word
-search-dict-for word:
+search-dict-for $word:
   #!/usr/bin/env bash
   if command -v rg > /dev/null; then
-    cargo run --bin harper-cli -- words | rg {{word}}
+    cargo run --bin harper-cli -- words | rg -- "$word"
   else
-    cargo run --bin harper-cli -- words | grep {{word}}
+    cargo run --bin harper-cli -- words | grep -- "$word"
   fi
 
 # Find words in the user's `harper-ls/dictionary.txt` for words already in the curated dictionary.
@@ -120,7 +120,8 @@ user-dict-overlap:
   USER_DICT_FILE="$HOME/.config/harper-ls/dictionary.txt"
 
   while read -r line; do
-    just searchdictfor $line 2> /dev/null
+    [ -n "$line" ] || continue
+    just search-dict-for "$line" 2> /dev/null
   done < $USER_DICT_FILE
 
 # Get the metadata associated with one or more words in Harper's dictionary as JSON.
@@ -189,9 +190,9 @@ register-linter module name:
 
   D="{{justfile_directory()}}/harper-core/src/linting"
 
-  sed -i "/pub use an_a::AnA;/a pub use {{module}}::{{name}};" "$D/mod.rs"
-  sed -i "/use super::an_a::AnA;/a use super::{{module}}::{{name}};" "$D/lint_group.rs"
-  sed -i "/insert_expr_rule!(ChockFull, true);/a \ \ \ \ insert_struct_rule!({{name}}, true);" "$D/lint_group.rs"
+  sed -i "/^mod an_a;/a mod {{module}};" "$D/mod.rs"
+  sed -i "/^use super::an_a::AnA;/a use super::{{module}}::{{name}};" "$D/lint_group/mod.rs"
+  sed -i "/insert_expr_rule!(ChockFull);/a \ \ \ \ \ \ \ \ insert_expr_rule!({{name}});" "$D/lint_group/mod.rs"
   just format
 
 # Print annotations and their descriptions from annotations.json

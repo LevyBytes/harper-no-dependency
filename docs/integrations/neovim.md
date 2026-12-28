@@ -1,15 +1,10 @@
----
-title: Neovim
-description: Set up harper-ls in Neovim with nvim-lspconfig and customize grammar checking options.
----
-
 # Neovim
 
 Our Neovim integration is powered by [`harper-ls`](./language-server.md).
 
 ## Required Setup
 
-Make sure you have `harper-ls` installed and available on your global or Neovim's `PATH`. You can do this using [`mason.nvim`](https://mason-registry.dev/registry/list?search=harper-ls) or via any of our other [supported installation methods](./language-server.md#Installation).
+Make sure you have `harper-ls` installed and available on your global or Neovim's `PATH`. The [installation section](./language-server.md#installation) of the language server page describes how.
 
 Though Neovim supports language servers [out-of-the-box](https://neovim.io/doc/user/lsp.html), for ease of use, we suggest using `harper-ls` through [nvim-lspconfig](https://github.com/neovim/nvim-lspconfig).
 
@@ -61,9 +56,9 @@ require('lspconfig').harper_ls.setup {
 
 > **Note**
 >
-> This example only contains some of the available linters, check out our [rules page](../rules.md) to view the full list.
+> This example only contains some of the available linters. `harper-cli config` prints the full list.
 
-For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#Configuration) of our `harper-ls` documentation.
+For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#configuration) of our `harper-ls` documentation.
 
 ## Common Config Changes
 

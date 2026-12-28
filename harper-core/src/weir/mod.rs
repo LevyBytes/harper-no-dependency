@@ -1,5 +1,5 @@
 //! Weir is a programming language for finding errors in natural language.
-//! See our [main documentation](https://writewithharper.com/docs/weir) for more details.
+//! See the [Weir page](https://github.com/LevyBytes/harper-no-dependency/blob/master/docs/weir.md) for more details.
 
 mod ast;
 mod error;

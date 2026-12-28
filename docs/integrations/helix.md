@@ -1,15 +1,10 @@
----
-title: Helix
-description: Connect Helix to harper-ls and configure English grammar diagnostics and rule settings.
----
-
 # Helix
 
 Our Helix integration is powered by [`harper-ls`](./language-server.md).
 
 ## Required Setup
 
-Make sure you have [`harper-ls` installed](./language-server.md#Installation) on your system and available in your `PATH`.
+Make sure you have [`harper-ls` installed](./language-server.md#installation) on your system and available in your `PATH`.
 
 Helix supports language servers [out-of-the-box](https://docs.helix-editor.com/languages.html), but you'll still need to configure it to use `harper-ls`. First, you need to tell Helix how it should run `harper-ls`:
 
@@ -19,7 +14,7 @@ command = "harper-ls"
 args = ["--stdio"]
 ```
 
-Then, for all the [languages `harper-ls` supports](./language-server.md#Supported-Languages) that you want it to be enabled for, you need to declare the following in your `languages.toml`:
+Then, for all the [languages `harper-ls` supports](./language-server.md#supported-languages) that you want it to be enabled for, you need to declare the following in your `languages.toml`:
 
 ```toml title=languages.toml
 [[language]]
@@ -74,9 +69,9 @@ IgnoreLinkTitle = false
 
 > **Note**
 >
-> This example only contains some of the available linters, check out our [rules page](../rules.md) to view the full list.
+> This example only contains some of the available linters. `harper-cli config` prints the full list.
 
-For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#Configuration) of our `harper-ls` documentation.
+For more information on what each of these configs do, you can head over to the [configuration section](./language-server.md#configuration) of our `harper-ls` documentation.
 
 ## Common Config Changes
 

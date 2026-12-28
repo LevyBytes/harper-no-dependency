@@ -1,4 +1,4 @@
-//! See [our main documentation](https://writewithharper.com/docs/weir#Weirpacks) on Weir and the Weirpack format.
+//! See the [Weir page](https://github.com/LevyBytes/harper-no-dependency/blob/master/docs/weir.md#weirpacks) on the Weirpack format.
 
 use harper_collections::HashMap;
 

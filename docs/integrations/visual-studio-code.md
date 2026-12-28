@@ -1,36 +1,27 @@
----
-title: Visual Studio Code
-description: Install the Harper Visual Studio Code extension and configure grammar checking through its language server settings.
----
-
 # Visual Studio Code
 
-For our Visual Studio Code integration, we provide an extension powered by [`harper-ls`](./language-server.md), which also works for VS Code forks like VSCodium and Windsurf. It's available in the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=elijah-potter.harper) as well as the [Open VSX Registry](https://open-vsx.org/extension/elijah-potter/harper).
+The [Harper extension](https://marketplace.visualstudio.com/items?itemName=elijah-potter.harper) for Visual Studio Code comes with upstream's `harper-ls`. Its `harper.path` setting makes it run the one of this fork. The extension is also in the [Open VSX Registry](https://open-vsx.org/extension/elijah-potter/harper) for editors such as VSCodium and Windsurf.
 
 ## Installation
 
-Open the Extensions view in your editor by selecting the Extensions icon in the Activity Bar or by using the `Ctrl+Shift+X` keyboard shortcut, then search for "Harper" and click "Install".
+1. [Install `harper-ls`](./language-server.md#installation).
+2. Install the extension:
 
-If you prefer to use the command line, you can use the following command:
+   ```sh
+   code --install-extension elijah-potter.harper
+   ```
 
-```bash
-code --install-extension elijah-potter.harper
-```
+3. Open the settings, search for `harper.path` and enter the full path of `harper-ls`, such as `C:\Users\<name>\.cargo\bin\harper-ls.exe` on Windows or `/home/<name>/.cargo/bin/harper-ls` on Linux.
+4. Run **Developer: Reload Window** from the Command Palette.
 
 ## Commands
 
-| Command                         | ID                              | Description          |
-| ------------------------------- | ------------------------------- | -------------------- |
+| Command | ID | Description |
+| --- | --- | --- |
 | Harper: Restart Language Server | `harper.languageserver.restart` | Restarts `harper-ls` |
 
 ## Settings
 
-The settings below are VS Code specific. There are other settings that `harper-ls` supports such as which linters to use or how code actions should appear that you can configure. You can view them in your editor's Settings UI under "Harper" or peruse through them in the [configuration section](./language-server.md#Configuration) of our `harper-ls` documentation.
+The other settings, such as which rules to use, are in the Settings editor under "Harper". The [configuration section](./language-server.md#configuration) of the language server page describes them.
 
-| Setting       | Type     | Default Value | Description                                                                                                                                                 |
-| ------------- | -------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `harper.path` | `string` | `""`          | Optional path to a `harper-ls` executable to use. Primarily useful if the bundled binary doesn't work in your system like in immutable Linux distributions. |
-
-## Other Features
-
-Since the extension is powered by `harper-ls`, it also supports [dictionaries](./language-server.md#Dictionaries), [code actions](./language-server.md#Code-Actions), and [ignore comments](./language-server.md#Ignore-Comments).
+[Dictionaries](./language-server.md#dictionaries), [code actions](./language-server.md#code-actions) and [ignore comments](./language-server.md#ignore-comments) work as described there.

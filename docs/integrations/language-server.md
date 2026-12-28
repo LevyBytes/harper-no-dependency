@@ -1,8 +1,3 @@
----
-title: Language Server
-description: Install and configure harper-ls, including dictionaries, grammar rules, and editor integrations.
----
-
 # Language Server
 
 `harper-ls` is the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) frontend for Harper.
@@ -10,78 +5,15 @@ Out of the box, it has built-in support for parsing the comments of most program
 
 ## Installation
 
-### Scoop
+Install [Rust](https://rustup.rs/) (latest stable) and [Git](https://git-scm.com/downloads), then run:
 
-You can install Harper on Windows through [Scoop](https://scoop.sh/#/apps?q=harper).
-
-```bash
-scoop install harper
+```sh
+cargo install --locked --git https://github.com/LevyBytes/harper-no-dependency harper-ls
 ```
 
-### Homebrew
+This builds `harper-ls` and puts it in `~/.cargo/bin`, which has to be on your `PATH`. Rust also needs a linker: the Visual Studio C++ Build Tools on Windows, or `gcc` or `clang` on Linux.
 
-You can install Harper on macOS and Linux through [Homebrew](https://formulae.brew.sh/formula/harper).
-
-```bash
-brew install harper
-```
-
-### Arch Linux
-
-#### Stable Release
-
-The latest stable release is available through the [`extra` repo](https://archlinux.org/packages/extra/x86_64/harper):
-
-```bash
-sudo pacman -S harper
-```
-
-#### Bleeding-Edge
-
-If you want the latest bleeding-edge, you can install `harper-git` from the [Arch User Repository](https://aur.archlinux.org/packages/harper-git) with your favorite AUR helper:
-
-```bash
-paru -S harper-git
-# or yay -S harper-git, etc.
-```
-
-### Nixpkgs/NixOS
-
-You may install Harper via
-[Nixpkgs](https://search.nixos.org/packages?channel=unstable&show=harper&from=0&size=50&sort=relevance&type=packages&query=harper).
-You can install the `harper` package via any of the normal methods such as
-adding it to `environment.systemPackages`. You can try Harper within an
-ephemeral shell using:
-
-```bash
-nix-shell -p harper
-```
-
-or if you have the `nix-command` and `flakes` experimental features enabled:
-
-```bash
-nix shell 'nixpkgs#harper'
-```
-
-### Termux
-You can install Harper on Termux using the built-in package manager:
-```bash
-apt install harper
-```
-
-### Cargo
-
-If you have Rust installed, `harper-ls` is on [crates.io](https://crates.io/crates/harper-ls), so you can simply run:
-
-```bash
-cargo install harper-ls --locked
-```
-
-For this to work, make sure that `~/.cargo/bin` is in your system `$PATH`. If you are on a Debian-based Linux distribution, you may need to install `build-essential`. We only support the latest stable version of Rust. If you are not sure if you have the latest version already, you may compare the output of `rustc --version` to the content of [this page.](https://blog.rust-lang.org/releases/latest)
-
-### GitHub Releases
-
-If none of the previous installation methods are available to you, we also provide [portable pre-built binaries on GitHub](https://github.com/Automattic/harper/releases).
+Package managers such as Scoop, Homebrew and Nixpkgs, and `cargo install harper-ls` without `--git`, install the language server of upstream.
 
 ## Dictionaries
 
@@ -97,13 +29,13 @@ Each user of `harper-ls` has their own dictionary, created on-demand the first t
 | macOS            |                            `$HOME/Library/Application Support/harper-ls/dictionary.txt` |
 | Windows          |                                    `%FOLDERID_RoamingAppData%/harper-ls/dictionary.txt` |
 
-This dictionary is a simple line-separated word list in plaintext. You can add and remove words at will. Code actions on misspelled words allow you to add elements to this list. Additionally, [its location is configurable](#Directories).
+This dictionary is a simple line-separated word list in plaintext. You can add and remove words at will. Code actions on misspelled words allow you to add elements to this list. Additionally, [its location is configurable](#directories).
 
 ### Workspace Dictionary
 
 Each workspace in which you use `harper-ls` has its own dictionary, which by default is located at `.harper-dictionary.txt` in the root of the workspace.
 
-This dictionary is a simple line-separated word list in plaintext. You can add and remove words at will. Code actions on misspelled words allow you to add elements to this list. Additionally, [its location is configurable](#Directories).
+This dictionary is a simple line-separated word list in plaintext. You can add and remove words at will. Code actions on misspelled words allow you to add elements to this list. Additionally, [its location is configurable](#directories).
 
 ### File-Local Dictionary
 
@@ -117,13 +49,13 @@ You can find the file-local dictionaries in the following directories by default
 | macOS            |                                  `$HOME/Library/Application Support/harper-ls/file_dictionaries` |
 | Windows          |                                            `%FOLDERID_LocalAppData%/harper-ls/file_dictionaries` |
 
-The format of these files is identical to user dictionaries and [their location can also be configured](#Directories).
+The format of these files is identical to user dictionaries and [their location can also be configured](#directories).
 
 ### Static Dictionary
 
 The static dictionary is built into the binary and is (as of now) immutable. It contains almost all words you could possibly encounter.
 
-We _do_ take pull requests or issues for adding words to the static dictionary. [Read the documentation on the matter before you do](../contributors/dictionary.md).
+[Updating the Curated Dictionary](../contributors/dictionary.md) describes how to add words to it.
 
 ## Code Actions
 
@@ -204,7 +136,7 @@ These configs are under the `linters` key:
 }
 ```
 
-The list of linters together with their descriptions can be found at our [rules page](../rules.md). All linters are of `boolean` type. Here's an example config with some of them and their default values:
+`harper-cli config` prints the list of linters together with their descriptions. All linters are of `boolean` type. Here's an example config with some of them and their default values:
 
 ```json
 {
@@ -322,6 +254,3 @@ These configs are under the `markdown` key:
 | Typst               |            `typst`            |               |
 | Zig                 |             `zig`             |            ✅ |
 | LaTeX/TeX           | `latex`/`tex`/`plaintex`      |               |
-
-Want your language added?
-Let us know by [commenting on this issue](https://github.com/Automattic/harper/issues/79).
