@@ -1,7 +1,6 @@
-mod regex_masker;
-pub use regex_masker::RegexMasker;
+use std::ops::Range;
 
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use crate::Span;
 
@@ -14,6 +13,15 @@ use crate::Span;
 /// things like comments of programming languages.
 pub trait Masker: Send + Sync {
     fn create_mask(&self, source: &[char]) -> Mask;
+}
+
+/// Finds the places of the text in a document, in order and without overlaps.
+pub type FindText = fn(&[char]) -> Vec<Range<usize>>;
+
+impl Masker for FindText {
+    fn create_mask(&self, source: &[char]) -> Mask {
+        Mask::of_text(self(source), source)
+    }
 }
 
 /// Identifies portions of a [`char`] sequence that should __not__ be ignored by
@@ -47,6 +55,16 @@ impl Mask {
         Self {
             allowed: Vec::new(),
         }
+    }
+
+    /// Allow the places of a text, and the whitespace between them.
+    pub fn of_text(places: impl IntoIterator<Item = Range<usize>>, source: &[char]) -> Self {
+        let mut mask = Self::new_blank();
+        for place in places {
+            mask.push_allowed(Span::new(place.start, place.end));
+        }
+        mask.merge_whitespace_sep(source);
+        mask
     }
 
     pub fn iter_allowed<'a>(

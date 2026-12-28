@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use super::Parser;
 use crate::expr::{ExprExt, SequenceExpr};

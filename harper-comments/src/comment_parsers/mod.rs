@@ -13,8 +13,7 @@ pub use lua::Lua;
 pub use solidity::Solidity;
 pub use unit::Unit;
 
-/// Get the span of a tree-sitter-produced comment that doesn't include the
-/// comment openers and closers.
+/// Get the span of a comment that doesn't include the comment openers and closers.
 fn without_initiators(source: &[char]) -> Span<char> {
     // Skip over the comment start characters
     let actual_start = source

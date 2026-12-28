@@ -1,0 +1,11 @@
+// c1 \
+c0 continued
+#include <a//b.h> // c2
+#error don't // c3
+#define A "//" // c4
+auto a = R"x(// no )" )x"; // c5
+char b = '"'; int c = 1'000'000; // c6
+auto d = u8"//"; /* c7 */ auto e = L'\''; // c8
+#if 0
+// c9
+#endif

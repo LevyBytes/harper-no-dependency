@@ -1,7 +1,6 @@
 use harper_brill::UPOS;
-use hashbrown::HashMap;
-use is_macro::Is;
-use itertools::Itertools;
+use harper_collections::{HashMap, IterExt};
+use harper_derive::Is;
 
 use crate::expr::{Expr, Filter, LongestMatchOf, SequenceExpr, UnlessStep};
 use crate::patterns::{AnyPattern, DerivedFrom, Pattern, UPOSSet, WhitespacePattern, Word};
@@ -230,7 +229,7 @@ impl AstExprNode {
                 let steps: Vec<Box<dyn Expr>> = children
                     .iter()
                     .map(|n| n.to_expr(ctx_exprs))
-                    .process_results(|iter| iter.collect())?;
+                    .collect::<Result<_, _>>()?;
 
                 Ok(Box::new(Filter::new(steps)))
             }

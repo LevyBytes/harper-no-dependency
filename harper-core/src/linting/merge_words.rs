@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use super::{Lint, LintKind, Linter, Suggestion};
 use crate::spell::{Dictionary, FstDictionary};

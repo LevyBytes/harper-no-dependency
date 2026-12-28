@@ -1,23 +1,20 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-use serde::de::{EnumAccess, MapAccess, VariantAccess, Visitor};
-use serde::{Deserialize, Deserializer as _, Serialize};
-
 use crate::{
-    Deserializer, Value, from_slice, from_str, from_value, json, to_string, to_string_pretty,
-    to_value,
+    Deserialize, Serialize, Value, from_slice, from_str, from_value, json, to_string,
+    to_string_pretty, to_value,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 enum Shape {
     Point,
     Circle(f64),
-    Pair(i32, i32),
     Rect { w: u32, h: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[json(tag = "type")]
 enum Tagged {
     One { a: u8 },
     Two,
@@ -26,26 +23,23 @@ enum Tagged {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Record<'a> {
     name: String,
-    #[serde(borrow)]
-    borrowed: &'a str,
+    borrowed: Cow<'a, str>,
     count: u64,
     delta: i64,
     ratio: f64,
     flag: bool,
     missing: Option<u8>,
-    #[serde(default)]
+    #[json(default)]
     defaulted: Vec<u8>,
     shapes: Vec<Shape>,
-    by_number: BTreeMap<u32, String>,
+    by_letter: BTreeMap<char, String>,
     tagged: Vec<Tagged>,
-    unit: (),
-    tuple: (u8, String),
 }
 
 fn sample() -> Record<'static> {
     Record {
         name: "quote \" backslash \\ tab \t newline \n bell \u{7} é 😀".to_owned(),
-        borrowed: "plain",
+        borrowed: "plain".into(),
         count: u64::MAX,
         delta: i64::MIN,
         ratio: 0.1,
@@ -55,21 +49,19 @@ fn sample() -> Record<'static> {
         shapes: vec![
             Shape::Point,
             Shape::Circle(1.5),
-            Shape::Pair(-1, 2),
+            Shape::Circle(-2.0),
             Shape::Rect { w: 3, h: 4 },
         ],
-        by_number: [(1, "one".to_owned()), (20, "twenty".to_owned())].into(),
+        by_letter: [('a', "one".to_owned()), ('"', "two".to_owned())].into(),
         tagged: vec![Tagged::One { a: 7 }, Tagged::Two],
-        unit: (),
-        tuple: (9, "nine".to_owned()),
     }
 }
 
 #[test]
 fn typed_round_trip_compact_and_pretty() {
     let record = sample();
-    let compact = to_string(&record).unwrap();
-    let pretty = to_string_pretty(&record).unwrap();
+    let compact = to_string(&record);
+    let pretty = to_string_pretty(&record);
     assert_eq!(from_str::<Record>(&compact).unwrap(), record);
     assert_eq!(from_str::<Record>(&pretty).unwrap(), record);
     assert!(pretty.contains("\n  \"count\": 18446744073709551615,\n"));
@@ -78,8 +70,8 @@ fn typed_round_trip_compact_and_pretty() {
 #[test]
 fn round_trip_through_value() {
     let record = sample();
-    let value = to_value(&record).unwrap();
-    let text = to_string(&record).unwrap();
+    let value = to_value(&record);
+    let text = to_string(&record);
     assert_eq!(from_str::<Value>(&text).unwrap(), value);
     let owned: Shape = from_value(value["shapes"][3].clone()).unwrap();
     assert_eq!(owned, Shape::Rect { w: 3, h: 4 });
@@ -89,7 +81,7 @@ fn round_trip_through_value() {
 fn exact_compact_output() {
     let value = json!({"b": [1, -2, 3.5, true, null, "x"], "a": {}, "c": []});
     assert_eq!(
-        to_string(&value).unwrap(),
+        to_string(&value),
         r#"{"a":{},"b":[1,-2,3.5,true,null,"x"],"c":[]}"#
     );
 }
@@ -98,24 +90,20 @@ fn exact_compact_output() {
 fn exact_pretty_output() {
     let value = json!({"a": [1, {"b": null}], "c": {}});
     assert_eq!(
-        to_string_pretty(&value).unwrap(),
+        to_string_pretty(&value),
         "{\n  \"a\": [\n    1,\n    {\n      \"b\": null\n    }\n  ],\n  \"c\": {}\n}"
     );
 }
 
 #[test]
 fn enum_forms() {
-    assert_eq!(to_string(&Shape::Point).unwrap(), r#""Point""#);
-    assert_eq!(to_string(&Shape::Circle(2.0)).unwrap(), r#"{"Circle":2.0}"#);
-    assert_eq!(to_string(&Shape::Pair(1, 2)).unwrap(), r#"{"Pair":[1,2]}"#);
+    assert_eq!(to_string(&Shape::Point), r#""Point""#);
+    assert_eq!(to_string(&Shape::Circle(2.0)), r#"{"Circle":2.0}"#);
     assert_eq!(
-        to_string(&Shape::Rect { w: 1, h: 2 }).unwrap(),
+        to_string(&Shape::Rect { w: 1, h: 2 }),
         r#"{"Rect":{"w":1,"h":2}}"#
     );
-    assert_eq!(
-        to_string(&Tagged::One { a: 1 }).unwrap(),
-        r#"{"type":"One","a":1}"#
-    );
+    assert_eq!(to_string(&Tagged::One { a: 1 }), r#"{"type":"One","a":1}"#);
 }
 
 #[test]
@@ -129,15 +117,15 @@ fn floats_read_back_exactly() {
         123_456_789.123_456_78,
         f64::MIN_POSITIVE,
     ] {
-        let text = to_string(&value).unwrap();
+        let text = to_string(&value);
         assert_eq!(
             from_str::<f64>(&text).unwrap().to_bits(),
             value.to_bits(),
             "{text}"
         );
     }
-    assert_eq!(to_string(&f64::NAN).unwrap(), "null");
-    assert_eq!(to_string(&1.0f64).unwrap(), "1.0");
+    assert_eq!(to_string(&f64::NAN), "null");
+    assert_eq!(to_string(&1.0f64), "1.0");
 }
 
 #[test]
@@ -162,33 +150,9 @@ fn escapes_decode() {
 #[test]
 fn strings_borrow_without_escapes() {
     let input = String::from(r#"["plain", "esc\naped"]"#);
-    let borrowed: Vec<std::borrow::Cow<str>> = from_str(&input).unwrap();
-    assert_eq!(borrowed[0], "plain");
-    assert_eq!(borrowed[1], "esc\naped");
-    let direct: &str = from_str(r#""plain""#).unwrap();
-    assert_eq!(direct, "plain");
-}
-
-#[test]
-fn integer_and_bool_keys() {
-    let map: HashMap<u32, bool> = from_str(r#"{"1": true, "22": false}"#).unwrap();
-    assert!(!map[&22]);
-    let text = to_string(&BTreeMap::from([(true, 1), (false, 0)])).unwrap();
-    assert_eq!(text, r#"{"false":0,"true":1}"#);
-    let back: BTreeMap<bool, u8> = from_str(&text).unwrap();
-    assert_eq!(back[&true], 1);
-}
-
-#[test]
-fn optional_keys_are_written_as_what_they_hold() {
-    let map = BTreeMap::from([(Some(7), "seven".to_owned())]);
-    let text = to_string(&map).unwrap();
-    assert_eq!(text, r#"{"7":"seven"}"#);
-    assert_eq!(to_value(&map).unwrap(), json!({"7": "seven"}));
-    let back: BTreeMap<Option<u8>, String> = from_str(&text).unwrap();
-    assert_eq!(back, map);
-    assert!(to_string(&BTreeMap::from([(None::<u8>, 1)])).is_err());
-    assert!(to_string(&BTreeMap::from([(Some([1, 2]), 1)])).is_err());
+    let strings: Vec<Cow<str>> = from_str(&input).unwrap();
+    assert!(matches!(strings[0], Cow::Borrowed("plain")));
+    assert!(matches!(&strings[1], Cow::Owned(text) if text == "esc\naped"));
 }
 
 #[test]
@@ -286,29 +250,7 @@ fn whitespace_and_surrounding_space() {
 fn macro_values_may_hold_commas() {
     let value =
         json!([HashMap::<String, u8>::new(), {"m": HashMap::<String, u8>::new(), "n": null}]);
-    assert_eq!(to_string(&value).unwrap(), r#"[{},{"m":{},"n":null}]"#);
-}
-
-#[test]
-fn integers_of_128_bits() {
-    let big = u128::from(u64::MAX) + 1;
-    assert_eq!(from_str::<u128>(&big.to_string()).unwrap(), big);
-    assert_eq!(
-        from_str::<i128>("-170141183460469231731687303715884105728").unwrap(),
-        i128::MIN
-    );
-    assert!(from_str::<u128>("1.5").is_err());
-    assert!(from_str::<u128>("-1").is_err());
-    assert!(from_str::<i128>("170141183460469231731687303715884105728").is_err());
-
-    let keys: HashMap<u128, bool> = from_str(&format!(r#"{{"{big}": true}}"#)).unwrap();
-    assert!(keys[&big]);
-    let keys: HashMap<i128, bool> = from_value(json!({"-5": true})).unwrap();
-    assert!(keys[&-5]);
-
-    assert_eq!(to_value(&5u128).unwrap(), 5);
-    assert_eq!(to_value(&-5i128).unwrap(), -5);
-    assert!(to_value(&big).is_err());
+    assert_eq!(to_string(&value), r#"[{},{"m":{},"n":null}]"#);
 }
 
 #[test]
@@ -323,62 +265,17 @@ fn value_shapes_must_match() {
     let rect: Shape = from_value(json!({"Rect": {"w": 3, "h": 4}})).unwrap();
     assert_eq!(rect, Shape::Rect { w: 3, h: 4 });
     assert!(from_value::<Shape>(json!({"Rect": [3, 4]})).is_err());
-    assert!(from_value::<(u8, u8)>(json!([1, 2, 3])).is_err());
-    assert!(from_value::<Shape>(json!({"Pair": [1, 2, 3]})).is_err());
-    assert_eq!(from_value::<(u8, u8)>(json!([1, 2])).unwrap(), (1, 2));
-}
-
-/// Reads an object in the given steps, `k` for a key and `v` for a value, and then stops.
-struct Steps(&'static str);
-
-impl<'de> Visitor<'de> for Steps {
-    type Value = ();
-
-    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("an object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        for step in self.0.chars() {
-            if step == 'k' {
-                map.next_key::<String>()?;
-            } else {
-                map.next_value::<u8>()?;
-            }
-        }
-        Ok(())
-    }
-
-    fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<(), A::Error> {
-        let (_, content) = data.variant::<String>()?;
-        content.struct_variant(&[], self)
-    }
-}
-
-#[test]
-fn objects_must_be_read_to_their_end() {
-    for (object, steps, fits) in [
-        ("{}", "", true),
-        ("{}", "k", true),
-        (r#"{"a":1}"#, "kv", true),
-        (r#"{"a":1,"b":2}"#, "kvkv", true),
-        (r#"{"a":1}"#, "", false),
-        (r#"{"a":1}"#, "k", false),
-        (r#"{"a":1,"b":2}"#, "kv", false),
-        (r#"{"a":1,"b":2}"#, "kvk", false),
-        (r#"{"a":1,"b":2}"#, "kkv", false),
+    for wrong in [
+        json!({}),
+        json!({"Circle": 1.5, "Point": null}),
+        json!({"Point": 1}),
+        json!({"Circle": null}),
+        json!("Circle"),
+        json!("Square"),
+        json!(["Point"]),
     ] {
-        let value: Value = from_str(object).unwrap();
-        let variant = format!(r#"{{"V":{object}}}"#);
-        let results = [
-            Deserializer::from_slice(object.as_bytes()).deserialize_map(Steps(steps)),
-            Deserializer::from_slice(variant.as_bytes()).deserialize_enum("", &[], Steps(steps)),
-            json!({"V": value.clone()}).deserialize_enum("", &[], Steps(steps)),
-            value.deserialize_map(Steps(steps)),
-        ];
-        for result in results {
-            assert_eq!(result.is_ok(), fits, "{object} read as {steps:?}");
-        }
+        assert!(from_value::<Shape>(wrong.clone()).is_err(), "{wrong}");
+        assert!(from_str::<Shape>(&wrong.to_string()).is_err(), "{wrong}");
     }
 }
 
@@ -402,6 +299,171 @@ fn f32_is_parsed_directly() {
 
 #[test]
 fn invalid_keys_report_where_they_start() {
-    let error = from_str::<HashMap<u8, bool>>("{\n  \"300\": true}").unwrap_err();
+    let error = from_str::<HashMap<char, bool>>("{\n  \"ab\": true}").unwrap_err();
     assert_eq!((error.line(), error.column()), (2, 3));
+}
+
+#[test]
+fn numbers_must_fit() {
+    assert_eq!(from_str::<u8>("255").unwrap(), 255);
+    assert_eq!(from_value::<i8>(json!(-128)).unwrap(), -128);
+    for wrong in ["256", "-1", "1.0", "1e2", "99999999999999999999", "\"1\""] {
+        assert!(from_str::<u8>(wrong).is_err(), "{wrong}");
+        let value: Value = from_str(wrong).unwrap();
+        assert!(from_value::<u8>(value).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn objects_must_fit_the_struct() {
+    #[derive(Debug, Deserialize)]
+    struct Point {
+        x: u8,
+        y: Option<u8>,
+    }
+
+    let point: Point = from_str(r#"{"z": [1, {"x": 2}], "x": 3}"#).unwrap();
+    assert_eq!((point.x, point.y), (3, None));
+    for (wrong, message) in [
+        (r#"{"y": 1}"#, "missing field `x` at line 1 column 9"),
+        (
+            r#"{"x": 1, "x": 2}"#,
+            "duplicate field `x` at line 1 column 10",
+        ),
+        (
+            r#"{"x": "1"}"#,
+            "expected a number, found a string at line 1 column 7",
+        ),
+        (
+            "[3, 4]",
+            "expected an object, found an array at line 1 column 1",
+        ),
+    ] {
+        assert_eq!(from_str::<Point>(wrong).unwrap_err().to_string(), message);
+    }
+}
+
+/// Every option of the derives, with what is written.
+#[test]
+fn options_of_the_derives() {
+    #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+    #[json(rename_all = "camelCase", skip_none)]
+    struct Page<T> {
+        line_count: u8,
+        #[json(rename = "type")]
+        kind: String,
+        r#final: Option<bool>,
+        #[json(skip)]
+        cached: Option<Vec<T>>,
+        #[json(default)]
+        words: Vec<T>,
+    }
+
+    let page = Page {
+        line_count: 2,
+        kind: "a".into(),
+        r#final: None,
+        cached: Some(vec!['c']),
+        words: vec!['d'],
+    };
+    let text = r#"{"lineCount":2,"type":"a","words":["d"]}"#;
+    assert_eq!(to_string(&page), text);
+    let read: Page<char> = from_str(text).unwrap();
+    assert_eq!(
+        read,
+        Page {
+            cached: None,
+            ..page
+        }
+    );
+    let read: Page<char> = from_str(r#"{"lineCount":0,"type":"","final":true}"#).unwrap();
+    assert_eq!((read.r#final, read.words), (Some(true), vec![]));
+
+    #[derive(Debug, Deserialize, PartialEq, Serialize)]
+    #[json(rename_all = "snake_case", tag = "kind", content = "value")]
+    enum Token {
+        ParagraphBreak,
+        Word(Option<u8>),
+        #[json(rename = "marks")]
+        Punctuation(Mark),
+        TextBox {
+            #[json(skip_none)]
+            max_width: Option<u8>,
+        },
+    }
+
+    #[derive(Debug, Deserialize, PartialEq, Serialize)]
+    #[json(tag = "kind")]
+    enum Mark {
+        Comma,
+        Quote { twin: Option<u8> },
+        Currency(Currency),
+    }
+
+    #[derive(Debug, Deserialize, PartialEq, Serialize)]
+    enum Currency {
+        Euro,
+    }
+
+    for (token, text) in [
+        (Token::ParagraphBreak, r#"{"kind":"paragraph_break"}"#),
+        (Token::Word(None), r#"{"kind":"word","value":null}"#),
+        (Token::Word(Some(1)), r#"{"kind":"word","value":1}"#),
+        (
+            Token::Punctuation(Mark::Comma),
+            r#"{"kind":"marks","value":{"kind":"Comma"}}"#,
+        ),
+        (
+            Token::Punctuation(Mark::Quote { twin: Some(3) }),
+            r#"{"kind":"marks","value":{"kind":"Quote","twin":3}}"#,
+        ),
+        (
+            Token::Punctuation(Mark::Currency(Currency::Euro)),
+            r#"{"kind":"marks","value":{"kind":"Currency","Euro":null}}"#,
+        ),
+        (
+            Token::TextBox { max_width: None },
+            r#"{"kind":"text_box","value":{}}"#,
+        ),
+    ] {
+        assert_eq!(to_string(&token), text);
+        assert_eq!(
+            to_value(&token).to_string(),
+            from_str::<Value>(text).unwrap().to_string()
+        );
+        assert_eq!(from_str::<Token>(text).unwrap(), token);
+    }
+    assert_eq!(
+        from_str::<Token>(r#"{"kind":"word"}"#).unwrap(),
+        Token::Word(None)
+    );
+    let reversed = r#"{"value":{"twin":3,"kind":"Quote"},"kind":"marks"}"#;
+    assert_eq!(
+        from_str::<Token>(reversed).unwrap(),
+        Token::Punctuation(Mark::Quote { twin: Some(3) })
+    );
+    assert_eq!(
+        from_str::<Token>(r#"{"kind":"Word"}"#)
+            .unwrap_err()
+            .to_string(),
+        "unknown variant `Word`, expected `paragraph_break`, `word`, `marks`, `text_box` \
+         at line 1 column 16"
+    );
+    assert!(from_str::<Token>(r#"{"kind":"paragraph_break","value":1}"#).is_err());
+    assert!(from_str::<Token>(r#"{"value":1}"#).is_err());
+
+    #[derive(Serialize)]
+    #[json(untagged)]
+    enum Number {
+        Whole(i32),
+        Text(String),
+        Range { from: u8 },
+    }
+
+    let numbers = [
+        Number::Whole(-1),
+        Number::Text("a".into()),
+        Number::Range { from: 1 },
+    ];
+    assert_eq!(to_string(&numbers), r#"[-1,"a",{"from":1}]"#);
 }

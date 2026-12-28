@@ -1,7 +1,6 @@
 use std::num::NonZero;
 
 use harper_collections::LruCache;
-use smallvec::ToSmallVec;
 
 #[cfg(feature = "context-ranking")]
 use crate::spell::surrounding_words;
@@ -172,7 +171,7 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
                 && let Some(canonical) = self.dictionary.get_correct_capitalization_of(word_chars)
                 && canonical.iter().all(|c| c.is_uppercase())
             {
-                possibilities.push(canonical.to_smallvec());
+                possibilities.push(canonical.into());
             }
 
             let suggestions: Vec<_> = possibilities
@@ -225,8 +224,6 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
 
 #[cfg(test)]
 mod tests {
-    use strum::IntoEnumIterator;
-
     use super::SpellCheck;
     use crate::dict_word_metadata::DialectFlags;
     use crate::linting::Linter;

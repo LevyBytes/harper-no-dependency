@@ -1,0 +1,6 @@
+/* c1 */ // c2
+#pragma omp don't // c3
+int a = '\''; // c4
+char *b = "\
+// no"; // c5
+#define X(a) #a // c6

@@ -1,10 +1,9 @@
 use crate::CharStringExt;
-use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
 
 type Noun = (String, String);
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct IrregularNouns {
     nouns: Vec<Noun>,
 }

@@ -1,4 +1,4 @@
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use crate::{
     char_ext::CharExt,

@@ -2,9 +2,9 @@
 name = "harper-collections"
 version = "3.4.0"
 edition = "2024"
-description = "The collections Harper needs beyond those of the standard library."
+description = "The collections and iterators Harper needs beyond those of the standard library."
 license = "Apache-2.0"
 repository = "https://github.com/LevyBytes/harper-no-dependency"
 
 [dependencies]
-hashbrown = "0.16.1"
+harper-json = { path = "../harper-json", version = "3.4.0" }

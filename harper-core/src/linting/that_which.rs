@@ -2,7 +2,7 @@ use crate::expr::Expr;
 use crate::expr::FirstMatchOf;
 use crate::expr::SequenceExpr;
 use crate::expr::WordExprGroup;
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use crate::{Lrc, Token, TokenStringExt};
 

@@ -1,8 +1,9 @@
+use harper_collections::HashMap;
+
 use crate::expr::Expr;
 use crate::expr::FirstMatchOf;
 use crate::expr::SequenceExpr;
 use crate::expr::WordExprGroup;
-use hashbrown::HashMap;
 
 use super::{ExprLinter, Lint, LintKind, Suggestion};
 use crate::linting::expr_linter::Chunk;
@@ -17,7 +18,7 @@ impl Default for DotInitialisms {
     fn default() -> Self {
         let mut patterns = WordExprGroup::default();
 
-        let mut corrections = HashMap::new();
+        let mut corrections = HashMap::default();
         corrections.insert("ie", "i.e.");
         corrections.insert("eg", "e.g.");
 

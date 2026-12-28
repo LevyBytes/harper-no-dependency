@@ -1,6 +1,6 @@
 use harper_brill::UPOS;
-use is_macro::Is;
-use serde::{Deserialize, Serialize};
+use harper_derive::Is;
+use harper_json::{Deserialize, Serialize};
 
 use crate::{
     DictWordMetadata, Number, Punctuation, Quote, TokenKind::Word, dict_word_metadata::Person,
@@ -32,7 +32,7 @@ macro_rules! delegate_to_metadata {
 /// If there is a query missing, it may be easy to implement by just calling the
 /// `delegate_to_metadata` macro.
 #[derive(Debug, Is, Clone, Serialize, Deserialize, Default, PartialOrd, Hash, Eq, PartialEq)]
-#[serde(tag = "kind", content = "value")]
+#[json(tag = "kind", content = "value")]
 pub enum TokenKind {
     /// `None` if the word does not exist in the dictionary.
     Word(Option<DictWordMetadata>),

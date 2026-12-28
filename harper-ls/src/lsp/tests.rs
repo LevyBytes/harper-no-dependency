@@ -1,10 +1,13 @@
+use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write, pipe};
+use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
 use std::time::Duration;
 
 use harper_json::{Value, json};
-use tokio::io::{
-    AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf,
-};
+use harper_tempdir::tempdir;
 
 use super::jsonrpc::{Error, Result};
 use super::types::*;
@@ -20,10 +23,10 @@ struct Probe {
 }
 
 impl LanguageServer for Probe {
-    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+    fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
         // A root path of "slow" stands for slow work, to be cancelled.
         if params.root_path.as_deref() == Some("slow") {
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            thread::sleep(Duration::from_secs(30));
         }
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
@@ -34,142 +37,161 @@ impl LanguageServer for Probe {
         })
     }
 
-    async fn initialized(&self, _: InitializedParams) {
+    fn initialized(&self, _: InitializedParams) {
         let settings = self
             .client
-            .configuration(vec![ConfigurationItem::default()])
-            .await;
+            .configuration(vec![ConfigurationItem::default()]);
         let message = match settings {
-            Ok(values) => harper_json::to_string(&values).unwrap(),
+            Ok(values) => harper_json::to_string(&values),
             Err(err) => err.to_string(),
         };
-        self.client.log_message(MessageType::INFO, message).await;
+        self.client.log_message(MessageType::INFO, message);
     }
 
-    async fn shutdown(&self) -> Result<()> {
+    fn shutdown(&self) -> Result<()> {
         let command = std::mem::take(&mut *self.command.lock().unwrap());
         match command.as_str() {
-            // To be cancelled.
-            "slow shutdown" => tokio::time::sleep(Duration::from_secs(30)).await,
+            // To be cancelled, once it says that it has taken the command.
+            "slow shutdown" => {
+                self.client.log_message(MessageType::INFO, "shutting down");
+                thread::sleep(Duration::from_secs(30));
+            }
             "failing shutdown" => return Err(Error::internal_error()),
             _ => {}
         }
         Ok(())
     }
 
-    async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        self.client
-            .publish_diagnostics(PublishDiagnosticsParams {
-                uri: params.text_document.uri,
-                diagnostics: vec![],
-                version: None,
-            })
-            .await;
+    fn did_open(&self, params: DidOpenTextDocumentParams) {
+        self.client.publish_diagnostics(PublishDiagnosticsParams {
+            uri: params.text_document.uri,
+            diagnostics: vec![],
+            version: None,
+        });
     }
 
-    async fn did_change(&self, _: DidChangeTextDocumentParams) {}
-    async fn did_close(&self, _: DidCloseTextDocumentParams) {}
-    async fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {}
-    async fn did_change_configuration(&self, _: DidChangeConfigurationParams) {}
+    fn did_change(&self, _: DidChangeTextDocumentParams) {}
+    fn did_close(&self, _: DidCloseTextDocumentParams) {}
+    fn did_change_watched_files(&self, _: DidChangeWatchedFilesParams) {}
+    fn did_change_configuration(&self, _: DidChangeConfigurationParams) {}
 
-    async fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<Value>> {
+    fn execute_command(&self, params: ExecuteCommandParams) -> Result<Option<Value>> {
+        if params.command == "slow" {
+            thread::sleep(Duration::from_millis(200));
+        }
         *self.command.lock().unwrap() = params.command;
         Ok(None)
     }
 
-    async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
-        // Line 99 stands for slow work, to be cancelled; lines 97 and 98 take a moment.
+    fn code_action(
+        &self,
+        params: CodeActionParams,
+        _: &AtomicBool,
+    ) -> Result<Option<CodeActionResponse>> {
+        // Line 99 stands for slow work, to be cancelled; lines 96 to 98 take a moment.
         let delay = match params.range.start.line {
             99 => Duration::from_secs(30),
             98 => Duration::from_millis(200),
             97 => Duration::from_millis(600),
+            96 => Duration::from_millis(50),
             _ => Duration::ZERO,
         };
-        tokio::time::sleep(delay).await;
+        thread::sleep(delay);
         Ok(Some(vec![]))
     }
 }
 
+/// The other side of the protocol.
 struct Peer {
-    writer: WriteHalf<DuplexStream>,
-    reader: BufReader<ReadHalf<DuplexStream>>,
+    writer: PipeWriter,
+    messages: Receiver<Value>,
 }
 
 impl Peer {
-    async fn send(&mut self, message: Value) {
-        let body = harper_json::to_vec(&message).unwrap();
-        let framed = format!("Content-Length: {}\r\n\r\n", body.len());
-        self.writer.write_all(framed.as_bytes()).await.unwrap();
-        self.writer.write_all(&body).await.unwrap();
+    fn send(&mut self, message: Value) {
+        let body = harper_json::to_string(&message);
+        write!(self.writer, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
     }
 
-    async fn receive(&mut self) -> Value {
-        let mut length = 0;
-        loop {
-            let mut line = String::new();
-            self.reader.read_line(&mut line).await.unwrap();
-            let line = line.trim_end();
-            if line.is_empty() {
-                break;
-            }
-            let (name, value) = line.split_once(':').unwrap();
-            assert_eq!(name, "Content-Length");
-            length = value.trim().parse().unwrap();
-        }
-        let mut body = vec![0; length];
-        self.reader.read_exact(&mut body).await.unwrap();
-        harper_json::from_slice(&body).unwrap()
+    fn receive(&mut self) -> Value {
+        self.messages
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the server sends a message")
     }
 
-    async fn request(&mut self, id: i64, method: &str, params: Value) -> Value {
-        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-            .await;
-        self.receive().await
+    fn request(&mut self, id: i64, method: &str, params: Value) -> Value {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        self.receive()
+    }
+
+    /// The server stops, which also ends its output, and sends nothing before.
+    fn sees_the_end(&self) {
+        let next = self.messages.recv_timeout(Duration::from_secs(5));
+        assert_eq!(next, Err(RecvTimeoutError::Disconnected));
     }
 }
 
-fn start() -> (Peer, tokio::task::JoinHandle<()>) {
+fn read_message(reader: &mut BufReader<PipeReader>) -> Option<Value> {
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').unwrap();
+        assert_eq!(name, "Content-Length");
+        length = value.trim().parse().unwrap();
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    Some(harper_json::from_slice(&body).unwrap())
+}
+
+fn start() -> Peer {
     start_with(|client| Probe {
         client,
         command: Mutex::default(),
     })
 }
 
-fn start_with<S: LanguageServer>(
-    build: impl FnOnce(Client) -> S + Send + 'static,
-) -> (Peer, tokio::task::JoinHandle<()>) {
-    let (client_side, server_side) = tokio::io::duplex(1 << 16);
-    let (server_read, server_write) = tokio::io::split(server_side);
-    let (client_read, client_write) = tokio::io::split(client_side);
-    let served = tokio::spawn(serve(server_read, server_write, build));
-    let peer = Peer {
-        writer: client_write,
-        reader: BufReader::new(client_read),
-    };
-    (peer, served)
+fn start_with<S: LanguageServer>(build: impl FnOnce(Client) -> S + Send + 'static) -> Peer {
+    let (server_reader, writer) = pipe().unwrap();
+    let (reader, server_writer) = pipe().unwrap();
+    thread::spawn(move || serve(server_reader, server_writer, build));
+
+    let (sender, messages) = channel();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(reader);
+        while let Some(message) = read_message(&mut reader) {
+            let _ = sender.send(message);
+        }
+    });
+    Peer { writer, messages }
 }
 
-async fn initialized_peer() -> (Peer, tokio::task::JoinHandle<()>) {
-    let (mut peer, served) = start();
-    let response = peer.request(1, "initialize", json!({})).await;
+fn initialized_peer() -> Peer {
+    let mut peer = start();
+    let response = peer.request(1, "initialize", json!({}));
     assert_eq!(response["result"]["serverInfo"]["name"], "probe");
-    (peer, served)
+    peer
 }
 
-#[tokio::test]
-async fn refuses_requests_before_initialize() {
-    let (mut peer, _) = start();
-    let response = peer
-        .request(1, "workspace/executeCommand", json!({"command": "x"}))
-        .await;
+#[test]
+fn refuses_requests_before_initialize() {
+    let mut peer = start();
+    let response = peer.request(1, "workspace/executeCommand", json!({"command": "x"}));
     assert_eq!(response["id"], 1);
     assert_eq!(response["error"]["code"], -32002);
     assert_eq!(response["error"]["message"], "Server not initialized");
 }
 
-#[tokio::test]
-async fn refuses_malformed_messages() {
-    let (mut peer, _) = initialized_peer().await;
+#[test]
+fn refuses_malformed_messages() {
+    let mut peer = initialized_peer();
     let shutdown = |id: Value| json!({"jsonrpc": "2.0", "id": id, "method": "shutdown"});
     for (message, id) in [
         (json!({"id": 2, "method": "shutdown"}), json!(2)),
@@ -182,74 +204,66 @@ async fn refuses_malformed_messages() {
         (json!({"id": 3, "result": null}), Value::Null),
         (json!([]), Value::Null),
     ] {
-        peer.send(message).await;
-        let response = peer.receive().await;
+        peer.send(message);
+        let response = peer.receive();
         assert_eq!(response["id"], id);
         assert_eq!(response["error"]["code"], -32600);
     }
 
     // None of them stopped the server.
-    peer.send(shutdown(json!("last"))).await;
-    let response = peer.receive().await;
+    peer.send(shutdown(json!("last")));
+    let response = peer.receive();
     assert_eq!(response["id"], "last");
     assert!(response.get("error").is_none());
 }
 
-#[tokio::test]
-async fn lifecycle() {
-    let (mut peer, served) = initialized_peer().await;
+#[test]
+fn lifecycle() {
+    let mut peer = initialized_peer();
 
-    let again = peer.request(2, "initialize", json!({})).await;
+    let again = peer.request(2, "initialize", json!({}));
     assert_eq!(again["error"]["code"], -32600);
 
-    let unknown = peer.request(3, "textDocument/hover", json!({})).await;
+    let unknown = peer.request(3, "textDocument/hover", json!({}));
     assert_eq!(unknown["error"]["code"], -32601);
     assert_eq!(unknown["error"]["data"], "textDocument/hover");
 
-    peer.send(json!({"jsonrpc": "2.0", "id": 4, "method": "workspace/executeCommand"}))
-        .await;
-    let missing = peer.receive().await;
+    peer.send(json!({"jsonrpc": "2.0", "id": 4, "method": "workspace/executeCommand"}));
+    let missing = peer.receive();
     assert_eq!(missing["error"]["code"], -32602);
     assert_eq!(missing["error"]["message"], "Missing params field");
 
-    let shutdown = peer.request(5, "shutdown", Value::Null).await;
+    let shutdown = peer.request(5, "shutdown", Value::Null);
     assert_eq!(shutdown["result"], Value::Null);
     assert!(shutdown.get("error").is_none());
 
-    let after = peer
-        .request(6, "workspace/executeCommand", json!({"command": "x"}))
-        .await;
+    let after = peer.request(6, "workspace/executeCommand", json!({"command": "x"}));
     assert_eq!(after["error"]["code"], -32600);
 
-    peer.send(json!({"jsonrpc": "2.0", "method": "exit"})).await;
-    tokio::time::timeout(Duration::from_secs(5), served)
-        .await
-        .expect("exit stops the server")
-        .unwrap();
+    peer.send(json!({"jsonrpc": "2.0", "method": "exit"}));
+    peer.sees_the_end();
 }
 
-#[tokio::test]
-async fn server_requests_reach_the_client_and_back() {
-    let (mut peer, _) = initialized_peer().await;
-    peer.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
-        .await;
+#[test]
+fn server_requests_reach_the_client_and_back() {
+    let mut peer = initialized_peer();
+    peer.send(json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
 
-    let request = peer.receive().await;
+    let request = peer.receive();
     assert_eq!(request["method"], "workspace/configuration");
     assert_eq!(request["params"], json!({"items": [{}]}));
     let id = request["id"].clone();
-    peer.send(json!({"jsonrpc": "2.0", "id": id, "result": [{"harper-ls": {"x": 1}}]}))
-        .await;
+    peer.send(json!({"jsonrpc": "2.0", "id": id, "result": [{"harper-ls": {"x": 1}}]}));
 
-    let log = peer.receive().await;
+    let log = peer.receive();
     assert_eq!(log["method"], "window/logMessage");
     assert_eq!(log["params"]["type"], 3);
     assert_eq!(log["params"]["message"], r#"[{"harper-ls":{"x":1}}]"#);
 }
 
-#[tokio::test]
-async fn notifications_run_in_order() {
-    let (mut peer, _) = initialized_peer().await;
+#[test]
+fn notifications_run_in_order() {
+    let mut peer = initialized_peer();
     for n in 0..20 {
         peer.send(json!({
             "jsonrpc": "2.0",
@@ -260,61 +274,67 @@ async fn notifications_run_in_order() {
                 "version": 1,
                 "text": "x"
             }}
-        }))
-        .await;
+        }));
     }
     for n in 0..20 {
-        let published = peer.receive().await;
+        let published = peer.receive();
         assert_eq!(published["method"], "textDocument/publishDiagnostics");
         assert_eq!(published["params"]["uri"], format!("file:///doc{n}.md"));
         assert_eq!(published["params"]["diagnostics"], json!([]));
     }
 }
 
-#[tokio::test]
-async fn cancelled_requests_answer_canceled() {
-    let (mut peer, _) = initialized_peer().await;
+#[test]
+fn cancelled_requests_answer_canceled() {
+    let mut peer = initialized_peer();
     let range = json!({"start": {"line": 99, "character": 0}, "end": {"line": 99, "character": 1}});
     peer.send(json!({
         "jsonrpc": "2.0",
         "id": 7,
         "method": "textDocument/codeAction",
         "params": {"textDocument": {"uri": "file:///a.md"}, "range": range, "context": {"diagnostics": []}}
-    }))
-    .await;
-    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 7}}))
-        .await;
-    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
-        .await
-        .unwrap();
+    }));
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 7}}));
+    let response = peer.receive();
     assert_eq!(response["id"], 7);
     assert_eq!(response["error"]["code"], -32800);
 }
 
-#[tokio::test]
-async fn shutdown_with_bad_params_leaves_the_server_running() {
-    let (mut peer, _) = initialized_peer().await;
-    let response = peer
-        .request(2, "shutdown", json!({"unexpected": true}))
-        .await;
-    assert_eq!(response["error"]["code"], -32602);
-    let response = peer
-        .request(3, "workspace/executeCommand", json!({"command": "x"}))
-        .await;
+/// What a command changes stays, so it cannot be answered as if nothing had happened.
+#[test]
+fn a_command_is_not_cancelled() {
+    let mut peer = initialized_peer();
+    let params = json!({"command": "slow"});
+    peer.send(
+        json!({"jsonrpc": "2.0", "id": 2, "method": "workspace/executeCommand", "params": params}),
+    );
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 2}}));
+    let response = peer.receive();
+    assert_eq!(response["id"], 2);
     assert_eq!(response["result"], Value::Null);
     assert!(response.get("error").is_none());
-    let response = peer.request(4, "shutdown", Value::Null).await;
+}
+
+#[test]
+fn shutdown_with_bad_params_leaves_the_server_running() {
+    let mut peer = initialized_peer();
+    let response = peer.request(2, "shutdown", json!({"unexpected": true}));
+    assert_eq!(response["error"]["code"], -32602);
+    let response = peer.request(3, "workspace/executeCommand", json!({"command": "x"}));
+    assert_eq!(response["result"], Value::Null);
+    assert!(response.get("error").is_none());
+    let response = peer.request(4, "shutdown", Value::Null);
     assert_eq!(response["result"], Value::Null);
 }
 
-#[tokio::test]
-async fn a_shutdown_without_success_leaves_the_server_running() {
-    let (mut peer, _) = initialized_peer().await;
+#[test]
+fn a_shutdown_without_success_leaves_the_server_running() {
+    let mut peer = initialized_peer();
 
     // Asks the server for a command, and says whether it is still there to follow it.
-    async fn follows(peer: &mut Peer, id: i64, command: &str) -> bool {
+    fn follows(peer: &mut Peer, id: i64, command: &str) -> bool {
         let params = json!({"command": command});
-        let response = peer.request(id, "workspace/executeCommand", params).await;
+        let response = peer.request(id, "workspace/executeCommand", params);
         assert_eq!(response["id"], id);
         match response.get("error") {
             Some(error) => {
@@ -325,30 +345,27 @@ async fn a_shutdown_without_success_leaves_the_server_running() {
         }
     }
 
-    assert!(follows(&mut peer, 2, "slow shutdown").await);
-    peer.send(json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}))
-        .await;
-    assert!(!follows(&mut peer, 4, "during the shutdown").await);
-    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 3}}))
-        .await;
-    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
-        .await
-        .unwrap();
+    assert!(follows(&mut peer, 2, "slow shutdown"));
+    peer.send(json!({"jsonrpc": "2.0", "id": 3, "method": "shutdown"}));
+    assert_eq!(peer.receive()["params"]["message"], "shutting down");
+    assert!(!follows(&mut peer, 4, "during the shutdown"));
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 3}}));
+    let response = peer.receive();
     assert_eq!(response["id"], 3);
     assert_eq!(response["error"]["code"], -32800);
 
-    assert!(follows(&mut peer, 5, "failing shutdown").await);
-    let response = peer.request(6, "shutdown", Value::Null).await;
+    assert!(follows(&mut peer, 5, "failing shutdown"));
+    let response = peer.request(6, "shutdown", Value::Null);
     assert_eq!(response["error"]["code"], -32603);
 
-    assert!(follows(&mut peer, 7, "").await);
-    let response = peer.request(8, "shutdown", Value::Null).await;
+    assert!(follows(&mut peer, 7, ""));
+    let response = peer.request(8, "shutdown", Value::Null);
     assert!(response.get("error").is_none());
-    assert!(!follows(&mut peer, 9, "").await);
+    assert!(!follows(&mut peer, 9, ""));
 }
 
-#[tokio::test]
-async fn a_message_whose_end_is_unknown_stops_the_server() {
+#[test]
+fn a_message_whose_end_is_unknown_stops_the_server() {
     for header in [
         "Content-Length: x",
         "Content-Length: -1",
@@ -359,53 +376,41 @@ async fn a_message_whose_end_is_unknown_stops_the_server() {
         "Content-Type: application/vscode-jsonrpc",
         "{}",
     ] {
-        let (mut peer, served) = initialized_peer().await;
+        let mut peer = initialized_peer();
         // Line endings before a header are no message.
-        peer.writer.write_all(b"\r\n\r\n").await.unwrap();
-        let response = peer
-            .request(2, "workspace/executeCommand", json!({"command": "x"}))
-            .await;
+        peer.writer.write_all(b"\r\n\r\n").unwrap();
+        let response = peer.request(2, "workspace/executeCommand", json!({"command": "x"}));
         assert_eq!(response["id"], 2, "{header}");
 
         // The body could hold anything, so nothing after the header is taken for a message.
         let request = r#"{"jsonrpc":"2.0","id":3,"method":"shutdown"}"#;
         let next = format!("Content-Length: {}\r\n\r\n{request}", request.len());
         let input = format!("{header}\r\n\r\n{next}\r\n{next}");
-        peer.writer.write_all(input.as_bytes()).await.unwrap();
+        peer.writer.write_all(input.as_bytes()).unwrap();
 
-        let response = peer.receive().await;
+        let response = peer.receive();
         assert_eq!(response["id"], Value::Null, "{header}");
         assert_eq!(response["error"]["code"], -32700, "{header}");
-        tokio::time::timeout(Duration::from_secs(5), served)
-            .await
-            .expect("the server stops")
-            .unwrap();
-        let mut rest = Vec::new();
-        peer.reader.read_to_end(&mut rest).await.unwrap();
-        assert!(rest.is_empty(), "{header}: {rest:?}");
+        peer.sees_the_end();
     }
 }
 
-#[tokio::test]
-async fn a_cancelled_initialize_can_be_sent_again() {
-    let (mut peer, _) = start();
+#[test]
+fn a_cancelled_initialize_can_be_sent_again() {
+    let mut peer = start();
     peer.send(
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootPath": "slow"}}),
-    )
-    .await;
-    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 1}}))
-        .await;
-    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
-        .await
-        .unwrap();
+    );
+    peer.send(json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 1}}));
+    let response = peer.receive();
     assert_eq!(response["error"]["code"], -32800);
-    let response = peer.request(2, "initialize", json!({})).await;
+    let response = peer.request(2, "initialize", json!({}));
     assert_eq!(response["result"]["serverInfo"]["name"], "probe");
 }
 
-#[tokio::test]
-async fn a_reused_id_answers_only_its_own_request() {
-    let (mut peer, _) = initialized_peer().await;
+#[test]
+fn a_reused_id_answers_only_its_own_request() {
+    let mut peer = initialized_peer();
     let range = |line: u32| json!({"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}});
     let action = |line: u32| {
         json!({
@@ -418,28 +423,24 @@ async fn a_reused_id_answers_only_its_own_request() {
     // The older request finishes first, but the id now belongs to the newer one, so only the
     // newer request's answer goes out, once it is done.
     let started = std::time::Instant::now();
-    peer.send(action(98)).await;
-    peer.send(action(97)).await;
-    let response = tokio::time::timeout(Duration::from_secs(5), peer.receive())
-        .await
-        .unwrap();
+    peer.send(action(98));
+    peer.send(action(97));
+    let response = peer.receive();
     assert_eq!(response["id"], 7);
     assert_eq!(response["result"], json!([]));
     assert!(started.elapsed() >= Duration::from_millis(500));
-    let response = peer
-        .request(8, "workspace/executeCommand", json!({"command": "x"}))
-        .await;
+    let response = peer.request(8, "workspace/executeCommand", json!({"command": "x"}));
     assert_eq!(response["id"], 8);
 }
 
-#[tokio::test]
-async fn bad_json_is_a_parse_error() {
-    let (mut peer, _) = start();
+#[test]
+fn bad_json_is_a_parse_error() {
+    let mut peer = start();
     let body = b"{not json";
     let framed = format!("Content-Length: {}\r\n\r\n", body.len());
-    peer.writer.write_all(framed.as_bytes()).await.unwrap();
-    peer.writer.write_all(body).await.unwrap();
-    let response = peer.receive().await;
+    peer.writer.write_all(framed.as_bytes()).unwrap();
+    peer.writer.write_all(body).unwrap();
+    let response = peer.receive();
     assert_eq!(
         response,
         json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}})
@@ -471,7 +472,7 @@ fn wire_shapes() {
         },
     };
     assert_eq!(
-        harper_json::to_value(&result).unwrap(),
+        harper_json::to_value(&result),
         json!({
             "capabilities": {
                 "codeActionProvider": true,
@@ -495,12 +496,12 @@ fn wire_shapes() {
         },
         severity: Some(DiagnosticSeverity::HINT),
         source: Some("Harper".to_owned()),
-        code: Some(NumberOrString::String("SpellCheck".to_owned())),
+        code: Some("SpellCheck".to_owned()),
         message: "m".to_owned(),
         ..Default::default()
     };
     assert_eq!(
-        harper_json::to_value(&diagnostic).unwrap(),
+        harper_json::to_value(&diagnostic),
         json!({
             "range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 4}},
             "severity": 4,
@@ -521,7 +522,7 @@ fn wire_shapes() {
         ..Default::default()
     }));
     assert_eq!(
-        harper_json::to_value(&action).unwrap(),
+        harper_json::to_value(&action),
         json!({"title": "t", "kind": "quickfix", "edit": {"changes": {"file:///a.md": []}}})
     );
 
@@ -532,7 +533,7 @@ fn wire_shapes() {
         }],
     };
     assert_eq!(
-        harper_json::to_value(&watcher).unwrap(),
+        harper_json::to_value(&watcher),
         json!({"watchers": [{"globPattern": "**/*", "kind": 4}]})
     );
 
@@ -542,10 +543,10 @@ fn wire_shapes() {
 }
 
 /// A request whose handler panics gets no answer at all.
-#[tokio::test]
-async fn commands_with_bad_arguments_are_answered() {
-    let (mut peer, _) = start_with(|client| Backend::new(client, Config::default()));
-    let response = peer.request(1, "initialize", json!({})).await;
+#[test]
+fn commands_with_bad_arguments_are_answered() {
+    let mut peer = start_with(|client| Backend::new(client, Config::default()));
+    let response = peer.request(1, "initialize", json!({}));
     assert_eq!(response["result"]["serverInfo"]["name"], "harper-ls");
 
     let mut id = 1;
@@ -561,16 +562,116 @@ async fn commands_with_bad_arguments_are_answered() {
         ] {
             id += 1;
             let params = json!({"command": command, "arguments": arguments});
-            let response = tokio::time::timeout(
-                Duration::from_secs(5),
-                peer.request(id, "workspace/executeCommand", params),
-            )
-            .await
-            .expect("the command is answered");
+            let response = peer.request(id, "workspace/executeCommand", params);
 
             assert_eq!(response["id"], id);
             assert_eq!(response["result"], Value::Null);
             assert!(response.get("error").is_none());
         }
     }
+}
+
+#[test]
+fn a_request_can_finish_at_the_end() {
+    let mut peer = initialized_peer();
+    let range = json!({"start": {"line": 96, "character": 0}, "end": {"line": 96, "character": 1}});
+    let params = json!({"textDocument": {"uri": "file:///a.md"}, "range": range});
+    peer.send(
+        json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": params}),
+    );
+    peer.send(json!({"jsonrpc": "2.0", "method": "exit"}));
+    assert_eq!(peer.receive()["id"], 2);
+    peer.sees_the_end();
+}
+
+/// Settings that keep all files in one folder.
+fn settings(folder: &Path, delay: u64) -> Value {
+    let path = |name: &str| folder.join(name).to_str().unwrap().to_owned();
+    json!([{"harper-ls": {
+        "userDictPath": path("user.txt"),
+        "workspaceDictPath": path("workspace.txt"),
+        "fileDictPath": path("files"),
+        "ignoredLintsPath": path("ignored"),
+        "statsPath": path("stats.txt"),
+        "diagnosticDelayMs": delay,
+    }}])
+}
+
+/// Send a new text or new settings, and the settings when the server asks for them.
+fn change(peer: &mut Peer, settings: &Value, method: &str, params: Value) {
+    peer.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    let asked = peer.receive();
+    assert_eq!(asked["method"], "workspace/configuration");
+    peer.send(json!({"jsonrpc": "2.0", "id": asked["id"].clone(), "result": settings.clone()}));
+}
+
+/// How many diagnostics a message has.
+fn found(published: Value) -> usize {
+    assert_eq!(published["method"], "textDocument/publishDiagnostics");
+    published["params"]["diagnostics"].as_array().unwrap().len()
+}
+
+/// A shutdown can be sent again when the first one was cancelled or failed.
+#[test]
+fn statistics_are_saved_once() {
+    let folder = tempdir().unwrap();
+    let config = Config::from_lsp_config(folder.path(), settings(folder.path(), 0)[0].clone());
+    let (sender, backends) = channel();
+    let _peer = start_with(move |client| {
+        let backend = Backend::new(client, config.unwrap());
+        sender.send(backend.clone()).unwrap();
+        backend
+    });
+
+    let backend = backends.recv().unwrap();
+    let kind = r#"{"Lint":{"kind":"Spelling","context":[]}}"#;
+    let params = json!({"command": "HarperRecordLint", "arguments": [kind]});
+    backend
+        .execute_command(harper_json::from_value(params).unwrap())
+        .unwrap();
+    backend.shutdown().unwrap();
+    backend.shutdown().unwrap();
+    let stats = std::fs::read_to_string(folder.path().join("stats.txt")).unwrap();
+    assert_eq!(stats.lines().count(), 1, "{stats}");
+}
+
+/// Checks a document as an editor does, with a delay before the diagnostics.
+#[test]
+fn only_the_newest_text_gets_diagnostics() {
+    let folder = tempdir().unwrap();
+    let settings = settings(folder.path(), 300);
+    let mut peer = start_with(|client| Backend::new(client, Config::default()));
+    peer.request(1, "initialize", json!({}));
+
+    let uri = "untitled:Untitled-1";
+    let document =
+        json!({"uri": uri, "languageId": "markdown", "version": 1, "text": "This is a test."});
+    change(
+        &mut peer,
+        &settings,
+        "textDocument/didOpen",
+        json!({"textDocument": document}),
+    );
+    assert_eq!(found(peer.receive()), 0);
+
+    for (version, text) in [
+        (2, "This is an test."),
+        (3, "This is an test. This is an test."),
+    ] {
+        let document = json!({"uri": uri, "version": version});
+        let params = json!({"textDocument": document, "contentChanges": [{"text": text}]});
+        change(&mut peer, &settings, "textDocument/didChange", params);
+    }
+    assert_eq!(found(peer.receive()), 2);
+
+    // Closing the document drops what is still to come.
+    let document = json!({"uri": uri, "version": 4});
+    let params = json!({"textDocument": document, "contentChanges": [{"text": "An test."}]});
+    change(&mut peer, &settings, "textDocument/didChange", params);
+    let params = json!({"textDocument": {"uri": uri}});
+    peer.send(json!({"jsonrpc": "2.0", "method": "textDocument/didClose", "params": params}));
+    assert_eq!(found(peer.receive()), 0);
+    thread::sleep(Duration::from_millis(400));
+    peer.send(json!({"jsonrpc": "2.0", "method": "exit"}));
+    peer.sees_the_end();
 }

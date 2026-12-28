@@ -2,8 +2,7 @@ use std::borrow::Cow;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 
-use foldhash::quality::FixedState;
-use itertools::Itertools;
+use harper_collections::{FastState, IterExt};
 
 use super::{CanonicalWordId, FstDictionary, FuzzyMatchResult, dictionary::Dictionary};
 use crate::{CharString, DictWordMetadata};
@@ -16,7 +15,7 @@ use crate::{CharString, DictWordMetadata};
 #[derive(Clone)]
 pub struct MergedDictionary {
     children: Vec<Arc<dyn Dictionary>>,
-    hasher_builder: FixedState,
+    hasher_builder: FastState,
     child_hashes: Vec<u64>,
 }
 
@@ -24,7 +23,7 @@ impl MergedDictionary {
     pub fn new() -> Self {
         Self {
             children: Vec::new(),
-            hasher_builder: FixedState::default(),
+            hasher_builder: FastState::fixed(),
             child_hashes: Vec::new(),
         }
     }

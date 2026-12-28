@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::lsp::types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, Command, Diagnostic, NumberOrString, TextEdit,
-    Uri, WorkspaceEdit,
+    CodeAction, CodeActionKind, CodeActionOrCommand, Command, Diagnostic, TextEdit, Uri,
+    WorkspaceEdit,
 };
 use harper_core::linting::{Lint, Suggestion};
 use harper_core::{CharStringExt, Document};
@@ -68,9 +68,9 @@ pub fn lint_to_code_actions<'a>(
                     command: Some(Command {
                         title: "Record lint statistic".to_owned(),
                         command: "HarperRecordLint".to_owned(),
-                        arguments: Some(vec![Value::String(
-                            harper_json::to_string(&RecordKind::from_lint(lint, document)).unwrap(),
-                        )]),
+                        arguments: Some(vec![Value::String(harper_json::to_string(
+                            &RecordKind::from_lint(lint, document),
+                        ))]),
                     }),
                     is_preferred: None,
                     disabled: None,
@@ -85,7 +85,7 @@ pub fn lint_to_code_actions<'a>(
         command: "HarperIgnoreLint".to_owned(),
         arguments: Some(vec![
             harper_json::Value::String(uri.to_string()),
-            harper_json::to_value(lint).unwrap(),
+            harper_json::to_value(lint),
         ]),
     }));
 
@@ -131,7 +131,7 @@ fn lint_to_diagnostic(
         severity: Some(severity.to_lsp()),
         code_description: None,
         source: Some("Harper".to_owned()),
-        code: Some(NumberOrString::String(origin_tag.to_string())),
+        code: Some(origin_tag.to_string()),
         message: lint.message.clone(),
         related_information: None,
         tags: None,

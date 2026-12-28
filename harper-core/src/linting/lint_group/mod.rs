@@ -3,7 +3,7 @@ mod structured_config;
 
 use std::{collections::BTreeMap, hash::BuildHasher, num::NonZero, sync::Arc};
 
-use {foldhash::quality::RandomState, harper_collections::LruCache, hashbrown::HashMap};
+use harper_collections::{FastState, HashMap, LruCache};
 
 // Individual Linters
 use super::a_bit_of_plural::ABitOfPlural;
@@ -411,7 +411,7 @@ pub struct LintGroup {
     /// of the key.
     chunk_expr_cache: LruCache<(u64, u64), BTreeMap<String, Vec<Lint>>>,
     sentence_expr_cache: LruCache<(u64, u64), BTreeMap<String, Vec<Lint>>>,
-    hasher_builder: RandomState,
+    hasher_builder: FastState,
     clashing_linter_names: Option<Vec<String>>,
 }
 
@@ -426,7 +426,7 @@ impl LintGroup {
             sentence_expr_linters: BTreeMap::new(),
             chunk_expr_cache: LruCache::new(NonZero::new(1000).unwrap()),
             sentence_expr_cache: LruCache::new(NonZero::new(1000).unwrap()),
-            hasher_builder: RandomState::default(),
+            hasher_builder: FastState::default(),
             clashing_linter_names: None,
         }
     }

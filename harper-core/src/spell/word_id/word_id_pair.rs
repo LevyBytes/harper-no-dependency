@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use super::{CanonicalWordId, CaseFoldedWordId};
 use crate::CharString;

@@ -11,6 +11,7 @@ mod document;
 mod edit_distance;
 pub mod expr;
 mod fat_token;
+mod flags;
 mod ignored_lints;
 mod indefinite_article;
 mod irregular_nouns;
@@ -58,7 +59,7 @@ pub use indefinite_article::{InitialSound, starts_with_vowel};
 pub use irregular_nouns::IrregularNouns;
 pub use irregular_verbs::IrregularVerbs;
 use linting::Lint;
-pub use mask::{Mask, Masker, RegexMasker};
+pub use mask::{FindText, Mask, Masker};
 pub use number::{Number, OrderedFloat, OrdinalSuffix};
 pub use punctuation::{Punctuation, Quote};
 pub use regular_nouns::{get_plurals, get_singulars};
@@ -207,7 +208,7 @@ mod tests {
     use std::hash::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
-    use itertools::Itertools;
+    use harper_collections::IterExt;
 
     use crate::linting::{Lint, create_test_pool};
     use crate::property::{Random, check};

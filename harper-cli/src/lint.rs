@@ -5,11 +5,10 @@ use std::{
     sync::Arc,
 };
 
+use harper_collections::HashMap;
 use harper_error::{Context, bail};
+use harper_json::Serialize;
 use harper_os::{document_file_name, existing_document_file};
-use hashbrown::HashMap;
-use rayon::prelude::*;
-use serde::Serialize;
 
 use harper_core::{
     linting::{FlatConfig, LintKind},
@@ -90,7 +89,7 @@ fn without_parent_parts(path: &Path) -> PathBuf {
 }
 
 /// Output format for lint results.
-#[derive(Debug, Clone, Copy, clap::ValueEnum, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, harper_args::Value, Default, PartialEq)]
 pub enum OutputFormat {
     /// Rich output with source context (Ariadne reports).
     #[default]
@@ -126,7 +125,7 @@ pub struct JsonFileResult {
     pub file: String,
     pub lint_count: usize,
     pub lints: Vec<JsonLint>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[json(skip_none)]
     pub error: Option<String>,
 }
 
@@ -275,10 +274,10 @@ pub fn lint(
     );
 
     // The lint stats for all files
-    let mut all_lint_kinds: HashMap<LintKind, usize> = HashMap::new();
-    let mut all_rules: HashMap<String, usize> = HashMap::new();
-    let mut all_lint_kind_rule_pairs: HashMap<(LintKind, String), usize> = HashMap::new();
-    let mut all_spellos: HashMap<String, usize> = HashMap::new();
+    let mut all_lint_kinds: HashMap<LintKind, usize> = HashMap::default();
+    let mut all_rules: HashMap<String, usize> = HashMap::default();
+    let mut all_lint_kind_rule_pairs: HashMap<(LintKind, String), usize> = HashMap::default();
+    let mut all_spellos: HashMap<String, usize> = HashMap::default();
 
     // Derive the report style from --format and --count
     let report_mode = match (lint_options.format, count) {
@@ -339,7 +338,7 @@ pub fn lint(
         };
 
         if !no_parallel && input_jobs.len() > 1 {
-            input_jobs.into_par_iter().map(run_job).collect::<Vec<_>>()
+            harper_parallel::map(input_jobs, run_job)
         } else {
             input_jobs.into_iter().map(run_job).collect::<Vec<_>>()
         }
@@ -371,7 +370,7 @@ pub fn lint(
 
     match report_mode {
         ReportStyle::Json => {
-            println!("{}", harper_json::to_string_pretty(&json_results)?);
+            println!("{}", harper_json::to_string_pretty(&json_results));
         }
         ReportStyle::Compact => {}
         _ => {
@@ -495,7 +494,7 @@ fn final_report(
 
     if !all_spellos.is_empty() {
         // Group by lowercase spelling while preserving original case and counts
-        let mut grouped: HashMap<String, Vec<(String, usize)>> = HashMap::new();
+        let mut grouped: HashMap<String, Vec<(String, usize)>> = HashMap::default();
         for (spelling, count) in all_spellos {
             grouped
                 .entry(spelling.to_lowercase())

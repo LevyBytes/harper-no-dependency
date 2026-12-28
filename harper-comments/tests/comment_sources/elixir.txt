@@ -1,0 +1,15 @@
+# c1
+defmodule Foo.Bar do # c2
+  @doc "text # no"
+  @moduledoc ~S(a # b) # c3
+  @doc """
+  # no
+  """
+  def f?(x), do: ~r/a#b"/i # c4
+  def g, do: ?# # c5
+  def h, do: "a #{b("#")} c" # c6
+  def i, do: %{a: 1, "b" => :"c # d"} # c7
+  def j, do: 'a # b' # c8
+  def k, do: ~w[a # b] # c9
+  def l, do: ?\" # c10
+end

@@ -1,0 +1,8 @@
+// c1
+/** c2 */
+class A { char b = '"'; // c3
+ String c = """
+  // no "
+  """; // c4
+ String d = "\\"; // c5
+}

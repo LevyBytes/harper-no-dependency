@@ -1,8 +1,11 @@
 use std::collections::HashMap;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread;
 use std::time::Duration;
 
 use crate::config::Config;
@@ -13,7 +16,7 @@ use crate::log::{error, info, warn};
 use crate::lsp::jsonrpc::Result as JsonResult;
 use crate::lsp::types::{
     CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability, CodeActionResponse,
-    ConfigurationItem, Diagnostic, DidChangeConfigurationParams, DidChangeTextDocumentParams,
+    ConfigurationItem, DidChangeConfigurationParams, DidChangeTextDocumentParams,
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, ExecuteCommandOptions,
     ExecuteCommandParams, FileChangeType, FileSystemWatcher, GlobPattern, InitializeParams,
@@ -42,26 +45,10 @@ use harper_python::PythonParser;
 use harper_stats::{Record, Stats};
 use harper_tex::TeX;
 use harper_typst::Typst;
-use tokio::sync::{Mutex, RwLock, oneshot};
 
 /// Return harper-ls version
 pub fn ls_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
-}
-
-/// Open a URL. The program that does so can take its time, so a thread of its own waits for it and
-/// not the server's only worker thread. Tokio's threads for blocking work would do as well, but
-/// the server could then not stop before that program does.
-async fn open_url(url: String) -> std::io::Result<()> {
-    let (sender, receiver) = oneshot::channel();
-
-    std::thread::spawn(move || {
-        let _ = sender.send(harper_os::open_url(&url));
-    });
-
-    receiver
-        .await
-        .unwrap_or_else(|_| Err(std::io::Error::other("the thread that opens URLs failed")))
 }
 
 #[derive(Clone)]
@@ -71,7 +58,9 @@ pub struct Backend {
     config: Arc<RwLock<Config>>,
     stats: Arc<RwLock<Stats>>,
     doc_state: Arc<Mutex<HashMap<Uri, DocumentState>>>,
-    pending_diagnostic_tasks: Arc<Mutex<HashMap<Uri, tokio::task::JoinHandle<()>>>>,
+    /// Every thread that waits to publish the diagnostics of a document. It stops when its sender
+    /// is dropped.
+    pending_diagnostics: Arc<Mutex<HashMap<Uri, Sender<()>>>>,
 }
 
 impl Backend {
@@ -82,12 +71,12 @@ impl Backend {
             stats: Arc::new(RwLock::new(Stats::new())),
             config: Arc::new(RwLock::new(config)),
             doc_state: Arc::new(Mutex::new(HashMap::new())),
-            pending_diagnostic_tasks: Arc::new(Mutex::new(HashMap::new())),
+            pending_diagnostics: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     /// Load a specific file's dictionary
-    async fn load_file_dictionary(&self, uri: &Uri) -> harper_error::Result<MutableDictionary> {
+    fn load_file_dictionary(&self, uri: &Uri) -> harper_error::Result<MutableDictionary> {
         // VS Code's unsaved documents have "untitled" scheme
         if uri
             .scheme()
@@ -96,35 +85,32 @@ impl Backend {
             return Ok(MutableDictionary::new());
         }
 
-        let config = self.config.read().await;
+        let config = self.config.read().unwrap();
         let path = existing_document_file(&config.file_dict_path, uri)
             .context("Unable to get the file path.")?;
 
         load_dict(path, config.dialect)
-            .await
             .map_err(|err| info!("{err}"))
             .or(Ok(MutableDictionary::new()))
     }
 
     /// Compute the location of the ignored lint's store.
-    async fn get_ignored_lints_path(&self, uri: &Uri) -> harper_error::Result<PathBuf> {
-        let config = self.config.read().await;
+    fn get_ignored_lints_path(&self, uri: &Uri) -> harper_error::Result<PathBuf> {
+        let config = self.config.read().unwrap();
 
         document_file(&config.ignored_lints_path, uri)
     }
 
-    async fn save_ignored_lints(&self, uri: &Uri, ignored_lints: &IgnoredLints) -> Result<()> {
+    fn save_ignored_lints(&self, uri: &Uri, ignored_lints: &IgnoredLints) -> Result<()> {
         save_ignored_lints(
             self.get_ignored_lints_path(uri)
-                .await
                 .context("Unable to get ignored lints path.")?,
             ignored_lints,
         )
-        .await
         .context("Unable to save ignored lints to path.")
     }
 
-    async fn load_ignored_lints(&self, uri: &Uri) -> Result<IgnoredLints> {
+    fn load_ignored_lints(&self, uri: &Uri) -> Result<IgnoredLints> {
         // VS Code's unsaved documents have "untitled" scheme
         if uri
             .scheme()
@@ -133,70 +119,63 @@ impl Backend {
             return Ok(IgnoredLints::new());
         }
 
-        let path = existing_document_file(&self.config.read().await.ignored_lints_path, uri)
+        let path = existing_document_file(&self.config.read().unwrap().ignored_lints_path, uri)
             .context("Unable to get ignored lints path.")?;
 
         Ok(load_ignored_lints(path)
-            .await
             .map_err(|err| info!("{err}"))
             .unwrap_or(IgnoredLints::new()))
     }
 
     /// Compute the location of the file's specific dictionary
-    async fn get_file_dict_path(&self, uri: &Uri) -> harper_error::Result<PathBuf> {
-        let config = self.config.read().await;
+    fn get_file_dict_path(&self, uri: &Uri) -> harper_error::Result<PathBuf> {
+        let config = self.config.read().unwrap();
 
         document_file(&config.file_dict_path, uri)
     }
 
-    async fn save_file_dictionary(&self, uri: &Uri, dict: impl Dictionary) -> Result<()> {
+    fn save_file_dictionary(&self, uri: &Uri, dict: impl Dictionary) -> Result<()> {
         save_dict(
             self.get_file_dict_path(uri)
-                .await
                 .context("Unable to get the file path.")?,
             dict,
         )
-        .await
         .context("Unable to save the dictionary to path.")
     }
 
-    async fn load_user_dictionary(&self) -> MutableDictionary {
-        let config = self.config.read().await;
+    fn load_user_dictionary(&self) -> MutableDictionary {
+        let config = self.config.read().unwrap();
 
         load_dict(&config.user_dict_path, config.dialect)
-            .await
             .map_err(|err| info!("{err}"))
-            .unwrap_or(MutableDictionary::new())
+            .unwrap_or_default()
     }
 
-    async fn save_user_dictionary(&self, dict: impl Dictionary) -> Result<()> {
-        let config = self.config.read().await;
+    fn save_user_dictionary(&self, dict: impl Dictionary) -> Result<()> {
+        let config = self.config.read().unwrap();
 
         save_dict(&config.user_dict_path, dict)
-            .await
             .map_err(|err| message!("Unable to save the dictionary to file: {err}"))
     }
 
-    async fn load_workspace_dictionary(&self) -> MutableDictionary {
-        let config = self.config.read().await;
+    fn load_workspace_dictionary(&self) -> MutableDictionary {
+        let config = self.config.read().unwrap();
         load_dict(&config.workspace_dict_path, config.dialect)
-            .await
             .map_err(|err| info!("{err}"))
-            .unwrap_or(MutableDictionary::new())
+            .unwrap_or_default()
     }
 
-    async fn save_workspace_dictionary(&self, dict: impl Dictionary) -> Result<()> {
-        let config = self.config.read().await;
+    fn save_workspace_dictionary(&self, dict: impl Dictionary) -> Result<()> {
+        let config = self.config.read().unwrap();
         save_dict(&config.workspace_dict_path, dict)
-            .await
             .map_err(|err| message!("Unable to save the dictionary to file: {err}"))
     }
 
-    async fn save_stats(&self) -> Result<()> {
-        let (config, stats) = tokio::join!(self.config.read(), self.stats.read());
+    fn save_stats(&self) -> Result<()> {
+        let (config, mut stats) = (self.config.read().unwrap(), self.stats.write().unwrap());
 
         if let Some(parent) = config.stats_path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
+            fs::create_dir_all(parent)?;
         }
 
         let mut writer = BufWriter::new(
@@ -208,53 +187,46 @@ impl Backend {
         );
         stats.write(&mut writer)?;
         writer.flush()?;
+        // The next time, only what is new is added to the file.
+        stats.records.clear();
 
         Ok(())
     }
 
-    async fn generate_global_dictionary(&self) -> Result<MergedDictionary> {
+    fn generate_global_dictionary(&self) -> Result<MergedDictionary> {
         let mut dict = MergedDictionary::new();
         dict.add_dictionary(FstDictionary::curated());
-        let user_dict = self.load_user_dictionary().await;
+        let user_dict = self.load_user_dictionary();
         dict.add_dictionary(Arc::new(user_dict));
-        let ws_dict = self.load_workspace_dictionary().await;
+        let ws_dict = self.load_workspace_dictionary();
         dict.add_dictionary(Arc::new(ws_dict));
         Ok(dict)
     }
 
-    async fn generate_file_dictionary(&self, uri: &Uri) -> Result<MergedDictionary> {
-        let (global_dictionary, file_dictionary) = tokio::join!(
-            self.generate_global_dictionary(),
-            self.load_file_dictionary(uri)
-        );
-
-        let mut global_dictionary =
-            global_dictionary.context("Unable to load the user dictionary.")?;
+    fn generate_file_dictionary(&self, uri: &Uri) -> Result<MergedDictionary> {
+        let mut global_dictionary = self
+            .generate_global_dictionary()
+            .context("Unable to load the user dictionary.")?;
         global_dictionary.add_dictionary(Arc::new(
-            file_dictionary.context("Unable to load the file dictionary.")?,
+            self.load_file_dictionary(uri)
+                .context("Unable to load the file dictionary.")?,
         ));
 
         Ok(global_dictionary)
     }
 
-    async fn update_document_from_file(&self, uri: &Uri, language_id: Option<&str>) -> Result<()> {
-        let content = tokio::fs::read_to_string(
+    fn update_document_from_file(&self, uri: &Uri, language_id: Option<&str>) -> Result<()> {
+        let content = fs::read_to_string(
             uri.to_file_path()
                 .ok_or_else(|| message!("Unable to convert URL to file path."))?,
         )
-        .await
         .with_context(|| format!("Unable to read from file {uri:?}"))?;
 
-        self.update_document(uri, &content, language_id).await
+        self.update_document(uri, &content, language_id)
     }
 
-    async fn update_document(
-        &self,
-        uri: &Uri,
-        text: &str,
-        language_id: Option<&str>,
-    ) -> Result<()> {
-        self.pull_config().await;
+    fn update_document(&self, uri: &Uri, text: &str, language_id: Option<&str>) -> Result<()> {
+        self.pull_config();
 
         // Copy necessary configuration to avoid holding lock.
         let (
@@ -265,7 +237,7 @@ impl Backend {
             max_file_length,
             exclude_patterns,
         ) = {
-            let config = self.config.read().await;
+            let config = self.config.read().unwrap();
             (
                 config.lint_config.clone(),
                 config.markdown_options,
@@ -276,7 +248,7 @@ impl Backend {
             )
         };
 
-        let mut doc_lock = self.doc_state.lock().await;
+        let mut doc_lock = self.doc_state.lock().unwrap();
 
         if !exclude_patterns.is_empty()
             && exclude_patterns.is_match(
@@ -288,11 +260,10 @@ impl Backend {
             return Ok(());
         }
 
-        let ignored_lints = self.load_ignored_lints(uri).await.unwrap_or_default();
+        let ignored_lints = self.load_ignored_lints(uri).unwrap_or_default();
 
         let dict = Arc::new(
             self.generate_file_dictionary(uri)
-                .await
                 .context("Unable to generate the file dictionary.")?,
         );
 
@@ -322,7 +293,7 @@ impl Backend {
             return Ok(());
         };
 
-        async fn use_ident_dict<'a>(
+        fn use_ident_dict<'a>(
             backend: &'a Backend,
             new_dict: Arc<MutableDictionary>,
             parser: impl Parser + 'static,
@@ -335,7 +306,7 @@ impl Backend {
                 info!("Constructing new linter because of modified ident dictionary.");
                 doc_state.ident_dict = new_dict.clone();
 
-                let mut merged = backend.generate_file_dictionary(uri).await?;
+                let mut merged = backend.generate_file_dictionary(uri)?;
                 merged.add_dictionary(new_dict);
                 let merged = Arc::new(merged);
 
@@ -357,18 +328,15 @@ impl Backend {
                 let ts_parser = ts_parser.unwrap();
 
                 if let Some(new_dict) = ts_parser.create_ident_dict(&Arc::new(source)) {
-                    Some(
-                        use_ident_dict(
-                            self,
-                            Arc::new(new_dict),
-                            ts_parser,
-                            uri,
-                            doc_state,
-                            &lint_config,
-                            dialect,
-                        )
-                        .await?,
-                    )
+                    Some(use_ident_dict(
+                        self,
+                        Arc::new(new_dict),
+                        ts_parser,
+                        uri,
+                        doc_state,
+                        &lint_config,
+                        dialect,
+                    )?)
                 } else {
                     Some(Box::new(ts_parser))
                 }
@@ -388,18 +356,15 @@ impl Backend {
                 if let Some(new_dict) =
                     parser.create_ident_dict(&Arc::new(source), markdown_options)
                 {
-                    Some(
-                        use_ident_dict(
-                            self,
-                            Arc::new(new_dict),
-                            parser,
-                            uri,
-                            doc_state,
-                            &lint_config,
-                            dialect,
-                        )
-                        .await?,
-                    )
+                    Some(use_ident_dict(
+                        self,
+                        Arc::new(new_dict),
+                        parser,
+                        uri,
+                        doc_state,
+                        &lint_config,
+                        dialect,
+                    )?)
                 } else {
                     Some(Box::new(parser))
                 }
@@ -440,17 +405,22 @@ impl Backend {
         Ok(())
     }
 
-    async fn generate_code_actions(
+    fn generate_code_actions(
         &self,
         uri: &Uri,
         range: Range,
+        is_cancelled: &AtomicBool,
     ) -> JsonResult<Vec<CodeActionOrCommand>> {
         // Copy necessary configuration to avoid holding lock.
         // `update_document` takes `doc_state` before `config`, so holding a `config` read guard
         // while waiting for `doc_state` deadlocks once a `config` writer is queued.
-        let code_action_config = self.config.read().await.code_action_config.clone();
+        let code_action_config = self.config.read().unwrap().code_action_config.clone();
 
-        let mut doc_states = self.doc_state.lock().await;
+        let mut doc_states = self.doc_state.lock().unwrap();
+        // While a document is checked, an editor can ask for its actions again and again.
+        if is_cancelled.load(Ordering::Relaxed) {
+            return Ok(Vec::new());
+        }
         let Some(doc_state) = doc_states.get_mut(uri) else {
             return Ok(Vec::new());
         };
@@ -458,72 +428,67 @@ impl Backend {
         Ok(doc_state.generate_code_actions(range, &code_action_config))
     }
 
-    async fn generate_diagnostics(&self, uri: &Uri) -> Vec<Diagnostic> {
-        // Copy necessary configuration to avoid holding lock.
-        let diagnostic_severity = {
-            let config = self.config.read().await;
-            config.diagnostic_severity
-        };
-
-        let mut doc_states = self.doc_state.lock().await;
-        let Some(doc_state) = doc_states.get_mut(uri) else {
-            return Vec::new();
-        };
-
-        doc_state.generate_diagnostics(diagnostic_severity)
+    fn publish_diagnostics(&self, uri: &Uri) {
+        self.publish_diagnostics_if(uri, || true);
     }
 
-    async fn publish_diagnostics(&self, uri: &Uri) {
-        let diagnostics = self.generate_diagnostics(uri).await;
+    /// Publish the diagnostics of a document if they are still wanted once it is free. The document
+    /// cannot be closed or changed in between, so what is published last is what it has now.
+    fn publish_diagnostics_if(&self, uri: &Uri, is_wanted: impl FnOnce() -> bool) {
+        // Copy necessary configuration to avoid holding lock.
+        let diagnostic_severity = self.config.read().unwrap().diagnostic_severity;
 
-        let result = PublishDiagnosticsParams {
+        let mut doc_states = self.doc_state.lock().unwrap();
+        if !is_wanted() {
+            return;
+        }
+        let diagnostics = doc_states
+            .get_mut(uri)
+            .map(|doc_state| doc_state.generate_diagnostics(diagnostic_severity))
+            .unwrap_or_default();
+
+        self.client.publish_diagnostics(PublishDiagnosticsParams {
             uri: uri.clone(),
             diagnostics,
             version: None,
-        };
-
-        self.client.publish_diagnostics(result).await;
+        });
     }
 
-    /// The async pending diagnostics are discarded and diagnostics are created
+    /// The pending diagnostics are discarded and diagnostics are created
     /// and published immediately.
-    async fn publish_diagnostics_immediately(&self, uri: &Uri) {
-        self.abort_pending_diagnostics(uri).await;
-        self.publish_diagnostics(uri).await;
+    fn publish_diagnostics_immediately(&self, uri: &Uri) {
+        self.abort_pending_diagnostics(uri);
+        self.publish_diagnostics(uri);
     }
 
     /// Update the configuration of the server and publish document updates that
     /// match it.
-    async fn update_config_from_obj(&self, json_obj: Value) {
-        if let Ok(new_config) = Config::from_lsp_config(&self.root.read().await, json_obj)
+    fn update_config_from_obj(&self, json_obj: Value) {
+        if let Ok(new_config) = Config::from_lsp_config(&self.root.read().unwrap(), json_obj)
             .map_err(|err| error!("{err}"))
         {
-            let mut config = self.config.write().await;
+            let mut config = self.config.write().unwrap();
             *config = new_config;
         }
     }
 
-    async fn pull_config(&self) {
+    fn pull_config(&self) {
         let mut new_config = self
             .client
             .configuration(vec![ConfigurationItem {
                 scope_uri: None,
                 section: None,
             }])
-            .await
             .unwrap_or(vec![json!({ "harper-ls": {} })]);
 
         if let Some(first) = new_config.pop() {
-            self.update_config_from_obj(first).await;
+            self.update_config_from_obj(first);
         }
     }
 
     /// Aborts a pending diagnostic run, e.g. because the document was changed.
-    async fn abort_pending_diagnostics(&self, uri: &Uri) {
-        let mut tasks = self.pending_diagnostic_tasks.lock().await;
-        if let Some(task) = tasks.remove(uri) {
-            task.abort();
-        }
+    fn abort_pending_diagnostics(&self, uri: &Uri) {
+        self.pending_diagnostics.lock().unwrap().remove(uri);
     }
 
     /// Schedule diagnostics in `delay_ms` milliseconds
@@ -532,21 +497,28 @@ impl Backend {
     /// [language-server.harper-ls.config.harper-ls]
     /// diagnosticDelayMs = 1000
     /// ```
-    pub async fn schedule_diagnostics(&self, uri: &Uri, delay_ms: u64) {
+    pub fn schedule_diagnostics(&self, uri: &Uri, delay_ms: u64) {
         let task_uri = uri.clone();
         let backend = self.clone();
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-            backend.publish_diagnostics(&task_uri).await;
-        });
+        let (sender, dropped) = mpsc::channel();
+        self.pending_diagnostics
+            .lock()
+            .unwrap()
+            .insert(uri.clone(), sender);
 
-        let mut tasks = self.pending_diagnostic_tasks.lock().await;
-        tasks.insert(uri.clone(), handle);
+        thread::spawn(move || {
+            let waited = dropped.recv_timeout(Duration::from_millis(delay_ms));
+            if waited == Err(RecvTimeoutError::Timeout) {
+                // While this waited for the document, it can have been closed or changed.
+                let is_wanted = || dropped.try_recv() == Err(TryRecvError::Empty);
+                backend.publish_diagnostics_if(&task_uri, is_wanted);
+            }
+        });
     }
 }
 
 impl LanguageServer for Backend {
-    async fn initialize(&self, params: InitializeParams) -> JsonResult<InitializeResult> {
+    fn initialize(&self, params: InitializeParams) -> JsonResult<InitializeResult> {
         // Set on every attempt, so a cancelled attempt's root does not outlast a retry.
         let root = params
             .workspace_folders
@@ -567,7 +539,7 @@ impl LanguageServer for Backend {
             )
             .unwrap_or_else(|| PathBuf::from("."));
         // Save the workspace root away for use during the configuration step
-        *self.root.write().await = root;
+        *self.root.write().unwrap() = root;
 
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
@@ -600,90 +572,78 @@ impl LanguageServer for Backend {
         })
     }
 
-    async fn initialized(&self, _: InitializedParams) {
+    fn initialized(&self, _: InitializedParams) {
         self.client
-            .log_message(MessageType::INFO, "Server initialized!")
-            .await;
+            .log_message(MessageType::INFO, "Server initialized!");
 
-        self.pull_config().await;
+        self.pull_config();
 
         let did_change_watched_files = Registration {
             id: "workspace/didChangeWatchedFiles".to_owned(),
             method: "workspace/didChangeWatchedFiles".to_owned(),
-            register_options: Some(
-                harper_json::to_value(&DidChangeWatchedFilesRegistrationOptions {
+            register_options: Some(harper_json::to_value(
+                &DidChangeWatchedFilesRegistrationOptions {
                     watchers: vec![FileSystemWatcher {
                         glob_pattern: GlobPattern::String("**/*".to_owned()),
                         kind: Some(WatchKind::DELETE),
                     }],
-                })
-                .unwrap(),
-            ),
+                },
+            )),
         };
         if let Err(err) = self
             .client
             .register_capability(vec![did_change_watched_files])
-            .await
         {
             warn!("Unable to register watch file capability: {}", err);
         }
     }
 
-    async fn did_open(&self, params: DidOpenTextDocumentParams) {
+    fn did_open(&self, params: DidOpenTextDocumentParams) {
         self.update_document(
             &params.text_document.uri,
             &params.text_document.text,
             Some(&params.text_document.language_id),
         )
-        .await
         .map_err(|err| error!("{err}"))
         .err();
 
-        self.publish_diagnostics_immediately(&params.text_document.uri)
-            .await;
+        self.publish_diagnostics_immediately(&params.text_document.uri);
     }
 
-    async fn did_change(&self, params: DidChangeTextDocumentParams) {
+    fn did_change(&self, params: DidChangeTextDocumentParams) {
         let Some(last) = params.content_changes.last() else {
             return;
         };
 
-        if let Err(err) = self
-            .update_document(&params.text_document.uri, &last.text, None)
-            .await
-        {
+        if let Err(err) = self.update_document(&params.text_document.uri, &last.text, None) {
             error!("{err}")
         }
 
-        let delay_ms = self.config.read().await.diagnostic_delay_ms;
+        let delay_ms = self.config.read().unwrap().diagnostic_delay_ms;
         if delay_ms > 0 {
             // Diagnostics delay is configured, abort pending diagnostic task
             // and schedule a new diagnostic run in delay_ms milliseconds.
-            self.abort_pending_diagnostics(&params.text_document.uri)
-                .await;
-            self.schedule_diagnostics(&params.text_document.uri, delay_ms)
-                .await;
+            self.abort_pending_diagnostics(&params.text_document.uri);
+            self.schedule_diagnostics(&params.text_document.uri, delay_ms);
         } else {
-            self.publish_diagnostics(&params.text_document.uri).await;
+            self.publish_diagnostics(&params.text_document.uri);
         }
     }
 
-    async fn did_close(&self, _params: DidCloseTextDocumentParams) {
+    fn did_close(&self, _params: DidCloseTextDocumentParams) {
         let uri = _params.text_document.uri;
-        let mut doc_lock = self.doc_state.lock().await;
+        let mut doc_lock = self.doc_state.lock().unwrap();
         doc_lock.remove(&uri);
-        self.abort_pending_diagnostics(&uri).await;
-        self.client
-            .publish_diagnostics(PublishDiagnosticsParams {
-                uri: uri.clone(),
-                diagnostics: vec![],
-                version: None,
-            })
-            .await;
+        self.abort_pending_diagnostics(&uri);
+        self.client.publish_diagnostics(PublishDiagnosticsParams {
+            uri: uri.clone(),
+            diagnostics: vec![],
+            version: None,
+        });
     }
 
-    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
-        let mut doc_lock = self.doc_state.lock().await;
+    fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        let mut doc_lock = self.doc_state.lock().unwrap();
         let mut uris_to_clear = Vec::new();
 
         for change in &params.changes {
@@ -704,18 +664,16 @@ impl LanguageServer for Backend {
         }
 
         for uri in &uris_to_clear {
-            self.abort_pending_diagnostics(uri).await;
-            self.client
-                .publish_diagnostics(PublishDiagnosticsParams {
-                    uri: uri.clone(),
-                    diagnostics: vec![],
-                    version: None,
-                })
-                .await;
+            self.abort_pending_diagnostics(uri);
+            self.client.publish_diagnostics(PublishDiagnosticsParams {
+                uri: uri.clone(),
+                diagnostics: vec![],
+                version: None,
+            });
         }
     }
 
-    async fn execute_command(&self, params: ExecuteCommandParams) -> JsonResult<Option<Value>> {
+    fn execute_command(&self, params: ExecuteCommandParams) -> JsonResult<Option<Value>> {
         // An argument that is not a string counts as missing.
         let mut string_args = params
             .arguments
@@ -737,7 +695,7 @@ impl LanguageServer for Backend {
 
                 let record = Record::now(kind);
 
-                let mut stats = self.stats.write().await;
+                let mut stats = self.stats.write().unwrap();
                 stats.records.push(record);
             }
             "HarperAddToUserDict" => {
@@ -752,17 +710,15 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let mut dict = self.load_user_dictionary().await;
+                let mut dict = self.load_user_dictionary();
                 dict.append_word(word, DictWordMetadata::default());
                 self.save_user_dictionary(dict)
-                    .await
                     .map_err(|err| error!("{err}"))
                     .err();
                 self.update_document_from_file(&file_uri, None)
-                    .await
                     .map_err(|err| error!("{err}"))
                     .err();
-                self.publish_diagnostics_immediately(&file_uri).await;
+                self.publish_diagnostics_immediately(&file_uri);
             }
             "HarperAddToWSDict" => {
                 let word = &first.chars().collect::<Vec<_>>();
@@ -776,17 +732,15 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let mut dict = self.load_workspace_dictionary().await;
+                let mut dict = self.load_workspace_dictionary();
                 dict.append_word(word, DictWordMetadata::default());
                 self.save_workspace_dictionary(dict)
-                    .await
                     .map_err(|err| error!("{err}"))
                     .err();
                 self.update_document_from_file(&file_uri, None)
-                    .await
                     .map_err(|err| error!("{err}"))
                     .err();
-                self.publish_diagnostics_immediately(&file_uri).await;
+                self.publish_diagnostics_immediately(&file_uri);
             }
             "HarperAddToFileDict" => {
                 let word = &first.chars().collect::<Vec<_>>();
@@ -802,7 +756,6 @@ impl LanguageServer for Backend {
 
                 let mut dict = match self
                     .load_file_dictionary(&file_uri)
-                    .await
                     .map_err(|err| error!("{err}"))
                 {
                     Ok(dict) => dict,
@@ -813,33 +766,29 @@ impl LanguageServer for Backend {
                 dict.append_word(word, DictWordMetadata::default());
 
                 self.save_file_dictionary(&file_uri, dict)
-                    .await
                     .map_err(|err| error!("{err}"))
                     .err();
                 self.update_document_from_file(&file_uri, None)
-                    .await
                     .map_err(|err| error!("{err}"))
                     .err();
-                self.publish_diagnostics_immediately(&file_uri).await;
+                self.publish_diagnostics_immediately(&file_uri);
             }
             "HarperOpen" if !is_web_address(&first) => {
                 self.client
-                    .log_message(MessageType::ERROR, "Only http and https URLs can be opened")
-                    .await;
+                    .log_message(MessageType::ERROR, "Only http and https URLs can be opened");
                 error!("Refused to open something that is not a web address: {first}");
             }
-            "HarperOpen" => match open_url(first.clone()).await {
+            "HarperOpen" => match harper_os::open_url(&first) {
                 Ok(()) => {
                     let message = format!(r#"Opened "{first}""#);
 
-                    self.client.log_message(MessageType::INFO, &message).await;
+                    self.client.log_message(MessageType::INFO, &message);
 
                     info!("{}", message);
                 }
                 Err(err) => {
                     self.client
-                        .log_message(MessageType::ERROR, "Unable to open URL")
-                        .await;
+                        .log_message(MessageType::ERROR, "Unable to open URL");
                     error!("Unable to open URL: {}", err);
                 }
             },
@@ -859,24 +808,21 @@ impl LanguageServer for Backend {
                     return Ok(None);
                 };
 
-                let mut doc_lock = self.doc_state.lock().await;
+                let mut doc_lock = self.doc_state.lock().unwrap();
                 let Some(doc_state) = doc_lock.get_mut(&uri) else {
                     error!("Requested document has not been loaded.");
                     return Ok(None);
                 };
 
                 doc_state.ignore_lint(&lint);
-                if let Err(_err) = self
-                    .save_ignored_lints(&uri, &doc_state.ignored_lints)
-                    .await
-                {
+                if let Err(_err) = self.save_ignored_lints(&uri, &doc_state.ignored_lints) {
                     error!("Unable to save ignored lints.");
                     return Ok(None);
                 }
 
                 drop(doc_lock);
 
-                self.publish_diagnostics_immediately(&uri).await;
+                self.publish_diagnostics_immediately(&uri);
             }
             _ => (),
         }
@@ -884,12 +830,12 @@ impl LanguageServer for Backend {
         Ok(None)
     }
 
-    async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
-        self.update_config_from_obj(params.settings).await;
+    fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
+        self.update_config_from_obj(params.settings);
 
         let uris: Vec<Uri> = {
-            let mut doc_lock = self.doc_state.lock().await;
-            let config_lock = self.config.read().await;
+            let mut doc_lock = self.doc_state.lock().unwrap();
+            let config_lock = self.config.read().unwrap();
 
             for doc in doc_lock.values_mut() {
                 info!("Constructing new LintGroup for updated configuration.");
@@ -902,43 +848,75 @@ impl LanguageServer for Backend {
 
         for uri in uris {
             self.update_document_from_file(&uri, None)
-                .await
                 .map_err(|err| error!("{err}"))
                 .err();
-            self.publish_diagnostics_immediately(&uri).await;
+            self.publish_diagnostics_immediately(&uri);
         }
     }
 
-    async fn code_action(
+    fn code_action(
         &self,
         params: CodeActionParams,
+        is_cancelled: &AtomicBool,
     ) -> JsonResult<Option<CodeActionResponse>> {
-        let actions = self
-            .generate_code_actions(&params.text_document.uri, params.range)
-            .await?;
+        let actions =
+            self.generate_code_actions(&params.text_document.uri, params.range, is_cancelled)?;
 
         Ok(Some(actions))
     }
 
-    async fn shutdown(&self) -> JsonResult<()> {
-        let doc_states = self.doc_state.lock().await;
+    fn shutdown(&self) -> JsonResult<()> {
+        let doc_states = self.doc_state.lock().unwrap();
 
         // Clears the diagnostics for open buffers.
         for uri in doc_states.keys() {
-            self.abort_pending_diagnostics(uri).await;
+            self.abort_pending_diagnostics(uri);
             let result = PublishDiagnosticsParams {
                 uri: uri.clone(),
                 diagnostics: vec![],
                 version: None,
             };
 
-            self.client.publish_diagnostics(result).await;
+            self.client.publish_diagnostics(result);
         }
 
-        if self.save_stats().await.is_err() {
+        if self.save_stats().is_err() {
             error!("Unable to save stats.")
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::thread;
+    use std::time::Duration;
+
+    use super::Backend;
+    use crate::config::Config;
+    use crate::lsp::Client;
+    use crate::lsp::types::Uri;
+
+    #[test]
+    fn a_closed_document_gets_no_late_diagnostics() {
+        let (out, messages) = channel();
+        let backend = Backend::new(Client::new(out), Config::default());
+        let uri: Uri = "untitled:Untitled-1".parse().unwrap();
+
+        // The time is over while another thread has the documents, and closes this one.
+        let documents = backend.doc_state.lock().unwrap();
+        backend.schedule_diagnostics(&uri, 0);
+        thread::sleep(Duration::from_millis(100));
+        backend.abort_pending_diagnostics(&uri);
+        drop(documents);
+
+        let next = messages.recv_timeout(Duration::from_millis(300));
+        assert_eq!(next, Err(RecvTimeoutError::Timeout));
+
+        // Without that, they are published.
+        backend.schedule_diagnostics(&uri, 0);
+        assert!(messages.recv_timeout(Duration::from_secs(5)).is_ok());
     }
 }

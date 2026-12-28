@@ -3,9 +3,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::de::{self, MapAccess, SeqAccess, Visitor};
-use serde::ser::{SerializeMap, SerializeSeq};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use crate::read::{Deserialize, Kind, Reader};
+use crate::write::{Serialize, Writer};
 
 /// A JSON object. Keys are kept sorted, so written objects have a stable order.
 pub type Map<K, V> = BTreeMap<K, V>;
@@ -87,12 +86,21 @@ impl Number {
         }
     }
 
-    pub fn as_f64(&self) -> Option<f64> {
-        Some(match self.n {
+    pub fn as_f64(&self) -> f64 {
+        match self.n {
             N::PosInt(v) => v as f64,
             N::NegInt(v) => v as f64,
             N::Float(v) => v,
-        })
+        }
+    }
+
+    /// The number, unless it is a float.
+    pub(crate) fn as_i128(&self) -> Option<i128> {
+        match self.n {
+            N::PosInt(v) => Some(v.into()),
+            N::NegInt(v) => Some(v.into()),
+            N::Float(_) => None,
+        }
     }
 }
 
@@ -101,7 +109,8 @@ impl fmt::Display for Number {
         match self.n {
             N::PosInt(v) => write!(f, "{v}"),
             N::NegInt(v) => write!(f, "{v}"),
-            N::Float(v) => f.write_str(&crate::ser::format_f64(v)),
+            // The shortest digits that read back as the same value, with `.0` on whole numbers.
+            N::Float(v) => write!(f, "{v:?}"),
         }
     }
 }
@@ -135,18 +144,31 @@ number_from_unsigned!(u8 u16 u32 u64 usize);
 number_from_signed!(i8 i16 i32 i64 isize);
 
 impl Serialize for Number {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.n {
-            N::PosInt(v) => serializer.serialize_u64(v),
-            N::NegInt(v) => serializer.serialize_i64(v),
-            N::Float(v) => serializer.serialize_f64(v),
-        }
+    fn serialize(&self, writer: &mut Writer) {
+        writer.number(*self);
+    }
+}
+
+impl<'de> Deserialize<'de> for Number {
+    fn deserialize(reader: &mut Reader<'de>) -> crate::Result<Self> {
+        reader.number()
     }
 }
 
 static NULL: Value = Value::Null;
 
 impl Value {
+    pub(crate) fn kind(&self) -> Kind {
+        match self {
+            Self::Null => Kind::Null,
+            Self::Bool(_) => Kind::Boolean,
+            Self::Number(_) => Kind::Number,
+            Self::String(_) => Kind::String,
+            Self::Array(_) => Kind::Array,
+            Self::Object(_) => Kind::Object,
+        }
+    }
+
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
     }
@@ -206,7 +228,7 @@ impl Value {
     }
 
     pub fn as_f64(&self) -> Option<f64> {
-        self.as_number().and_then(Number::as_f64)
+        self.as_number().map(Number::as_f64)
     }
 
     pub fn as_str(&self) -> Option<&str> {
@@ -287,7 +309,7 @@ impl ValueIndex for usize {
                     )
                 })
             }
-            other => panic!("cannot access index {} of JSON {}", self, kind(other)),
+            other => panic!("cannot access index {self} of {}", other.kind().name()),
         }
     }
 }
@@ -307,7 +329,7 @@ impl ValueIndex for str {
         }
         match value {
             Value::Object(o) => o.entry(self.to_owned()).or_insert(Value::Null),
-            other => panic!("cannot access key {self:?} in JSON {}", kind(other)),
+            other => panic!("cannot access key {self:?} of {}", other.kind().name()),
         }
     }
 }
@@ -340,17 +362,6 @@ impl<T: ValueIndex + ?Sized> ValueIndex for &T {
     }
 }
 
-fn kind(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
-
 impl<I: ValueIndex> std::ops::Index<I> for Value {
     type Output = Value;
 
@@ -369,13 +380,11 @@ impl<I: ValueIndex> std::ops::IndexMut<I> for Value {
 impl fmt::Display for Value {
     /// Compact JSON, or indented JSON with `{:#}`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text = if f.alternate() {
+        f.write_str(&if f.alternate() {
             crate::to_string_pretty(self)
         } else {
             crate::to_string(self)
-        }
-        .map_err(|_| fmt::Error)?;
-        f.write_str(&text)
+        })
     }
 }
 
@@ -503,102 +512,20 @@ impl PartialEq<f64> for Value {
 }
 
 impl Serialize for Value {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize(&self, writer: &mut Writer) {
         match self {
-            Value::Null => serializer.serialize_unit(),
-            Value::Bool(b) => serializer.serialize_bool(*b),
-            Value::Number(n) => n.serialize(serializer),
-            Value::String(s) => serializer.serialize_str(s),
-            Value::Array(items) => {
-                let mut seq = serializer.serialize_seq(Some(items.len()))?;
-                for item in items {
-                    seq.serialize_element(item)?;
-                }
-                seq.end()
-            }
-            Value::Object(members) => {
-                let mut map = serializer.serialize_map(Some(members.len()))?;
-                for (key, value) in members {
-                    map.serialize_entry(key, value)?;
-                }
-                map.end()
-            }
+            Value::Null => writer.null(),
+            Value::Bool(value) => writer.boolean(*value),
+            Value::Number(number) => writer.number(*number),
+            Value::String(text) => writer.string(text),
+            Value::Array(items) => items.serialize(writer),
+            Value::Object(members) => members.serialize(writer),
         }
-    }
-}
-
-struct ValueVisitor;
-
-impl<'de> Visitor<'de> for ValueVisitor {
-    type Value = Value;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("any JSON value")
-    }
-
-    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
-        Ok(Value::Bool(v))
-    }
-
-    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
-        Ok(Value::Number(v.into()))
-    }
-
-    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
-        Ok(Value::Number(v.into()))
-    }
-
-    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
-        Ok(Value::from(v))
-    }
-
-    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
-        Ok(Value::String(v.to_owned()))
-    }
-
-    fn visit_string<E>(self, v: String) -> Result<Value, E> {
-        Ok(Value::String(v))
-    }
-
-    fn visit_none<E>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
-
-    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
-        Value::deserialize(deserializer)
-    }
-
-    fn visit_unit<E>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(4096));
-        while let Some(item) = seq.next_element()? {
-            items.push(item);
-        }
-        Ok(Value::Array(items))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut members = Map::new();
-        while let Some((key, value)) = map.next_entry::<String, Value>()? {
-            members.insert(key, value);
-        }
-        Ok(Value::Object(members))
     }
 }
 
 impl<'de> Deserialize<'de> for Value {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
-        deserializer.deserialize_any(ValueVisitor)
-    }
-}
-
-impl de::IntoDeserializer<'_, crate::Error> for Value {
-    type Deserializer = Value;
-
-    fn into_deserializer(self) -> Value {
-        self
+    fn deserialize(reader: &mut Reader<'de>) -> crate::Result<Self> {
+        reader.value()
     }
 }

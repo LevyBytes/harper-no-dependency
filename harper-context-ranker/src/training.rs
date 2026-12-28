@@ -1,9 +1,9 @@
+use harper_collections::HashSet;
+
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-use hashbrown::HashSet;
 
 use crate::corpus::{GROUPS, SplitMix};
 use crate::ranker::{
@@ -143,7 +143,7 @@ struct TrainingRows {
 impl TrainingRows {
     fn new(train: Vec<RankerExample>, held_out: &HashSet<u64>, candidates: usize) -> Self {
         let width = CONTEXT_SLOTS + candidates;
-        let mut seen = HashSet::with_capacity(train.len());
+        let mut seen = HashSet::with_capacity_and_hasher(train.len(), Default::default());
         let mut rows = Vec::with_capacity(train.len() * width);
 
         for example in train {

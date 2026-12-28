@@ -4,7 +4,7 @@ use harper_core::{
     Document, FatStringToken,
     linting::{FlatConfig, Lint, LintKind},
 };
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use crate::Uuid;
 

@@ -7,9 +7,9 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use harper_collections::HashMap;
 use harper_deflate::GzipReader;
-use hashbrown::HashMap;
-use serde::Deserialize;
+use harper_json::Deserialize;
 
 use crate::ranker::{CONTEXT_RADIUS, PAD_IDX, SPECIAL_WORDS, UNK_IDX};
 
@@ -65,18 +65,17 @@ const TYPO_ATTEMPTS: usize = 8;
 
 #[derive(Deserialize)]
 struct RawDoc<'a> {
-    #[serde(default)]
+    #[json(default)]
     id: harper_json::Value,
-    #[serde(borrow)]
     text: Cow<'a, str>,
     metadata: RawMetadata<'a>,
 }
 
 #[derive(Deserialize)]
 struct RawMetadata<'a> {
-    #[serde(borrow, default)]
+    #[json(default)]
     license: Cow<'a, str>,
-    #[serde(default)]
+    #[json(default)]
     year: harper_json::Value,
 }
 
@@ -362,7 +361,10 @@ pub fn is_target_shape(word: &str) -> bool {
     word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase())
 }
 
-pub fn word_ids(words: &[String]) -> HashMap<String, u16> {
+/// The words that have a place in the table, with their numbers.
+pub type Vocabulary = HashMap<String, u16>;
+
+pub fn word_ids(words: &[String]) -> Vocabulary {
     words
         .iter()
         .enumerate()
@@ -370,7 +372,7 @@ pub fn word_ids(words: &[String]) -> HashMap<String, u16> {
         .collect()
 }
 
-pub fn word_id(word: &str, vocab: &HashMap<String, u16>) -> u16 {
+pub fn word_id(word: &str, vocab: &Vocabulary) -> u16 {
     vocab.get(word).copied().unwrap_or(UNK_IDX as u16)
 }
 
@@ -378,7 +380,7 @@ pub fn word_id(word: &str, vocab: &HashMap<String, u16>) -> u16 {
 pub fn context_ids(
     left: &[String],
     right: &[String],
-    vocab: &HashMap<String, u16>,
+    vocab: &Vocabulary,
 ) -> ([u16; CONTEXT_RADIUS], [u16; CONTEXT_RADIUS]) {
     let mut left_ids = [PAD_IDX as u16; CONTEXT_RADIUS];
     let mut right_ids = [PAD_IDX as u16; CONTEXT_RADIUS];
@@ -399,7 +401,7 @@ pub fn vocabulary(
     is_known: impl Fn(&str) -> bool,
     size: usize,
 ) -> Vec<String> {
-    let mut totals: HashMap<String, u64> = HashMap::new();
+    let mut totals: HashMap<String, u64> = HashMap::default();
     for (word, count) in counts.into_iter().flatten() {
         *totals.entry(word).or_insert(0) += count;
     }
@@ -420,11 +422,11 @@ pub fn vocabulary(
 
 #[cfg(test)]
 mod tests {
+    use harper_collections::HashMap;
     use std::fs;
     use std::path::Path;
 
     use harper_deflate::{Level, gzip};
-    use hashbrown::HashMap;
 
     use super::{
         CONTEXT_RADIUS, FileTask, GROUPS, HANSARD_SUBSET, PAD_IDX, SPECIAL_WORDS, Split, SplitMix,
@@ -700,8 +702,8 @@ mod tests {
 
     #[test]
     fn the_vocabulary_keeps_the_most_common_known_words() {
-        let first = HashMap::from([("the".to_string(), 10), ("cat".to_string(), 3)]);
-        let second = HashMap::from([
+        let first = HashMap::from_iter([("the".to_string(), 10), ("cat".to_string(), 3)]);
+        let second = HashMap::from_iter([
             ("cat".to_string(), 4),
             ("dog".to_string(), 7),
             ("qzx".to_string(), 99),

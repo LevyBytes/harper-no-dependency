@@ -1,4 +1,4 @@
-use hashbrown::HashSet;
+use harper_collections::HashSet;
 
 use crate::linting::expr_linter::Chunk;
 use crate::{

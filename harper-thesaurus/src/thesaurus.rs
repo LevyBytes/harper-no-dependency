@@ -1,7 +1,6 @@
-use std::sync::OnceLock;
+use harper_collections::{HashMap, IndexMap};
 
-use harper_collections::IndexMap;
-use hashbrown::HashMap;
+use std::sync::OnceLock;
 
 static COMPRESSED_THESAURUS: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/compressed-thesaurus.deflate"));
@@ -35,7 +34,7 @@ pub struct Thesaurus {
 }
 impl Thesaurus {
     fn new() -> Thesaurus {
-        let mut entries = HashMap::new();
+        let mut entries = HashMap::default();
         let mut deduped_word_set = DedupedWordSet::new();
 
         let raw_thesaurus_text = harper_deflate::inflate(COMPRESSED_THESAURUS)
@@ -52,9 +51,8 @@ impl Thesaurus {
             };
             let word_idx = deduped_word_set.get_or_insert_word(entry_word);
             let synonym_indices = words.map(|word| deduped_word_set.get_or_insert_word(word));
-            entries
-                .try_insert(word_idx, synonym_indices.collect())
-                .expect("Only one entry per word in thesaurus");
+            let earlier = entries.insert(word_idx, synonym_indices.collect());
+            assert!(earlier.is_none(), "Only one entry per word in thesaurus");
         }
 
         Self {

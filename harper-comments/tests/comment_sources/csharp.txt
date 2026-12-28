@@ -1,0 +1,16 @@
+// c1
+/// <summary>doc</summary>
+#region don't // no
+class Foo { // c2
+  string a = @"c:\"; // c3
+  string b = $"a {x["//"]} b"; // c4
+  string c = @"a "" // no"; // c5
+  string d = $@"{a}\"; // c6
+  char e = '"'; /* c7 */
+  string f = """
+    // no "
+    """; // c8
+  string g = $"{{ {a:N0} }} //"; // c9
+#pragma warning disable CS0169 // c10
+#endregion
+}

@@ -1,8 +1,8 @@
 mod lint_context;
 
-use hashbrown::HashSet;
+use harper_collections::HashSet;
+use harper_json::{Deserialize, Serialize};
 pub use lint_context::LintContext;
-use serde::{Deserialize, Serialize};
 
 use crate::{Document, linting::Lint};
 

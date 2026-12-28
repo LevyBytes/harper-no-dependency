@@ -1,0 +1,11 @@
+//! top
+/// doc
+const std = @import("std"); // c1
+const a =
+    \\ text // no
+    \\ more "
+; // c2
+const b = '"'; // c3
+const c = "// no"; // c4
+pub fn main() void { _ = a / b; } // c5
+const d = @"a // b"; // c6

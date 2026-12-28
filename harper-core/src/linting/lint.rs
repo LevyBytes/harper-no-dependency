@@ -1,6 +1,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use crate::{Span, render_markdown::render_markdown};
 

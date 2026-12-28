@@ -489,7 +489,7 @@ pub mod debug {
 #[cfg(test)]
 pub mod tests {
     use crate::{Document, Span, Token, linting::Linter};
-    use hashbrown::HashSet;
+    use harper_collections::HashSet;
 
     /// Extension trait for converting spans of tokens back to their original text
     pub trait SpanVecExt {

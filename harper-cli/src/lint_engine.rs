@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use hashbrown::HashMap;
-
+use harper_collections::HashMap;
 use harper_core::{
     linting::{Lint, LintGroup, LintKind},
     parsers::MarkdownOptions,
@@ -48,10 +47,10 @@ pub fn lint_one_input(
         no_parallel: _,
     } = lint_options;
 
-    let mut lint_kinds: HashMap<LintKind, usize> = HashMap::new();
-    let mut lint_rules: HashMap<String, usize> = HashMap::new();
-    let mut lint_kind_rule_pairs: HashMap<(LintKind, String), usize> = HashMap::new();
-    let mut spellos: HashMap<String, usize> = HashMap::new();
+    let mut lint_kinds: HashMap<LintKind, usize> = HashMap::default();
+    let mut lint_rules: HashMap<String, usize> = HashMap::default();
+    let mut lint_kind_rule_pairs: HashMap<(LintKind, String), usize> = HashMap::default();
+    let mut spellos: HashMap<String, usize> = HashMap::default();
     let mut json: Option<JsonFileResult> = None;
 
     if let Some(single_input) = current.input.as_single() {
@@ -210,8 +209,8 @@ fn configure_lint_group(
 fn count_lint_kinds_and_rules(
     named_lints: &BTreeMap<String, Vec<Lint>>,
 ) -> (HashMap<LintKind, usize>, HashMap<String, usize>) {
-    let mut kinds = HashMap::new();
-    let mut rules = HashMap::new();
+    let mut kinds = HashMap::default();
+    let mut rules = HashMap::default();
 
     for (rule_name, lints) in named_lints {
         lints
@@ -229,7 +228,7 @@ fn count_lint_kinds_and_rules(
 fn collect_lint_kind_rule_pairs(
     named_lints: &BTreeMap<String, Vec<Lint>>,
 ) -> HashMap<(LintKind, String), usize> {
-    let mut pairs = HashMap::new();
+    let mut pairs = HashMap::default();
 
     for (rule_name, lints) in named_lints {
         for lint in lints {
@@ -252,7 +251,7 @@ fn collect_spellos(
         .into_iter()
         .flatten()
         .map(|lint| lint.get_str(source))
-        .fold(HashMap::new(), |mut acc, spello| {
+        .fold(HashMap::default(), |mut acc, spello| {
             *acc.entry(spello).or_insert(0) += 1;
             acc
         })

@@ -1,11 +1,11 @@
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 use super::Error;
 use super::affix_replacement::{AffixReplacement, HumanReadableAffixReplacement};
 use crate::DictWordMetadata;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
+#[json(rename_all = "snake_case")]
 pub enum AffixEntryKind {
     Suffix,
     Prefix,
@@ -78,7 +78,7 @@ impl HumanReadableExpansion {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Property {
     /// Whether the metadata will propagate to all derived words.
-    #[serde(default)]
+    #[json(default)]
     pub propagate: bool,
     /// The metadata applied to the word.
     pub metadata: DictWordMetadata,

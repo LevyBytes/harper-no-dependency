@@ -6,9 +6,7 @@
 
 use std::path::Path;
 
-use hashbrown::HashMap;
-
-use super::{Gate, Lstm, Matrix, ModelError, NeuralChunker, UNK_IDX, error, sigmoid};
+use super::{Gate, Lstm, Matrix, ModelError, NeuralChunker, UNK_IDX, Vocabulary, error, sigmoid};
 use crate::UPOS;
 use crate::random::Random;
 
@@ -251,7 +249,7 @@ impl NeuralChunker {
 
     fn zeroed(&self) -> Self {
         Self {
-            vocab: HashMap::new(),
+            vocab: Vocabulary::default(),
             words: self.words.zeroed(),
             tags: self.tags.zeroed(),
             forward: self.forward.zeroed(),
@@ -263,7 +261,7 @@ impl NeuralChunker {
 
     /// A model with the starting weights: normal embeddings, Xavier normal LSTM weights and
     /// a uniform output layer bounded by one over the square root of its inputs.
-    fn initial(vocab: HashMap<String, usize>, embed_dim: usize, random: &mut Random) -> Self {
+    fn initial(vocab: Vocabulary, embed_dim: usize, random: &mut Random) -> Self {
         let input_size = embed_dim + TAG_DIMENSIONS;
         let gate_std = (2.0 / (input_size + input_size) as f32).sqrt();
         let gate = |random: &mut Random| Gate {
@@ -566,7 +564,7 @@ impl NeuralChunker {
         let dir = dir.as_ref();
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("model.mpk"), self.model_bytes()).unwrap();
-        let vocab_bytes = harper_json::to_vec(&self.vocab).unwrap();
+        let vocab_bytes = harper_json::to_string(&self.vocab);
         std::fs::write(dir.join("vocab.json"), vocab_bytes).unwrap();
     }
 }
@@ -703,7 +701,7 @@ type LabeledWords = (Vec<String>, Vec<Option<UPOS>>, Vec<bool>);
 
 struct Extracted {
     sentences: Vec<LabeledWords>,
-    vocab: HashMap<String, usize>,
+    vocab: Vocabulary,
 }
 
 /// The sentences of CoNLL-U files, with contractions joined to the word before them, and each
@@ -712,7 +710,7 @@ fn extract_sentences(files: &[impl AsRef<Path>]) -> Extracted {
     use crate::chunker::np_extraction::flag_noun_phrases;
     use crate::conllu_utils::iter_sentences_in_conllu;
 
-    let mut vocab: HashMap<String, usize> = HashMap::new();
+    let mut vocab = Vocabulary::default();
     vocab.insert("<UNK>".into(), UNK_IDX);
     let mut next = UNK_IDX + 1;
     let mut sentences = Vec::new();
@@ -774,12 +772,12 @@ mod tests {
         let model = NeuralChunker::initial(vocab.clone(), 3, &mut Random::new(7));
         assert_eq!(model.words.rows, 6);
         assert_eq!(model.word_index("bird"), UNK_IDX);
-        NeuralChunker::load_from_bytes(model.model_bytes(), harper_json::to_vec(&vocab).unwrap())
+        NeuralChunker::load_from_bytes(model.model_bytes(), harper_json::to_string(&vocab))
             .unwrap();
     }
 
     fn small_model() -> NeuralChunker {
-        let vocab: HashMap<String, usize> = ["<UNK>", "a", "cat", "sat", "down"]
+        let vocab: Vocabulary = ["<UNK>", "a", "cat", "sat", "down"]
             .iter()
             .enumerate()
             .map(|(i, w)| (w.to_string(), i))
@@ -867,7 +865,7 @@ mod tests {
     #[test]
     fn saved_model_loads_back() {
         let model = small_model();
-        let vocab = harper_json::to_vec(&model.vocab).unwrap();
+        let vocab = harper_json::to_string(&model.vocab);
         let loaded = NeuralChunker::load_from_bytes(model.model_bytes(), vocab).unwrap();
         let words: Vec<String> = ["a", "cat", "unknown"]
             .iter()

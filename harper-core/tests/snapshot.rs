@@ -3,9 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use harper_collections::IterExt;
 use harper_core::Dialect;
-use itertools::Itertools;
-use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 fn get_tests_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests")
@@ -23,7 +22,6 @@ fn try_get_dialect_override(path: &Path) -> Option<Dialect> {
         .split('.')
         .filter_map(Dialect::try_from_abbr)
         .exactly_one() // If we find multiple overrides, it's unlikely that a dialect override is intended.
-        .ok()
 }
 
 pub fn get_text_files() -> Vec<PathBuf> {
@@ -87,19 +85,18 @@ pub fn snapshot_all_text_files(
     let snapshot_dir = get_text_dir().join(out_dir);
     std::fs::create_dir_all(&snapshot_dir).expect("Failed to create snapshot directory");
 
-    let errors: u64 = get_text_files()
-        .par_iter()
-        .map(|text_file| {
-            println!("Processing {}", text_file.display());
-            let snapshot_file = get_snapshot_file(text_file, &snapshot_dir, snapshot_ext);
-            if let Err(e) = tag_file(text_file, &snapshot_file, create_snapshot) {
-                eprintln!("Error processing {}: {}", text_file.display(), e);
-                1
-            } else {
-                0
-            }
-        })
-        .sum();
+    let errors: u64 = harper_parallel::map(get_text_files(), |text_file| {
+        println!("Processing {}", text_file.display());
+        let snapshot_file = get_snapshot_file(&text_file, &snapshot_dir, snapshot_ext);
+        if let Err(e) = tag_file(&text_file, &snapshot_file, create_snapshot) {
+            eprintln!("Error processing {}: {}", text_file.display(), e);
+            1
+        } else {
+            0
+        }
+    })
+    .into_iter()
+    .sum();
 
     if errors > 0 {
         panic!("{errors} errors occurred while processing files");

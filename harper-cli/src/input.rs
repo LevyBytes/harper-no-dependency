@@ -1,4 +1,7 @@
 use std::borrow::Cow;
+use std::ffi::OsStr;
+
+use harper_args::{Value, text};
 
 pub mod single_input;
 use single_input::SingleInput;
@@ -51,33 +54,20 @@ impl From<SingleInput> for AnyInput {
     }
 }
 
-// This allows this type to be directly used with clap as an argument.
-// https://docs.rs/clap/latest/clap/macro.value_parser.html
-impl From<String> for AnyInput {
-    /// Converts the given string into an `Input` by trying to detect the input type.
-    fn from(input_string: String) -> Self {
-        if let Ok(multi_input) = MultiInput::try_parse_string(&input_string) {
-            Self::Multi(multi_input)
-        } else {
-            Self::Single(SingleInput::parse_string(&input_string))
-        }
+impl Value for AnyInput {
+    /// Converts the given text into an input by trying to detect its type.
+    fn read(value: &OsStr) -> Result<Self, String> {
+        let value = text(value)?;
+        Ok(match MultiInput::try_parse_string(value) {
+            Ok(input) => Self::Multi(input),
+            Err(_) => Self::Single(SingleInput::parse_string(value)),
+        })
     }
 }
 
-// This allows this type to be directly used with clap as an argument.
-// It can be used in place of AnyInput if the command should only accept single-inputs
-// (e.g. a file).
-impl From<String> for SingleInput {
-    fn from(input_string: String) -> Self {
-        SingleInput::parse_string(&input_string)
-    }
-}
-
-// This allows this type to be directly used with clap as an argument.
-// It can be used in place of AnyInput if the command should only accept multi-inputs,
-// (e.g. directories).
-impl From<String> for MultiInput {
-    fn from(input_string: String) -> Self {
-        MultiInput::try_parse_string(&input_string).unwrap()
+/// For a command that only accepts one source, such as a file, and not a directory.
+impl Value for SingleInput {
+    fn read(value: &OsStr) -> Result<Self, String> {
+        text(value).map(Self::parse_string)
     }
 }

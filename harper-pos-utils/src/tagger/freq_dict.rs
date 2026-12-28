@@ -1,5 +1,5 @@
-use hashbrown::HashMap;
-use serde::{Deserialize, Serialize};
+use harper_collections::HashMap;
+use harper_json::{Deserialize, Serialize};
 
 use super::Tagger;
 use crate::upos::UPOS;

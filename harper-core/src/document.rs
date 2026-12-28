@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::fmt::Display;
 
 use harper_brill::{Chunker, Tagger, brill_tagger, neural_chunker};
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use crate::expr::{Expr, ExprExt, FirstMatchOf, Repeating, SequenceExpr};
 use crate::parsers::{Markdown, MarkdownOptions, Parser, PlainEnglish};
@@ -949,7 +949,7 @@ impl Display for Document {
 
 #[cfg(test)]
 mod tests {
-    use itertools::Itertools;
+    use harper_collections::IterExt;
 
     use super::Document;
     use crate::TokenStringExt;

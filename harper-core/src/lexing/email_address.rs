@@ -1,4 +1,4 @@
-use itertools::Itertools;
+use harper_collections::IterExt;
 
 use super::FoundToken;
 use super::hostname::lex_hostname;

@@ -1,0 +1,6 @@
+; c1
+(ns foo.bar) ;; c2
+(defn f [x] "doc ; no" x) ; c3
+(re-find #"a;b\"" s) ; c4
+(def a :b) #_ (ignored) ; c5
+(def b \" ) ; c6

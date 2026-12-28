@@ -1,8 +1,7 @@
 //! Contains the relevant code for performing dictionary lookups and spellchecking (i.e. fuzzy
 //! dictionary lookups).
 
-use itertools::Itertools;
-use smallvec::ToSmallVec;
+use harper_collections::IterExt;
 
 use crate::{CharString, CharStringExt, Dialect, DictWordMetadata};
 
@@ -16,6 +15,7 @@ pub use self::word_id::{CanonicalWordId, CaseFoldedWordId};
 
 mod dictionary;
 mod fst_dictionary;
+mod fuzzy_index;
 mod merged_dictionary;
 mod mutable_dictionary;
 mod rune;
@@ -433,7 +433,7 @@ pub fn spelling_candidates(
                         .is_some_and(|meta| meta.dialects.is_dialect_enabled(dialect))
                 })
                 .unique_by(|(candidate, _)| candidate.to_lower())
-                .map(|(candidate, score)| (candidate.to_smallvec(), score))
+                .map(|(candidate, score)| (CharString::from(candidate), score))
                 .take(limit)
                 .collect::<Vec<_>>()
         })
@@ -458,7 +458,7 @@ pub fn suggest_correct_spelling_str(
 
 #[cfg(test)]
 mod tests {
-    use itertools::Itertools;
+    use harper_collections::IterExt;
 
     use crate::CharStringExt;
 
@@ -533,7 +533,7 @@ mod tests {
             &FstDictionary::curated(),
         );
 
-        assert!(results.iter().take(3).contains(&"hello".to_string()));
+        assert!(results.iter().take(3).any(|r| r == "hello"));
     }
 
     /// Assert that the default suggestion settings result in a specific word
@@ -549,7 +549,7 @@ mod tests {
 
         dbg!(&results);
 
-        assert!(results.iter().take(3).contains(&correct.to_string()));
+        assert!(results.iter().take(3).any(|r| r == correct));
     }
 
     #[test]

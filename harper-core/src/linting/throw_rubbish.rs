@@ -1,18 +1,19 @@
 /// See also the linter `ThrowBabyWithBathwater` for a related pattern.
+use harper_collections::HashSet;
+
 use std::sync::LazyLock;
 
 use super::{Lint, LintKind, Linter};
 use crate::{Document, Span, TokenStringExt, linting::Suggestion};
-use hashbrown::HashSet;
 
 static THROW: LazyLock<HashSet<&'static str>> =
-    LazyLock::new(|| HashSet::from(["throw", "throws", "threw", "thrown", "throwing"]));
+    LazyLock::new(|| HashSet::from_iter(["throw", "throws", "threw", "thrown", "throwing"]));
 
 static JUNK: LazyLock<HashSet<&'static str>> =
-    LazyLock::new(|| HashSet::from(["rubbish", "trash", "garbage", "junk"]));
+    LazyLock::new(|| HashSet::from_iter(["rubbish", "trash", "garbage", "junk"]));
 
 static ADV_PREP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
-    HashSet::from([
+    HashSet::from_iter([
         // adverbs
         "away",
         "out",

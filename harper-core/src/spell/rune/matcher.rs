@@ -1,6 +1,6 @@
 use std::fmt::{Display, Formatter};
 
-use serde::{Deserialize, Serialize};
+use harper_json::{Deserialize, Serialize};
 
 /// A simplified, Regex-like matcher.
 ///

@@ -1,25 +1,17 @@
+mod text;
+
 use harper_core::parsers::{self, Parser, PlainEnglish};
-use harper_core::{Token, TokenKind};
-use harper_tree_sitter::TreeSitterMasker;
-use tree_sitter::Node;
+use harper_core::{FindText, Token, TokenKind};
+use text::text;
 
 pub struct InkParser {
-    inner: parsers::Mask<TreeSitterMasker, PlainEnglish>,
-}
-
-impl InkParser {
-    fn node_condition(n: &Node) -> bool {
-        matches!(n.kind(), "contentText" | "blockComment" | "lineComment")
-    }
+    inner: parsers::Mask<FindText, PlainEnglish>,
 }
 
 impl Default for InkParser {
     fn default() -> Self {
         Self {
-            inner: parsers::Mask::new(
-                TreeSitterMasker::new(tree_sitter_ink_lbz::LANGUAGE.into(), Self::node_condition),
-                PlainEnglish,
-            ),
+            inner: parsers::Mask::new(text, PlainEnglish),
         }
     }
 }

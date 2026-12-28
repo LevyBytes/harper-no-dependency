@@ -1,0 +1,12 @@
+// c1
+/* c2 */
+class Foo { // c3
+  def a = "x ${b("//")} y" // c4
+  def b = '// no' // c5
+  def c = """
+   // no " """ // c6
+  def e = a / b / c // c7
+  def d = ~/a\/b/ // c8
+  /** doc */
+  void f(String x) { println x } // c9
+}

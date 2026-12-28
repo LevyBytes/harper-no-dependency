@@ -71,18 +71,6 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-impl serde::de::Error for Error {
-    fn custom<T: fmt::Display>(message: T) -> Self {
-        Self::new(message.to_string())
-    }
-}
-
-impl serde::ser::Error for Error {
-    fn custom<T: fmt::Display>(message: T) -> Self {
-        Self::new(message.to_string())
-    }
-}
-
 impl From<Error> for std::io::Error {
     fn from(error: Error) -> Self {
         let kind = error.io.unwrap_or(std::io::ErrorKind::InvalidData);

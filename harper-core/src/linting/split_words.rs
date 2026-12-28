@@ -1,6 +1,6 @@
-use std::sync::Arc;
+use harper_collections::HashSet;
 
-use hashbrown::HashSet;
+use std::sync::Arc;
 
 use crate::{
     Lint, Token,
@@ -65,7 +65,7 @@ impl ExprLinter for SplitWords {
         // Get all possible prefix candidates from trie and extract valid split positions
         let candidates = self.dict.find_words_with_common_prefix(chars);
         let len = chars.len();
-        let mut valid_positions: HashSet<usize> = HashSet::new();
+        let mut valid_positions: HashSet<usize> = HashSet::default();
 
         for candidate in candidates {
             if candidate.len() >= len {
@@ -212,7 +212,6 @@ fn should_defer_to_spellcheck(
 
 #[cfg(test)]
 mod tests {
-    use itertools::Itertools;
 
     use crate::Document;
     use crate::linting::tests::{
@@ -422,7 +421,7 @@ mod tests {
 
                             for word in created_words {
                                 if word.len() == 1
-                                    && relevant_letters.iter().contains(&word.first().unwrap())
+                                    && relevant_letters.contains(word.first().unwrap())
                                 {
                                     panic!("Encountered bad output {word:?}")
                                 }

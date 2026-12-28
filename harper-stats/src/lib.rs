@@ -6,10 +6,8 @@ use std::io::{self, Read, Write};
 use std::io::{BufRead, BufReader};
 
 use harper_core::TokenKind;
-use harper_json::Serializer;
 pub use record::Record;
 pub use record::RecordKind;
-use serde::Serialize;
 pub use summary::Summary;
 pub use uuid_v4::Uuid;
 
@@ -54,9 +52,7 @@ impl Stats {
     /// Expects the target buffer to either be empty or already be terminated by a newline.
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
         for record in &self.records {
-            let mut serializer = Serializer::new(&mut *w);
-            record.serialize(&mut serializer)?;
-            writeln!(w)?;
+            writeln!(w, "{}", harper_json::to_string(record))?;
         }
 
         Ok(())

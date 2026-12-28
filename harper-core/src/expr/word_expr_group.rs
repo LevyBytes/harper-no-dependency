@@ -1,4 +1,4 @@
-use hashbrown::HashMap;
+use harper_collections::HashMap;
 
 use super::first_match_of::FirstMatchOf;
 use super::{Expr, SequenceExpr};

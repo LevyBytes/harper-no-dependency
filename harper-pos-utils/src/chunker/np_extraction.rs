@@ -1,8 +1,8 @@
 //! Methods for extracting nominal phrases from datasets.
 
-use std::collections::VecDeque;
+use harper_collections::HashSet;
 
-use hashbrown::HashSet;
+use std::collections::VecDeque;
 
 use crate::UPOS;
 use crate::conllu_utils::{Sentence, Token};
@@ -62,7 +62,7 @@ fn is_contiguous(indices: &HashSet<usize>) -> bool {
 fn reduce_to_maximal_nonoverlapping(mut phrases: Vec<HashSet<usize>>) -> Vec<HashSet<usize>> {
     phrases.sort_by_key(|s| usize::MAX - s.len());
     let mut selected = Vec::new();
-    let mut occupied = HashSet::new();
+    let mut occupied = HashSet::default();
 
     for p in phrases {
         if p.is_disjoint(&occupied) {
@@ -75,7 +75,7 @@ fn reduce_to_maximal_nonoverlapping(mut phrases: Vec<HashSet<usize>>) -> Vec<Has
 }
 
 fn locate_noun_phrase_with_head_at(head_index: usize, sent: &Sentence) -> HashSet<usize> {
-    let mut children = HashSet::new();
+    let mut children = HashSet::default();
     let mut queue = VecDeque::new();
     queue.push_back(head_index);
 

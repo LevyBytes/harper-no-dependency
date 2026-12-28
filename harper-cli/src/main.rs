@@ -3,18 +3,17 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{self, BufReader},
+    io::BufReader,
     path::PathBuf,
     process,
 };
 
-use clap::{CommandFactory, Parser, ValueHint};
-use clap_complete::{Shell, generate};
+use harper_args::Arguments;
+use harper_collections::{HashMap, HashSet};
 use harper_error::message;
+use harper_json::Serialize;
 use harper_json::Value;
 use harper_os::{config_dir, data_local_dir};
-use hashbrown::HashMap;
-use serde::Serialize;
 
 #[cfg(feature = "training")]
 use harper_context_ranker::TrainingOptions;
@@ -49,18 +48,17 @@ use lint::LintOptions;
 use report::{Color, Label, Report};
 
 /// A debugging tool for the Harper grammar checker.
-#[derive(Parser)]
-#[command(version, about)]
+#[derive(Arguments)]
 struct Cli {
     /// Disable colored output.
-    #[arg(long, global = true)]
+    #[arg(long)]
     no_color: bool,
 
-    #[command(subcommand)]
+    #[arg(command)]
     command: Args,
 }
 
-#[derive(clap::Subcommand)]
+#[derive(Arguments)]
 enum Args {
     /// Lint provided documents.
     Lint {
@@ -73,29 +71,29 @@ enum Args {
         count: bool,
         /// Restrict linting to only a specific set of rules.
         /// If omitted, `harper-cli` will run every rule.
-        #[arg(long, value_delimiter = ',')]
+        #[arg(long, delimiter = ",")]
         ignore: Option<Vec<String>>,
         /// Restrict linting to only a specific set of rules.
         /// If omitted, `harper-cli` will run every rule.
-        #[arg(long, value_delimiter = ',')]
+        #[arg(long, delimiter = ",")]
         only: Option<Vec<String>>,
         /// Overlapping lints are removed by default. This option disables that behavior.
-        #[arg(short = 'o', long)]
+        #[arg(short = "o", long)]
         keep_overlapping_lints: bool,
         /// Specify the dialect. Common synonyms, abbreviations, and codes are supported.
-        #[arg(short, long, default_value = "us")]
+        #[arg(short, long, default = "us")]
         dialect: String,
         /// Path to the user dictionary.
-        #[arg(short, long, default_value = config_dir().unwrap().join("harper-ls/dictionary.txt").into_os_string(), value_hint = ValueHint::FilePath)]
+        #[arg(short, long, default = config_dir().unwrap().join("harper-ls/dictionary.txt"))]
         user_dict_path: PathBuf,
         /// Path to the directory for file-local dictionaries.
-        #[arg(short, long, default_value = data_local_dir().unwrap().join("harper-ls/file_dictionaries/").into_os_string(), value_hint = ValueHint::FilePath)]
+        #[arg(short, long, default = data_local_dir().unwrap().join("harper-ls/file_dictionaries/"))]
         file_dict_path: PathBuf,
         /// Path to a Weirpack file to load. May be supplied multiple times.
-        #[arg(long, value_name = "WEIRPACK")]
+        #[arg(long)]
         weirpacks: Vec<SingleInput>,
         /// Output format for lint results.
-        #[arg(long, value_enum, default_value_t = OutputFormat::Default)]
+        #[arg(long, default = "default")]
         format: OutputFormat,
         /// Suppress informational status messages and only output actual lint errors.
         #[arg(long)]
@@ -125,7 +123,7 @@ enum Args {
         /// input.
         input: Option<SingleInput>,
         /// How the document should be annotated.
-        #[arg(short, long, value_enum, default_value_t = AnnotationType::Upos)]
+        #[arg(short, long, default = "upos")]
         annotation_type: AnnotationType,
         /// Attempt to detect and ignore non-English spans of text.
         #[arg(short, long)]
@@ -140,16 +138,13 @@ enum Args {
     },
     /// Get all the forms of a word using the affixes.
     Forms {
-        #[arg(num_args = 1..)]
+        #[arg(required)]
         lines: Vec<String>,
     },
     /// Emit a decompressed, line-separated list of the words in Harper's dictionary.
     Words,
     /// Summarize a lint record
-    SummarizeLintRecord {
-        #[arg(value_hint = ValueHint::FilePath)]
-        file: PathBuf,
-    },
+    SummarizeLintRecord { file: PathBuf },
     /// Print the default config with descriptions.
     Config,
     /// Print a list of all the words in a document, sorted by frequency.
@@ -159,26 +154,26 @@ enum Args {
     },
     #[cfg(feature = "training")]
     TrainBrillTagger {
-        #[arg(short, long, default_value = "1.0")]
+        #[arg(short, long, default = "1.0")]
         candidate_selection_chance: f32,
         /// The path to write the final JSON model file to.
         output: PathBuf,
         /// The number of epochs (and patch rules) to train.
         epochs: usize,
         /// Path to a `.conllu` dataset to train on.
-        #[arg(num_args = 1..)]
+        #[arg(required)]
         datasets: Vec<PathBuf>,
     },
     #[cfg(feature = "training")]
     TrainBrillChunker {
-        #[arg(short, long, default_value = "1.0")]
+        #[arg(short, long, default = "1.0")]
         candidate_selection_chance: f32,
         /// The path to write the final JSON model file to.
         output: PathBuf,
         /// The number of epochs (and patch rules) to train.
         epochs: usize,
         /// Path to a `.conllu` dataset to train on.
-        #[arg(num_args = 1..)]
+        #[arg(required)]
         datasets: Vec<PathBuf>,
     },
     #[cfg(feature = "training")]
@@ -189,7 +184,7 @@ enum Args {
         #[arg(long)]
         dim: usize,
         /// The path to write the final model file to.
-        #[arg(short, long, value_hint = ValueHint::FilePath)]
+        #[arg(short, long)]
         output: PathBuf,
         /// The number of epochs to train.
         #[arg(short, long)]
@@ -199,47 +194,47 @@ enum Args {
         dropout: f32,
         #[arg(short, long)]
         test_file: PathBuf,
-        #[arg(num_args = 1..)]
+        #[arg(required)]
         datasets: Vec<PathBuf>,
     },
     /// Turn the corpus into context ranker examples and a vocabulary.
     #[cfg(feature = "training")]
     PrepareRankerData {
         /// The directory that holds the files in `harper-context-ranker/data/corpus-manifest.json`.
-        #[arg(long, value_hint = ValueHint::DirPath)]
+        #[arg(long)]
         corpus: PathBuf,
         /// The directory to write the examples and the vocabulary to.
-        #[arg(short, long, value_hint = ValueHint::DirPath)]
+        #[arg(short, long)]
         output: PathBuf,
         /// Multiplies the amount of text drawn from each group.
-        #[arg(long, default_value_t = 1.0)]
+        #[arg(long, default = "1.0")]
         scale: f64,
-        #[arg(long, default_value_t = 33_000)]
+        #[arg(long, default = "33000")]
         vocab_size: usize,
-        #[arg(long, default_value_t = 1)]
+        #[arg(long, default = "1")]
         seed: u64,
     },
     /// Train the context ranker on prepared examples.
     #[cfg(feature = "training")]
     TrainContextRanker {
         /// The directory that `prepare-ranker-data` wrote.
-        #[arg(long, value_hint = ValueHint::DirPath)]
+        #[arg(long)]
         data: PathBuf,
         /// The directory to write the table to.
-        #[arg(short, long, value_hint = ValueHint::DirPath)]
+        #[arg(short, long)]
         output: PathBuf,
         /// The number of values in the vector of each word.
-        #[arg(long, default_value_t = 64)]
+        #[arg(long, default = "64")]
         dimensions: usize,
-        #[arg(short, long, default_value_t = 3)]
+        #[arg(short, long, default = "3")]
         epochs: usize,
-        #[arg(short, long, default_value_t = 0.002)]
+        #[arg(short, long, default = "0.002")]
         lr: f64,
-        #[arg(long, default_value_t = 2048)]
+        #[arg(long, default = "2048")]
         batch_size: usize,
-        #[arg(long, default_value_t = 16)]
+        #[arg(long, default = "16")]
         candidates: usize,
-        #[arg(long, default_value_t = 1)]
+        #[arg(long, default = "1")]
         seed: u64,
     },
     /// Print harper-core version.
@@ -250,14 +245,12 @@ enum Args {
         old: String,
         /// The new flag.
         new: String,
-        #[arg(value_hint = ValueHint::DirPath)]
         /// The directory containing the dictionary and affixes.
         dir: PathBuf,
     },
     /// Audit the `dictionary.dict` file.
     AuditDictionary {
         /// The directory containing the dictionary and affixes.
-        #[arg(value_hint = ValueHint::DirPath)]
         dir: PathBuf,
     },
     /// Emit a decompressed, line-separated list of the compounds in Harper's dictionary.
@@ -274,19 +267,12 @@ enum Args {
     /// Run the tests contained within a Weir file.
     Test {
         /// The location of the Weir file to test
-        #[arg(value_hint = ValueHint::FilePath)]
         input: PathBuf,
     },
     /// Get the correct capitalization of a word.
     GetCorrectCapitalizationOf {
         /// The word to get the correct capitalization for.
         word: String,
-    },
-    /// Generate shell completions.
-    #[command(hide = true)]
-    Completion {
-        /// Generate completions for this shell.
-        shell: Shell,
     },
 }
 
@@ -345,7 +331,7 @@ fn main() -> harper_error::Result<()> {
             let (doc, _) = input.load(markdown_options, &curated_dictionary)?;
 
             for token in doc.tokens() {
-                let json = harper_json::to_string(&token)?;
+                let json = harper_json::to_string(&token);
                 println!("{json}");
             }
 
@@ -479,9 +465,9 @@ fn main() -> harper_error::Result<()> {
                     },
                 );
 
-                let json = brief.then(String::new).unwrap_or_else(|| {
-                    format!("\n{}", harper_json::to_string_pretty(&meta).unwrap())
-                });
+                let json = brief
+                    .then(String::new)
+                    .unwrap_or_else(|| format!("\n{}", harper_json::to_string_pretty(&meta)));
                 println!("{}: {} {}{}", word, flags, emojis, json);
             }
             Ok(())
@@ -576,7 +562,7 @@ fn main() -> harper_error::Result<()> {
             let linter = LintGroup::new_curated(curated_dictionary, Dialect::American);
 
             let default_config: HashMap<String, bool> =
-                harper_json::from_str(&harper_json::to_string(&linter.config).unwrap()).unwrap();
+                harper_json::from_str(&harper_json::to_string(&linter.config)).unwrap();
 
             // Use `BTreeMap` so output is sorted by keys.
             let mut configs = BTreeMap::new();
@@ -590,7 +576,7 @@ fn main() -> harper_error::Result<()> {
                 );
             }
 
-            println!("{}", harper_json::to_string_pretty(&configs).unwrap());
+            println!("{}", harper_json::to_string_pretty(&configs));
 
             Ok(())
         }
@@ -598,7 +584,7 @@ fn main() -> harper_error::Result<()> {
             let input = input.unwrap_or_read_from_stdin();
             let (doc, _source) = input.load(MarkdownOptions::default(), &curated_dictionary)?;
 
-            let mut words = HashMap::new();
+            let mut words = HashMap::default();
 
             for word in doc.iter_words() {
                 let chars = doc.get_span_content(&word.span);
@@ -634,7 +620,7 @@ fn main() -> harper_error::Result<()> {
             candidate_selection_chance,
         } => {
             let tagger = BrillTagger::train(&dataset, epochs, candidate_selection_chance);
-            fs::write(output, harper_json::to_string_pretty(&tagger)?)?;
+            fs::write(output, harper_json::to_string_pretty(&tagger))?;
 
             Ok(())
         }
@@ -646,7 +632,7 @@ fn main() -> harper_error::Result<()> {
             candidate_selection_chance,
         } => {
             let chunker = BrillChunker::train(&datasets, epochs, candidate_selection_chance);
-            fs::write(output, harper_json::to_string_pretty(&chunker)?)?;
+            fs::write(output, harper_json::to_string_pretty(&chunker))?;
             Ok(())
         }
         #[cfg(feature = "training")]
@@ -854,8 +840,8 @@ fn main() -> harper_error::Result<()> {
                 .collect();
 
             // let mut duplicate_flag_total = 0;
-            let mut duplicate_flags = std::collections::HashMap::new();
-            let mut unknown_flags = std::collections::HashMap::new();
+            let mut duplicate_flags = HashMap::default();
+            let mut unknown_flags = HashMap::default();
             let mut unused_flag_total = 0;
 
             let dict_path = dir.join("dictionary.dict");
@@ -879,7 +865,7 @@ fn main() -> harper_error::Result<()> {
                         None => (rest, ""),
                     };
 
-                    let mut seen_flags = hashbrown::HashSet::new();
+                    let mut seen_flags = HashSet::default();
 
                     for flag in annotation.chars() {
                         if !seen_flags.insert(flag) {
@@ -945,7 +931,7 @@ fn main() -> harper_error::Result<()> {
             Ok(())
         }
         Args::Compounds => {
-            let mut compound_map: HashMap<String, Vec<String>> = HashMap::new();
+            let mut compound_map: HashMap<String, Vec<String>> = HashMap::default();
 
             // First pass: process open and hyphenated compounds
             for word in curated_dictionary.words_iter() {
@@ -1002,7 +988,7 @@ fn main() -> harper_error::Result<()> {
                 | OrthFlags::ALLCAPS
                 | OrthFlags::LOWER_CAMEL
                 | OrthFlags::UPPER_CAMEL;
-            let mut processed_words = HashMap::new();
+            let mut processed_words = HashMap::default();
             let mut longest_word = 0;
             for word in curated_dictionary.words_iter() {
                 if let Some(metadata) = curated_dictionary.get_word_metadata(word) {
@@ -1107,15 +1093,6 @@ fn main() -> harper_error::Result<()> {
                 eprintln!("No correct capitalization found for '{word}'");
                 process::exit(1);
             }
-            Ok(())
-        }
-        Args::Completion { shell } => {
-            generate(
-                shell,
-                &mut Cli::command(),
-                env!("CARGO_BIN_NAME"),
-                &mut io::stdout(),
-            );
             Ok(())
         }
     }

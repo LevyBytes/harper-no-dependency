@@ -2,14 +2,13 @@ use std::cmp::Ordering;
 use std::fmt::{self, Display};
 use std::hash::{Hash, Hasher};
 
-use is_macro::Is;
-use itertools::Itertools;
-use serde::{Deserialize, Serialize};
+use harper_collections::IterExt;
+use harper_derive::Is;
+use harper_json::{Deserialize, Serialize};
 
 /// A floating-point number with a total order: NaN equals itself and sorts above every other
 /// number, and `-0.0` equals `0.0`.
 #[derive(Serialize, Deserialize, Clone, Copy, Default)]
-#[serde(transparent)]
 pub struct OrderedFloat(pub f64);
 
 impl OrderedFloat {
@@ -175,7 +174,7 @@ mod tests {
     use std::cmp::Ordering;
     use std::hash::{Hash, Hasher};
 
-    use itertools::Itertools;
+    use harper_collections::IterExt;
 
     use crate::OrdinalSuffix;
 
@@ -268,7 +267,7 @@ mod tests {
         };
         let json = r#"{"value":12.5,"suffix":null,"radix":10,"precision":1}"#;
 
-        assert_eq!(harper_json::to_string(&number).unwrap(), json);
+        assert_eq!(harper_json::to_string(&number), json);
         assert_eq!(harper_json::from_str::<Number>(json).unwrap(), number);
         assert_eq!(
             harper_json::from_str::<OrderedFloat>("3").unwrap(),

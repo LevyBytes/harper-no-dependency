@@ -2,8 +2,8 @@
 use crate::tagger::error_counter::ErrorCounter;
 use crate::{UPOS, patch_criteria::PatchCriteria};
 #[cfg(feature = "training")]
-use hashbrown::HashSet;
-use serde::{Deserialize, Serialize};
+use harper_collections::HashSet;
+use harper_json::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Patch {
@@ -50,9 +50,7 @@ impl Patch {
 
     /// Candidates to be tested against a dataset during training.
     fn gen_simple_candidates() -> Vec<PatchCriteria> {
-        use strum::IntoEnumIterator;
-
-        let mut criteria = HashSet::new();
+        let mut criteria = HashSet::default();
         for upos in UPOS::iter() {
             for i in -4..=4 {
                 criteria.insert(PatchCriteria::WordIsTaggedWith {

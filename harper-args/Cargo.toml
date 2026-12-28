@@ -1,0 +1,10 @@
+[package]
+name = "harper-args"
+version = "3.4.0"
+edition = "2024"
+description = "Reads the command line of the programs of Harper, with no dependencies from outside."
+license = "Apache-2.0"
+repository = "https://github.com/LevyBytes/harper-no-dependency"
+
+[dependencies]
+harper-derive = { path = "../harper-derive", version = "3.4.0" }

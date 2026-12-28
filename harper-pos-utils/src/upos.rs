@@ -1,12 +1,12 @@
+use std::borrow::Cow;
 use std::fmt::Display;
 
-use is_macro::Is;
-use serde::{Deserialize, Serialize};
-use strum_macros::{AsRefStr, EnumIter, EnumString};
+use harper_derive::{AsName, FromName, Is, Variants};
+use harper_json::{Deserialize, Key, Serialize};
 
 /// Represents the universal parts of speech as outlined by [universaldependencies.org](https://universaldependencies.org/u/pos/index.html).
 #[derive(
-    EnumString,
+    FromName,
     Debug,
     Default,
     Hash,
@@ -14,8 +14,8 @@ use strum_macros::{AsRefStr, EnumIter, EnumString};
     PartialEq,
     Clone,
     Copy,
-    EnumIter,
-    AsRefStr,
+    Variants,
+    AsName,
     Serialize,
     Deserialize,
     PartialOrd,
@@ -61,6 +61,17 @@ pub enum UPOS {
 impl UPOS {
     pub fn is_nominal(&self) -> bool {
         matches!(self, Self::NOUN | Self::PROPN | Self::PRON)
+    }
+}
+
+/// The tags are the keys of a chunker's dictionary.
+impl Key for UPOS {
+    fn to_key(&self) -> Cow<'_, str> {
+        self.as_ref().into()
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        key.parse().ok()
     }
 }
 

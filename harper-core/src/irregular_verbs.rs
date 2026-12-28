@@ -1,9 +1,8 @@
-use serde::Deserialize;
 use std::sync::{Arc, LazyLock};
 
 type Verb = (String, String, String);
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct IrregularVerbs {
     verbs: Vec<Verb>,
 }

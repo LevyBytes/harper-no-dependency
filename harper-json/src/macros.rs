@@ -21,7 +21,7 @@ macro_rules! json {
         $crate::Value::Object($crate::json_internal!(@object [] $($tt)+))
     };
     ($other:expr) => {
-        $crate::to_value(&$other).expect("value converts to JSON")
+        $crate::to_value(&$other)
     };
 }
 

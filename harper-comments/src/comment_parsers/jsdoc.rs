@@ -1,7 +1,7 @@
+use harper_collections::IterExt;
 use harper_core::Lrc;
 use harper_core::parsers::{Markdown, MarkdownOptions, Parser};
 use harper_core::{Punctuation, Span, Token, TokenKind};
-use itertools::Itertools;
 
 use super::without_initiators;
 
@@ -163,7 +163,8 @@ fn parse_inline_tag(tokens: &[Token]) -> Option<usize> {
         cursor += 1;
     }
 
-    Some(cursor + 1)
+    // The closing bracket can be missing.
+    Some((cursor + 1).min(tokens.len()))
 }
 
 #[cfg(test)]
@@ -178,6 +179,23 @@ mod tests {
         let parser =
             CommentParser::new_from_language_id("javascript", MarkdownOptions::default()).unwrap();
         Document::new_curated(source, &parser);
+    }
+
+    #[test]
+    fn handles_a_tag_without_an_end() {
+        for language in ["javascript", "typescript", "java", "solidity"] {
+            for source in [
+                "/** See {@link Foo",
+                "// See {@link Foo\n",
+                "/* {@a b\n * {@c d */",
+            ] {
+                let parser =
+                    CommentParser::new_from_language_id(language, MarkdownOptions::default())
+                        .unwrap();
+                let document = Document::new_curated(source, &parser);
+                assert!(document.tokens().any(|t| t.kind.is_unlintable()));
+            }
+        }
     }
 
     #[test]

@@ -2,8 +2,6 @@ use std::fmt;
 
 use super::matcher;
 
-use harper_json::Error as SerdeJsonError;
-
 #[derive(Debug, Clone)]
 pub enum Error {
     MalformedItemCount,
@@ -68,8 +66,8 @@ impl From<matcher::Error> for Error {
     }
 }
 
-impl From<SerdeJsonError> for Error {
-    fn from(e: SerdeJsonError) -> Self {
+impl From<harper_json::Error> for Error {
+    fn from(e: harper_json::Error) -> Self {
         Error::MalformedJSON {
             message: e.to_string(),
             line: e.line(),

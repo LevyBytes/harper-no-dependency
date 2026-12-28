@@ -1,4 +1,4 @@
-use hashbrown::HashMap;
+use harper_collections::HashMap;
 
 #[derive(Debug, Default)]
 pub struct WordCounter {
@@ -13,10 +13,12 @@ impl WordCounter {
 
     /// Increment the count for a particular word.
     pub fn inc(&mut self, word: &str) {
-        self.word_counts
-            .entry_ref(word)
-            .and_modify(|counter| *counter += 1)
-            .or_insert(1);
+        match self.word_counts.get_mut(word) {
+            Some(counter) => *counter += 1,
+            None => {
+                self.word_counts.insert(word.to_owned(), 1);
+            }
+        }
     }
 
     /// Get an iterator over the most frequent words associated with errors.
