@@ -44,11 +44,12 @@ pub(super) fn lint_phrases(
             .unwrap_or(0);
         let tokens = &sentence[start..];
         let mut covered_until = 0;
+        let mut reader = PhraseReader::new(tokens);
         for (index, token) in tokens.iter().enumerate() {
             if index < covered_until || token.kind.is_whitespace() {
                 continue;
             }
-            let Some(phrase) = phrase(tokens, index) else {
+            let Some(phrase) = reader.phrase(tokens, index) else {
                 continue;
             };
             if phrase.determined
@@ -185,13 +186,80 @@ fn is_head(
         ])
 }
 
-/// The most tokens of a nominal phrase, spaces included.
+/// The most tokens, spaces included, of a nominal phrase that is read at no cost to the
+/// allowance of a `PhraseReader`.
 const MAX_PHRASE_TOKENS: usize = 40;
+
+/// How many times its own length a run of tokens may spend on the part of its phrases that is
+/// past `MAX_PHRASE_TOKENS`.
+const LONG_PHRASE_SHARE: usize = 8;
+
+/// Reads the nominal phrases of one run of tokens in time that grows with its length.
+///
+/// A phrase of any length is read in full while the allowance lasts. Without an allowance, a
+/// long run of nouns would be read again from each of its words. Once it is used up, a phrase of
+/// more than `MAX_PHRASE_TOKENS` counts as no phrase.
+pub(super) struct PhraseReader {
+    allowance: usize,
+}
+
+impl PhraseReader {
+    pub(super) fn new(tokens: &[Token]) -> Self {
+        Self {
+            allowance: tokens.len() * LONG_PHRASE_SHARE,
+        }
+    }
+
+    /// Reads the phrase that starts at `start`, as `phrase` does.
+    pub(super) fn phrase<'a>(
+        &mut self,
+        tokens: &'a [Token],
+        start: usize,
+    ) -> Option<ArticlePhrase<'a>> {
+        let mut reached = start;
+        let found = scan_phrase(
+            tokens,
+            start,
+            MAX_PHRASE_TOKENS + self.allowance,
+            &mut reached,
+        );
+        let past_the_limit = (reached - start).saturating_sub(MAX_PHRASE_TOKENS);
+        self.allowance = self.allowance.saturating_sub(past_the_limit);
+        found
+    }
+}
+
+/// What a read of at most `MAX_PHRASE_TOKENS` found.
+pub(super) enum Reading<'a> {
+    Phrase(ArticlePhrase<'a>),
+    NoPhrase,
+    /// The tokens go on as a phrase past the limit, so its head is not known.
+    PastTheLimit,
+}
+
+/// Reads the phrase that starts at `start` without a `PhraseReader`, which keeps a caller that
+/// reads the same tokens many times in linear time.
+pub(super) fn read_phrase<'a>(tokens: &'a [Token], start: usize) -> Reading<'a> {
+    let mut reached = start;
+    match scan_phrase(tokens, start, MAX_PHRASE_TOKENS, &mut reached) {
+        Some(phrase) => Reading::Phrase(phrase),
+        None if reached.saturating_sub(start) > MAX_PHRASE_TOKENS => Reading::PastTheLimit,
+        None => Reading::NoPhrase,
+    }
+}
 
 /// Reads a complete nominal phrase, preserving determiner and possessive scope
 /// across coordinated modifiers, adverbs, and participles. Coordination is only
 /// joined before a nominal head, never across a new clause or a noun list.
-pub(super) fn phrase<'a>(tokens: &'a [Token], start: usize) -> Option<ArticlePhrase<'a>> {
+///
+/// A phrase of more than `limit` tokens after its first one counts as no phrase. `reached` is
+/// set to the last token that was read, also when no phrase is found.
+fn scan_phrase<'a>(
+    tokens: &'a [Token],
+    start: usize,
+    limit: usize,
+    reached: &mut usize,
+) -> Option<ArticlePhrase<'a>> {
     let mut cursor = start;
     let determined =
         tokens.get(cursor)?.kind.is_determiner() || tokens[cursor].kind.is_possessive_nominal();
@@ -206,8 +274,8 @@ pub(super) fn phrase<'a>(tokens: &'a [Token], start: usize) -> Option<ArticlePhr
     }
     let first = tokens.get(cursor)?;
     loop {
-        // Without a limit, a long run of nouns is read again from each of its words.
-        if cursor - start > MAX_PHRASE_TOKENS {
+        *reached = cursor;
+        if cursor - start > limit {
             return None;
         }
         let token = tokens.get(cursor)?;

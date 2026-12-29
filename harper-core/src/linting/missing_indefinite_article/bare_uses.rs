@@ -1,4 +1,4 @@
-use super::phrase::{ArticlePhrase, previous};
+use super::phrase::{ArticlePhrase, Reading, previous, read_phrase};
 use crate::{CharStringExt, Token};
 use harper_brill::UPOS;
 
@@ -356,16 +356,20 @@ fn is_access_modifier(tokens: &[Token], phrase: &ArticlePhrase<'_>, source: &[ch
     {
         return false;
     }
-    super::phrase::phrase(tokens, phrase.end + 4).is_some_and(|tail| {
-        tail.first.span != tail.head.span
-            && tail.head.get_ch(source).eq_any_ignore_ascii_case_str(&[
-                "access",
-                "privileges",
-                "permissions",
-                "rights",
-                "credentials",
-            ])
-    })
+    let tail = match read_phrase(tokens, phrase.end + 4) {
+        Reading::Phrase(tail) => tail,
+        // The head of a tail this long is not known, so no article is asked for.
+        Reading::PastTheLimit => return true,
+        Reading::NoPhrase => return false,
+    };
+    tail.first.span != tail.head.span
+        && tail.head.get_ch(source).eq_any_ignore_ascii_case_str(&[
+            "access",
+            "privileges",
+            "permissions",
+            "rights",
+            "credentials",
+        ])
 }
 
 /// Postposed section or cycle identifiers act as determiners, including Roman
@@ -418,12 +422,16 @@ fn has_shared_nominal_head(tokens: &[Token], phrase: &ArticlePhrase<'_>) -> bool
     if !conjunction.kind.is_upos(UPOS::CCONJ) {
         return false;
     }
-    super::phrase::phrase(tokens, phrase.end + 4).is_some_and(|tail| {
-        !tail.determined
-            && tail.first.span != tail.head.span
-            && tail.first.kind.is_upos(UPOS::NOUN)
-            && tail.head.kind.is_plural_noun()
-    })
+    let tail = match read_phrase(tokens, phrase.end + 4) {
+        Reading::Phrase(tail) => tail,
+        // The head of a tail this long is not known, so no article is asked for.
+        Reading::PastTheLimit => return true,
+        Reading::NoPhrase => return false,
+    };
+    !tail.determined
+        && tail.first.span != tail.head.span
+        && tail.first.kind.is_upos(UPOS::NOUN)
+        && tail.head.kind.is_plural_noun()
 }
 
 /// Skips Markdown headings, table cells, and verbless label fragments, not

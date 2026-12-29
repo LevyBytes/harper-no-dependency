@@ -1,6 +1,6 @@
 use crate::char_ext::CharExt;
 use crate::linting::{Lint, LintKind, Linter, Suggestion};
-use crate::{Document, Token};
+use crate::{Document, Token, TokenKind};
 
 /// The name of a character that has no visible form, if it is one.
 fn invisible_name(c: char) -> Option<&'static str> {
@@ -75,15 +75,47 @@ fn has_a_use(c: char, at: usize, source: &[char]) -> bool {
     }
 }
 
-/// The tokens that hold one character each which no lexer knows. Code is a longer token.
+/// The tokens that hold one character each which no lexer knows.
+///
+/// Code is a longer token, with one exception: the Markdown parser gives the text inside an HTML
+/// element for code, such as `<kbd>`, a token of its own, which can be one character long. The
+/// tags are tokens too, so they are counted here as that parser counts them.
 fn lone_characters<'a>(document: &'a Document) -> impl Iterator<Item = (&'a Token, char)> + 'a {
     let source = document.get_source();
+    let mut code_depth = 0usize;
 
     document
         .get_tokens()
         .iter()
-        .filter(|token| token.kind.is_unlintable() && token.span.len() == 1)
+        .filter(move |token| {
+            match token.kind {
+                TokenKind::ParagraphBreak => code_depth = 0,
+                TokenKind::Unlintable if token.span.len() > 1 => {
+                    let tag: String = token.span.get_content(source).iter().collect();
+                    if is_code_tag(&tag, "<") {
+                        code_depth += 1;
+                    } else if is_code_tag(&tag, "</") {
+                        code_depth = code_depth.saturating_sub(1);
+                    }
+                }
+                _ => {}
+            }
+            code_depth == 0 && token.kind.is_unlintable() && token.span.len() == 1
+        })
         .map(|token| (token, source[token.span.start]))
+}
+
+/// Whether the text is an HTML tag that opens, with "<", or closes, with "</", an element for
+/// code.
+fn is_code_tag(text: &str, opening: &str) -> bool {
+    ["code", "kbd", "samp"].iter().any(|name| {
+        text.strip_prefix(opening)
+            .and_then(|rest| rest.get(..name.len()).zip(rest.get(name.len()..)))
+            .is_some_and(|(start, rest)| {
+                start.eq_ignore_ascii_case(name)
+                    && rest.starts_with(|c: char| c == '>' || c.is_ascii_whitespace())
+            })
+    })
 }
 
 /// Flags characters that have no visible form, such as a zero width space inside a word.
@@ -203,9 +235,30 @@ mod tests {
         use crate::Document;
         use crate::linting::Linter;
 
-        let document =
-            Document::new_markdown_default_curated("Text and `code\u{200B}with\u{00A0}marks`.");
-        assert!(MarkInvisibleCharacters.lint(&document).is_empty());
-        assert!(MarkOddSpaces.lint(&document).is_empty());
+        for text in [
+            "Text and `code\u{200B}with\u{00A0}marks`.",
+            "Press <kbd>\u{00A0}</kbd> and then <code>\u{200B}</code> to go on.",
+            "Press <KBD class=\"key\">\u{200B}</KBD> to go on.",
+            "It prints <samp><b>\u{200B}</b></samp> at the end.",
+        ] {
+            let document = Document::new_markdown_default_curated(text);
+            assert!(MarkInvisibleCharacters.lint(&document).is_empty(), "{text}");
+            assert!(MarkOddSpaces.lint(&document).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn reads_the_text_after_html_code() {
+        use crate::Document;
+        use crate::linting::Linter;
+
+        for text in [
+            "Press <kbd>q</kbd> to go\u{200B} on, or\u{00A0}wait.",
+            "Press <kbd>q to go on.\n\nThen wait\u{200B} here, or\u{00A0}leave.",
+        ] {
+            let document = Document::new_markdown_default_curated(text);
+            assert_eq!(MarkInvisibleCharacters.lint(&document).len(), 1, "{text}");
+            assert_eq!(MarkOddSpaces.lint(&document).len(), 1, "{text}");
+        }
     }
 }

@@ -2,9 +2,10 @@ use harper_collections::HashMap;
 
 use crate::char_ext::CharExt;
 use crate::expr::Expr;
+use crate::indefinite_article::{InitialSound, starts_with_vowel};
 use crate::linting::expr_linter::Chunk;
 use crate::linting::{ExprLinter, Lint, LintKind, Suggestion};
-use crate::{Span, Token, TokenStringExt};
+use crate::{Dialect, Span, Token, TokenStringExt};
 
 /// A phrase to flag, and what may take its place.
 pub(super) type Entry = (&'static str, &'static [&'static str]);
@@ -162,6 +163,31 @@ impl PhraseFlagger {
     }
 }
 
+/// "a" or "an", when it comes right before the phrase.
+fn article_before<'a>(before: &'a [Token], source: &[char]) -> Option<&'a Token> {
+    match before {
+        [.., article, space] if space.kind.is_whitespace() => matches!(
+            article.span.get_content(source),
+            ['a' | 'A'] | ['a' | 'A', 'n' | 'N']
+        )
+        .then_some(article),
+        _ => None,
+    }
+}
+
+/// The article that goes before the word, where its first sound decides that.
+fn article_for(word: &[char]) -> Option<&'static str> {
+    match starts_with_vowel(word, Dialect::American)? {
+        InitialSound::Vowel => Some("an"),
+        InitialSound::Consonant => Some("a"),
+        InitialSound::Either => None,
+    }
+}
+
+fn first_word(phrase: &str) -> Vec<char> {
+    phrase.chars().take_while(|c| c.is_alphanumeric()).collect()
+}
+
 impl ExprLinter for PhraseFlagger {
     type Unit = Chunk;
 
@@ -188,22 +214,69 @@ impl ExprLinter for PhraseFlagger {
             .message
             .replace("{}", &found.iter().collect::<String>());
 
-        let mut suggestions: Vec<Suggestion> = self.replacements[index]
-            .iter()
-            .map(|with| Suggestion::replace_with_match_case(with.chars().collect(), found))
-            .collect();
+        // "a" or "an" before the phrase has to fit what takes the place of the phrase, so that
+        // "a deep dive" becomes "an analysis". Where it would not fit, it is replaced as well.
+        let article = context.and_then(|(before, _)| article_before(before, source));
+        let unfit_article = |next: &[char]| {
+            let article = article?.span.get_content(source);
+            article_for(next)
+                .filter(|fit| !fit.chars().eq(article.iter().map(char::to_ascii_lowercase)))
+        };
+        let with_article = Span::new(article.map_or(span.start, |a| a.span.start), span.end);
 
-        // Inside a clause, the phrase can go together with the space after it. At the start of one,
-        // the next word would need the capital letter, so that is left to the writer.
+        let replacements = self.replacements[index];
+        let mut suggestions: Vec<Suggestion> = if replacements
+            .iter()
+            .any(|with| unfit_article(&first_word(with)).is_some())
+        {
+            let found = with_article.get_content(source);
+            let suggestions = replacements
+                .iter()
+                .map(|with| {
+                    let article: String = unfit_article(&first_word(with)).map_or_else(
+                        || found.iter().take_while(|c| c.is_alphabetic()).collect(),
+                        str::to_owned,
+                    );
+                    Suggestion::replace_phrase_with_match_case(
+                        format!("{article} {with}").chars().collect(),
+                        found,
+                    )
+                })
+                .collect();
+            span = with_article;
+            suggestions
+        } else {
+            replacements
+                .iter()
+                .map(|with| {
+                    Suggestion::replace_phrase_with_match_case(with.chars().collect(), found)
+                })
+                .collect()
+        };
+
+        // Inside a clause, the phrase can go together with the space after it. Where it starts a
+        // sentence, the next word would need its capital letter, so that is left to the writer.
         if suggestions.is_empty()
             && self.removable
             && let Some((before, [space, next, ..])) = context
             && before.last().is_some_and(|t| t.kind.is_whitespace())
+            && (before.iter().any(|t| t.kind.is_word())
+                || found.first().is_some_and(|c| c.is_lowercase()))
             && space.kind.is_whitespace()
             && next.kind.is_word()
         {
             span.end = space.span.end;
-            suggestions.push(Suggestion::Remove);
+            suggestions.push(match unfit_article(next.span.get_content(source)) {
+                // "an extremely big house" becomes "a big house".
+                Some(fit) => {
+                    span.start = with_article.start;
+                    Suggestion::replace_with_match_case(
+                        format!("{fit} ").chars().collect(),
+                        span.get_content(source),
+                    )
+                }
+                None => Suggestion::Remove,
+            });
         }
 
         Some(Lint {

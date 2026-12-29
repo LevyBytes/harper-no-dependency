@@ -1,6 +1,6 @@
 //! Makes a text a little worse on purpose, the reverse of what Harper does, for
-//! `harper-cli lint --unhaper`: a typo here, a slip there, and now and then a letter of another
-//! script that looks the same. The edits are the small ones that people make. They change the
+//! `harper-cli lint --unhaper`: a typo here, a slip there, a filler word, and now and then a
+//! letter of another script that looks the same. The edits are the small ones that people make. They change the
 //! tokens of a text where no rewording does, which also breaks up a statistical mark in the
 //! choice of words.
 //!
@@ -28,6 +28,8 @@ pub enum Kind {
     Typo,
     /// A word for one that sounds the same, a lost apostrophe, a doubled word or a lost comma.
     Slip,
+    /// A word or phrase that adds nothing, as "Well," before a sentence or "actually" after "is".
+    Filler,
     /// A letter of another script that looks the same.
     Lookalike,
 }
@@ -45,6 +47,19 @@ const SLIP_ODDS: usize = 2;
 /// One in this many of the other edits is a letter of another script. It is by far the rarest
 /// edit, as it is the one that people do not make.
 const LOOKALIKE_ODDS: usize = 25;
+
+/// One edit in this many waits for the next place that allows a filler, for at most
+/// `FILLER_PATIENCE` words. Without that, few edits would fall due at such a place.
+const FILLER_SHARE: usize = 4;
+const FILLER_PATIENCE: usize = 12;
+
+/// An edit that does not wait for a filler still becomes one this often at a place that allows
+/// it, and this often at the end of a sentence.
+const FILLER_ODDS: usize = 2;
+const CLOSING_FILLER_ODDS: usize = 4;
+
+/// The fewest words of a sentence that gets a filler at its end.
+const WORDS_FOR_A_CLOSING_FILLER: usize = 6;
 
 /// One comma in this many that are due for an edit is dropped.
 const COMMA_ODDS: usize = 4;
@@ -128,6 +143,74 @@ const MIXUPS: &[(&str, &str)] = &[
     ("who's", "whose"),
     ("too", "to"),
     ("that's", "thats"),
+];
+
+/// Fillers that open a sentence, as in "Well, the plan works."
+const OPENING_FILLERS: &[&str] = &[
+    "Well",
+    "Honestly",
+    "Actually",
+    "Basically",
+    "So",
+    "I mean",
+    "Look",
+    "To be fair",
+    "In fact",
+];
+
+/// Fillers after a form of "be", as in "The plan is actually good."
+const INNER_FILLERS: &[&str] = &[
+    "actually",
+    "really",
+    "basically",
+    "just",
+    "simply",
+    "kind of",
+    "sort of",
+    "pretty much",
+];
+
+/// Fillers that close a sentence, as in "The plan works, you know."
+const CLOSING_FILLERS: &[&str] = &["really", "you know", "I think", "honestly", "to be honest"];
+
+/// Words that start a sentence and can follow an opening filler. All but "I" lose their capital.
+const OPENERS: &[&str] = &[
+    "The", "This", "That", "These", "Those", "It", "We", "You", "They", "He", "She", "There", "A",
+    "An", "In", "On", "At", "For", "When", "If", "As", "To", "Some", "Many", "Most", "Each",
+    "Every", "All", "Our", "My", "Your", "Their", "His", "Her", "Its", "One", "Then", "Here", "I",
+];
+
+const BE_FORMS: &[&str] = &["is", "are", "was", "were"];
+
+/// After these, a form of "be" belongs to a question or a comparison, where no filler fits.
+const NO_FILLER_AFTER: &[&str] = &[
+    "what", "how", "where", "why", "who", "when", "which", "whose", "whom", "as", "than", "so",
+    "nor", "neither",
+];
+
+/// Before these, a form of "be" has its subject after it, or has a filler already.
+const NO_FILLER_BEFORE: &[&str] = &[
+    "it",
+    "he",
+    "she",
+    "they",
+    "we",
+    "you",
+    "i",
+    "this",
+    "that",
+    "there",
+    "these",
+    "those",
+    "not",
+    "actually",
+    "really",
+    "basically",
+    "just",
+    "simply",
+    "kind",
+    "sort",
+    "pretty",
 ];
 
 /// Short words that people type twice.
@@ -365,11 +448,44 @@ pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Ve
 
     let gap = (100 / options.percent.clamp(MIN_PERCENT, MAX_PERCENT)).max(2);
     let mut random = Random::new(options.seed, source);
-    let wait_for = |random: &mut Random| gap / 2 + 1 + random.below(gap);
-    let mut wait = 1 + random.below(gap);
+    // How many words to the next edit, and whether it waits for a place that allows a filler.
+    let wait_for = |random: &mut Random| {
+        (
+            gap / 2 + 1 + random.below(gap),
+            random.below(FILLER_SHARE) == 0,
+        )
+    };
+    let (mut wait, mut waits_for_filler) = (1 + random.below(gap), false);
+    let mut overdue = 0;
     let mut found = Vec::new();
 
+    let lowered = |token: &Token| -> String {
+        token
+            .span
+            .get_content(source)
+            .iter()
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    let mut at_start = true;
+    let mut sentence_words = 0;
+
     for (i, token) in tokens.iter().enumerate() {
+        // Where the sentence stands at this token, before the token counts.
+        let starts_sentence = at_start;
+        let words_before = sentence_words;
+        if matches!(
+            token.kind,
+            TokenKind::ParagraphBreak | TokenKind::HeadingStart
+        ) || token.kind.is_sentence_terminator()
+        {
+            at_start = true;
+            sentence_words = 0;
+        } else if !token.kind.is_whitespace() {
+            at_start = false;
+            sentence_words += usize::from(token.kind.is_word());
+        }
+
         while taken
             .get(next_taken)
             .is_some_and(|span| span.end <= token.span.start)
@@ -380,33 +496,67 @@ pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Ve
             .get(next_taken)
             .is_some_and(|span| span.start < token.span.end)
         {
-            wait = wait_for(&mut random);
+            (wait, waits_for_filler) = wait_for(&mut random);
             continue;
         }
 
         let is_comma = token.kind.is_comma();
-        if !(token.kind.is_word() || is_comma) {
+        let is_period = token.span.len() == 1 && source[token.span.start] == '.';
+        if !(token.kind.is_word() || is_comma || is_period) {
             continue;
         }
-        if token.kind.is_word() && wait > 0 {
-            wait -= 1;
+        if wait > 0 {
+            wait -= usize::from(token.kind.is_word());
+            overdue = 0;
+        } else {
+            overdue += usize::from(token.kind.is_word());
         }
         if wait > 0 || kept[i] {
             continue;
         }
+        let wants_filler = waits_for_filler && overdue <= FILLER_PATIENCE;
 
         if is_comma {
             // A comma before a word, as in "first, we", and not one in a number or a list of code.
             let before_word = tokens.get(i + 1).is_some_and(|t| t.kind.is_whitespace())
                 && tokens.get(i + 2).is_some_and(|t| t.kind.is_word());
             let after_word = i > 0 && tokens[i - 1].kind.is_word();
-            if before_word && after_word && random.below(COMMA_ODDS) == 0 {
+            if !wants_filler && before_word && after_word && random.below(COMMA_ODDS) == 0 {
                 found.push(Edit {
                     span: token.span,
                     replacement: Vec::new(),
                     kind: Kind::Slip,
                 });
-                wait = wait_for(&mut random);
+                (wait, waits_for_filler) = wait_for(&mut random);
+            }
+            continue;
+        }
+
+        if is_period {
+            // The period of a sentence of some length: a known word before it, and after it
+            // the end of the text, of the paragraph, or a capital letter.
+            let after_word = i > 0 && matches!(tokens[i - 1].kind, TokenKind::Word(Some(_)));
+            let ends_sentence = match (tokens.get(i + 1), tokens.get(i + 2)) {
+                (None, _) => true,
+                (Some(next), _) if matches!(next.kind, TokenKind::ParagraphBreak) => true,
+                (Some(next), after) if next.kind.is_whitespace() => after.is_none_or(|after| {
+                    matches!(after.kind, TokenKind::ParagraphBreak)
+                        || source[after.span.start].is_uppercase()
+                }),
+                _ => false,
+            };
+            if after_word
+                && ends_sentence
+                && words_before >= WORDS_FOR_A_CLOSING_FILLER
+                && (wants_filler || random.below(CLOSING_FILLER_ODDS) == 0)
+            {
+                let filler = CLOSING_FILLERS[random.below(CLOSING_FILLERS.len())];
+                found.push(Edit {
+                    span: token.span,
+                    replacement: format!(", {filler}.").chars().collect(),
+                    kind: Kind::Filler,
+                });
+                (wait, waits_for_filler) = wait_for(&mut random);
             }
             continue;
         }
@@ -425,8 +575,53 @@ pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Ve
                 }
             })
             .collect();
+        if !is_known || !stands_alone(tokens, source, i) {
+            continue;
+        }
+
+        // A filler before the first word of a sentence, or after a form of "be" that has its
+        // subject before it and what is said of the subject after it.
+        let next_word = tokens
+            .get(i + 2)
+            .filter(|next| tokens[i + 1].kind.is_whitespace() && next.kind.is_word())
+            .map(lowered);
+        let previous_word = (i >= 2 && tokens[i - 1].kind.is_whitespace())
+            .then(|| &tokens[i - 2])
+            .filter(|previous| previous.kind.is_word())
+            .map(lowered);
+        let filler = if starts_sentence && OPENERS.contains(&word.as_str()) && next_word.is_some() {
+            let opening = OPENING_FILLERS[random.below(OPENING_FILLERS.len())];
+            let first = if word == "I" {
+                word.clone()
+            } else {
+                word.to_lowercase()
+            };
+            Some(format!("{opening}, {first}"))
+        } else if BE_FORMS.contains(&word.as_str())
+            && previous_word.is_some_and(|previous| !NO_FILLER_AFTER.contains(&previous.as_str()))
+            && next_word.is_some_and(|next| !NO_FILLER_BEFORE.contains(&next.as_str()))
+        {
+            Some(format!(
+                "{word} {}",
+                INNER_FILLERS[random.below(INNER_FILLERS.len())]
+            ))
+        } else {
+            None
+        };
+        if let Some(filler) = filler
+            && (wants_filler || random.below(FILLER_ODDS) == 0)
+        {
+            found.push(Edit {
+                span: token.span,
+                replacement: filler.chars().collect(),
+                kind: Kind::Filler,
+            });
+            (wait, waits_for_filler) = wait_for(&mut random);
+            continue;
+        }
+
         let is_plain = word.chars().all(|c| c.is_ascii_lowercase() || c == '\'');
-        if !is_known || !is_plain || !stands_alone(tokens, source, i) {
+        if !is_plain || wants_filler {
             continue;
         }
 
@@ -446,7 +641,7 @@ pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Ve
                 replacement: edit.chars().collect(),
                 kind,
             });
-            wait = wait_for(&mut random);
+            (wait, waits_for_filler) = wait_for(&mut random);
         }
     }
 
@@ -578,6 +773,63 @@ mod tests {
             assert!(changed.contains("Their-People"), "{changed}");
             assert!(changed.contains("file.their"), "{changed}");
         }
+    }
+
+    #[test]
+    fn fillers_open_a_sentence_follow_be_or_close_a_sentence() {
+        let text = "The team wanted a simple report before the meeting on that day. It was ready in time for all of them. This plan is good for the whole group of people here. We know what is needed for the next release of it. ".repeat(6);
+        let document = Document::new_markdown_default_curated(&text);
+        let source = document.get_source();
+        let fillers: Vec<Edit> = (0..30)
+            .flat_map(|seed| edits_of(&text, 25, seed))
+            .filter(|edit| edit.kind == Kind::Filler)
+            .collect();
+        let mut places = [0; 3];
+
+        for filler in &fillers {
+            let old = filler.span.get_content_string(source);
+            let new: String = filler.replacement.iter().collect();
+
+            if old == "." {
+                assert!(new.starts_with(", ") && new.ends_with('.'), "{new}");
+                places[2] += 1;
+            } else if ["is", "was"].contains(&old.as_str()) {
+                assert!(new.starts_with(&format!("{old} ")), "{new}");
+                // "what is needed" asks for no filler.
+                let before: String = source[filler.span.start - 5..filler.span.start]
+                    .iter()
+                    .collect();
+                assert_ne!(before, "what ");
+                places[1] += 1;
+            } else {
+                assert!(new.ends_with(&format!(", {}", old.to_lowercase())), "{new}");
+                places[0] += 1;
+            }
+        }
+
+        assert!(places.iter().all(|count| *count > 0), "{places:?}");
+    }
+
+    #[test]
+    fn the_word_i_keeps_its_capital_after_a_filler() {
+        let text = "I wanted a simple report before the meeting on that day. ".repeat(20);
+        let openings: Vec<String> = (0..30)
+            .flat_map(|seed| edits_of(&text, 25, seed))
+            .filter(|edit| edit.kind == Kind::Filler && edit.span.len() == 1)
+            .map(|edit| edit.replacement.iter().collect())
+            .filter(|new: &String| new != ".")
+            .collect();
+
+        assert!(
+            openings.iter().any(|new| new.ends_with(", I")),
+            "{openings:?}"
+        );
+        assert!(
+            openings
+                .iter()
+                .all(|new| new.ends_with(", I") || new.ends_with('.')),
+            "{openings:?}"
+        );
     }
 
     #[test]

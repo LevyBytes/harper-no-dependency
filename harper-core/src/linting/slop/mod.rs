@@ -5,6 +5,7 @@
 mod contrast;
 mod dashes;
 mod phrase_flagger;
+mod restatement;
 mod self_answered_question;
 mod trailing_analysis;
 
@@ -12,6 +13,7 @@ use super::LintGroup;
 use contrast::SlopContrast;
 use dashes::SlopDashes;
 use phrase_flagger::{Entry, PhraseFlagger};
+use restatement::SlopRestatement;
 use self_answered_question::SlopSelfAnsweredQuestion;
 use trailing_analysis::SlopTrailingAnalysis;
 
@@ -25,6 +27,7 @@ pub const RULES: &[&str] = &[
     "SlopJargon",
     "SlopOpeners",
     "SlopPuffery",
+    "SlopRestatement",
     "SlopSelfAnsweredQuestion",
     "SlopSignposts",
     "SlopTrailingAnalysis",
@@ -429,6 +432,7 @@ pub fn lint_group() -> LintGroup {
 
     group.add("SlopContrast", SlopContrast);
     group.add("SlopDashes", SlopDashes);
+    group.add("SlopRestatement", SlopRestatement);
     group.add("SlopSelfAnsweredQuestion", SlopSelfAnsweredQuestion);
     group.add("SlopTrailingAnalysis", SlopTrailingAnalysis);
 
@@ -526,6 +530,66 @@ mod tests {
             lint_group(),
             "The app is a hub. We will return.",
         );
+    }
+
+    #[test]
+    fn keeps_the_article_right() {
+        for (text, fixed) in [
+            (
+                "The report contains a deep dive.",
+                "The report contains an analysis.",
+            ),
+            (
+                "A deep dive is in the report.",
+                "An analysis is in the report.",
+            ),
+            (
+                "The Report Contains A Deep Dive.",
+                "The Report Contains An Analysis.",
+            ),
+            (
+                "The report contains the deep dive.",
+                "The report contains the analysis.",
+            ),
+            ("It is an inherently big risk.", "It is a big risk."),
+            ("It is a really old house.", "It is an old house."),
+            ("It is a really big house.", "It is a big house."),
+        ] {
+            assert_suggestion_result(text, lint_group(), fixed);
+        }
+    }
+
+    #[test]
+    fn a_phrase_in_capitals_gives_one_word_one_capital() {
+        assert_suggestion_result(
+            "We Did The Deep Dive Today.",
+            lint_group(),
+            "We Did The Analysis Today.",
+        );
+    }
+
+    #[test]
+    fn removes_filler_after_a_comma() {
+        assert_suggestion_result(
+            "It is nothing special, just an everyday thing.",
+            lint_group(),
+            "It is nothing special, an everyday thing.",
+        );
+    }
+
+    #[test]
+    fn keeps_filler_that_starts_a_sentence_after_another() {
+        for text in [
+            "Ready. It is worth noting that caching helps.",
+            "Ready. Really big caches help.",
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let lints = lint_group().lint(&document);
+            assert!(
+                lints.iter().all(|lint| lint.suggestions.is_empty()),
+                "{text}: {lints:?}"
+            );
+        }
     }
 
     #[test]

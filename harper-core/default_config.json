@@ -7173,6 +7173,13 @@
 						},
 						{
 							"Bool": {
+								"name": "SlopRestatement",
+								"state": false,
+								"label": "Slop Restatement"
+							}
+						},
+						{
+							"Bool": {
 								"name": "SlopSelfAnsweredQuestion",
 								"state": false,
 								"label": "Slop Self Answered Question"

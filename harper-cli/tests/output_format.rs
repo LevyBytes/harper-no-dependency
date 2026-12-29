@@ -351,6 +351,66 @@ fn fix_needs_the_rules_to_apply() {
 }
 
 #[test]
+fn only_and_enable_do_not_go_together() {
+    for fix in [&["--fix"][..], &[]] {
+        let output = harper_cli()
+            .args(["--no-color", "lint", "--only", "MarkOddSpaces"])
+            .args(["--enable", "MarkInvisibleCharacters"])
+            .args(fix)
+            .arg(MARKED)
+            .output()
+            .unwrap();
+
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("`--enable` does not go with it"));
+    }
+}
+
+#[test]
+fn fix_leaves_markup_between_the_words_of_a_lint() {
+    let root = harper_tempdir::tempdir().unwrap();
+    let file = root.path().join("note.md");
+    let text = "We are chalk **full** of errors, and chalk full of hope.\n";
+    std::fs::write(&file, text).unwrap();
+
+    let output = harper_cli()
+        .current_dir(root.path())
+        .args(["--no-color", "lint", "--only", "ChockFull", "--fix"])
+        .arg("note.md")
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("note.md: 1 fixes applied"), "{report}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "We are chalk **full** of errors, and chock-full of hope.\n"
+    );
+}
+
+#[test]
+fn fix_joins_the_lines_of_a_comment() {
+    let root = harper_tempdir::tempdir().unwrap();
+    let file = root.path().join("main.rs");
+    std::fs::write(&file, "// We are chalk\n// full of errors.\nfn main() {}\n").unwrap();
+
+    let output = harper_cli()
+        .current_dir(root.path())
+        .args(["--no-color", "lint", "--only", "ChockFull", "--fix"])
+        .arg("main.rs")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "// We are chock-full of errors.\nfn main() {}\n"
+    );
+}
+
+#[test]
 fn fix_prints_text_that_has_no_file() {
     let output = harper_cli()
         .args([
@@ -405,6 +465,65 @@ fn fix_writes_a_file_back_and_applies_only_the_named_rules() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("note.md: 1 fixes applied"));
 }
 
+#[test]
+fn fix_prints_several_texts_apart_and_in_their_order() {
+    const SECOND: &str = "Maybe it rains\u{200B}.";
+
+    for _ in 0..4 {
+        let output = harper_cli()
+            .args(["--no-color", "lint", "--only", "MarkCleanup", "--fix"])
+            .args([MARKED, SECOND, MARKED])
+            .output()
+            .unwrap();
+
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{CLEANED}\nPerhaps it rains.\n{CLEANED}\n")
+        );
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_fails_a_run_that_changes_files() {
+    let root = harper_tempdir::tempdir().unwrap();
+    // Not UTF-8.
+    std::fs::write(root.path().join("broken.md"), [b'a', 0xff, 0xfe]).unwrap();
+    let file = root.path().join("note.md");
+    std::fs::write(&file, MARKED).unwrap();
+
+    for options in [
+        &["--only", "MarkInvisibleCharacters", "--fix"][..],
+        &["--unhaper"][..],
+    ] {
+        let output = harper_cli()
+            .current_dir(root.path())
+            .args(["--no-color", "lint"])
+            .args(options)
+            .args(["broken.md", "note.md"])
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stderr);
+
+        assert!(!output.status.success(), "{report}");
+        assert!(report.contains("broken.md: "), "{report}");
+        assert!(
+            report.contains("1 of 2 inputs could not be read"),
+            "{report}"
+        );
+    }
+
+    // The file that was read has its fix.
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        MARKED.replace('\u{200B}', "")
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("broken.md")).unwrap(),
+        [b'a', 0xff, 0xfe]
+    );
+}
+
 const PLAIN: &str = "the team wanted a simple report, and their manager asked for it before the meeting. it doesn't take long to write something useful when people believe that the numbers are right. then the whole group agreed that a different approach would probably work better than the first one.";
 
 fn unhaper(options: &[&str]) -> (String, String) {
@@ -431,6 +550,7 @@ fn unhaper_makes_the_same_edits_for_the_same_seed() {
         report.contains("edits made by --unhaper: typos "),
         "{report}"
     );
+    assert!(report.contains(", fillers "), "{report}");
     assert!(report.contains("the changes reach "), "{report}");
     assert!(!report.contains("fixes applied"), "{report}");
 

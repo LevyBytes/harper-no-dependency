@@ -168,7 +168,8 @@
 = in light of | in view of
 = regardless of | irrespective of
 > no matter {bw} | regardless of
-= except for | apart from | aside from | with the exception of
+> except for | apart from | aside from | with the exception of
+> with the exception of | except for | apart from | aside from
 > as opposed to | rather than | instead of
 > instead of | rather than | in place of
 = compared to {na:@be} | compared with {na:@be} | in comparison to | in comparison with
@@ -211,7 +212,7 @@
 > a part of | part of
 = next to {nb:nothing,no,impossible,useless,none} | beside
 = along with | together with
-> in addition to | besides | along with | on top of
+> in addition to | along with | on top of
 = as if {bw} | as though {bw}
 = although | even though | though {bw} {na:as,even}
 = provided that | providing that | on condition that

@@ -123,12 +123,20 @@ impl Linter for SlopContrast {
                         break;
                     }
 
+                    // A second half that denies as well is no contrast: "It isn't there. It's
+                    // not in the archive."
+                    let denies = |word: usize| {
+                        words
+                            .get(word)
+                            .is_some_and(|word| word.is_any(&["not", "never"]))
+                    };
                     let is_pivot = has_break
-                        && (words[to].is_any(PIVOTS)
+                        && ((words[to].is_any(PIVOTS) && !denies(to + 1))
                             || (words[to].is_any(PIVOT_SUBJECTS)
                                 && words
                                     .get(to + 1)
-                                    .is_some_and(|be| be.is_any(&["is", "was", "are", "were"]))));
+                                    .is_some_and(|be| be.is_any(&["is", "was", "are", "were"]))
+                                && !denies(to + 2)));
                     let is_but = is_additive && periods == 0 && words[to].text == "but";
 
                     // "The question isn't the model. It's the eval."
@@ -224,6 +232,18 @@ mod tests {
             "The file is not in the folder that we looked at. It's in the archive.",
             "It isn't ready. It's going to take the team another week to finish all of it.",
             "I'm not sure, it's late.",
+        ] {
+            assert_no_lints(text, SlopContrast);
+        }
+    }
+
+    #[test]
+    fn allows_two_denials_in_a_row() {
+        for text in [
+            "The file isn't there. It's not in the archive.",
+            "The file isn't there. It is not in the archive.",
+            "The file isn't there, it's never in the archive.",
+            "The files aren't there. They are not in the archive.",
         ] {
             assert_no_lints(text, SlopContrast);
         }

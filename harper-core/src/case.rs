@@ -59,7 +59,9 @@ pub fn copy_casing(
             .collect();
     }
 
-    let is_all_caps = template.iter().get_casing().all(|case| case == Case::Upper);
+    // A template without a cased letter, such as one in Chinese, asks for no capitals.
+    let is_all_caps = template.iter().get_casing().next().is_some()
+        && template.iter().get_casing().all(|case| case == Case::Upper);
     let is_title = template_words
         .iter()
         .all(|word| word.iter().get_casing().next() == Some(Case::Upper));
@@ -103,9 +105,11 @@ pub fn copy_casing(
         } else {
             None
         };
+        // The case of the first letter, which can come after a mark, as in "(a) whole lot".
+        let first_letter = piece.iter().position(|c| c.is_alphabetic());
         let first_case = |first: Option<Case>| {
             piece.iter().enumerate().flat_map(move |(i, c)| {
-                let case = if i == 0 { first } else { None };
+                let case = if Some(i) == first_letter { first } else { None };
                 case.unwrap_or(Case::Lower).apply_to(*c)
             })
         };
@@ -273,6 +277,9 @@ mod tests {
                 "a piece of Ransomware",
             ),
             ("A Couple Of More", "a couple more", "A Couple More"),
+            ("\u{4F60} \u{597D}", "hello world", "hello world"),
+            ("A lot", "(a) whole lot", "(A) whole lot"),
+            ("A Lot", "(a) whole lot", "(A) Whole Lot"),
             // One word on either side keeps the casing by letter.
             ("You're", "you are", "You are"),
             ("Stack Overflow", "stackoverflow", "StackOverflow"),

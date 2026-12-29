@@ -234,6 +234,13 @@ pub fn lint(
         bail!("`--fix` needs `--only`, which names the rules whose fixes are applied");
     }
 
+    // With both, a rule of `--enable` would run, and be fixed, without being named by `--only`.
+    if only.is_some() && enable.is_some() {
+        bail!(
+            "`--only` names every rule that runs, so `--enable` does not go with it. Name its rules with `--only`"
+        );
+    }
+
     // Zero or more inputs, default to stdin if not provided
     if inputs.is_empty() {
         inputs.push(SingleInput::from(StdinInput).into());
@@ -354,6 +361,7 @@ pub fn lint(
         }
     }
 
+    let input_count = input_jobs.len();
     let per_input_results = {
         let run_job = |job: InputJob| {
             let InputJob { batch_mode, input } = job;
@@ -384,9 +392,21 @@ pub fn lint(
     };
 
     let mut json_results: Vec<JsonFileResult> = Vec::new();
+    let mut changed_texts: Vec<String> = Vec::new();
+    let mut unread_inputs = 0;
+    let mut first_error = None;
 
+    // The results are in the order of the inputs.
     for lint_results in per_input_results {
-        let lint_results = lint_results?;
+        let lint_results = match lint_results {
+            Ok(lint_results) => lint_results,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
+        changed_texts.extend(lint_results.changed_text);
+        unread_inputs += usize::from(lint_results.unread);
         // Update the global stats
         for (kind, count) in lint_results.lint_kinds {
             *all_lint_kinds.entry(kind).or_insert(0) += count;
@@ -406,13 +426,39 @@ pub fn lint(
     }
 
     if fix || unhaper.is_some() {
+        // One text is printed as it is. Of several, each one ends with a line break, which
+        // keeps them apart.
+        let several = changed_texts.len() > 1;
+        for text in &changed_texts {
+            print!("{text}");
+            if several && !text.ends_with('\n') {
+                println!();
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+
+        // An input that was not read was not changed, so the run ends with a failure.
+        let mut problems = Vec::new();
+        if unread_inputs > 0 {
+            problems.push(format!(
+                "{unread_inputs} of {input_count} inputs could not be read"
+            ));
+        }
         if refused_weirpacks > 0 {
-            bail!(
+            problems.push(format!(
                 "{refused_weirpacks} of {} Weirpacks could not be used",
                 weirpack_inputs.len()
-            );
+            ));
+        }
+        if !problems.is_empty() {
+            bail!("{}", problems.join(", and "));
         }
         return Ok(());
+    }
+    if let Some(error) = first_error {
+        return Err(error);
     }
 
     let has_lints = !all_lint_kinds.is_empty();
@@ -459,6 +505,10 @@ pub struct LintOneResult {
     pub lint_kind_rule_pairs: HashMap<(LintKind, String), usize>,
     pub spellos: HashMap<String, usize>,
     pub json: Option<JsonFileResult>,
+    /// The text after `--fix` or `--unhaper`, for an input that is not a file.
+    pub changed_text: Option<String>,
+    /// The input could not be read.
+    pub unread: bool,
 }
 
 pub struct FullInputInfo<'a> {

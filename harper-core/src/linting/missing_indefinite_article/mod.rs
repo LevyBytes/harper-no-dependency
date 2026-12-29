@@ -48,6 +48,7 @@ impl Linter for MissingIndefiniteArticle {
         // candidate. Keep the earlier insertion for the complete phrase only.
         let tokens = document.get_tokens();
         let mut covered_until = 0;
+        let mut reader = phrase::PhraseReader::new(tokens);
         lints.retain(|lint| {
             if lint.span.start < covered_until {
                 return false;
@@ -55,7 +56,7 @@ impl Linter for MissingIndefiniteArticle {
             covered_until = tokens
                 .binary_search_by_key(&lint.span.start, |token| token.span.start)
                 .ok()
-                .and_then(|index| phrase::phrase(tokens, index))
+                .and_then(|index| reader.phrase(tokens, index))
                 .map_or(lint.span.end, |phrase| phrase.head.span.end);
             true
         });

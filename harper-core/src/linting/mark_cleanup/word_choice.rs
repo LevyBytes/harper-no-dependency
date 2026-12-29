@@ -1105,6 +1105,18 @@ mod tests {
         assert_lint_count("The need to rest grew.", MarkWordChoice, 0);
         assert_eq!(reworded("You need to rest."), "You have to rest.");
         assert_lint_count("That being said we left.", MarkWordChoice, 0);
+        // "besides" and "apart from" can add or leave out, so they do not stand for wordings
+        // that only add, and nothing stands for them.
+        assert_eq!(
+            reworded("In addition to Alice, the group left."),
+            "Along with Alice, the group left."
+        );
+        assert_lint_count("Apart from Alice, the group left.", MarkWordChoice, 0);
+        assert_lint_count("Aside from Alice, the group left.", MarkWordChoice, 0);
+        assert_eq!(
+            reworded("The group left, except for Alice."),
+            "The group left, apart from Alice."
+        );
     }
 
     #[test]

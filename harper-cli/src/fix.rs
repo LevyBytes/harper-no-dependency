@@ -2,6 +2,9 @@
 //! the edits of `--unhaper`.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
 
 use harper_core::{
@@ -26,7 +29,60 @@ pub struct FixOptions<'a> {
     pub unhaper: Option<&'a Unhaper>,
 }
 
-/// Writes the changed text back to its file, or prints it if it has none, and says on standard
+/// Puts what `write` writes in place of the content of a file.
+///
+/// The new content goes to a new file in the same folder, which then takes the place of the old
+/// one. A write that fails leaves the file as it was. The file keeps its permissions, a link
+/// stays a link to the file, and a file that is read-only is refused.
+fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let path = std::fs::canonicalize(path)?;
+    let permissions = std::fs::metadata(&path)?.permissions();
+    if permissions.readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::Error::other("the path names no file in a folder"));
+    };
+
+    // A name that no file has yet. `create_new` never opens a file that is there.
+    let mut number = 0;
+    let (temporary, mut file) = loop {
+        let mut temporary_name = OsString::from(".");
+        temporary_name.push(name);
+        temporary_name.push(format!(".{}.{number}.tmp", std::process::id()));
+        let temporary = folder.join(temporary_name);
+
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number < 100 => {
+                number += 1
+            }
+            Err(error) => return Err(error),
+        }
+    };
+
+    // The closure owns the new file, so it is closed before it is moved or removed.
+    let result = (move || {
+        write(&mut file)?;
+        file.set_permissions(permissions)?;
+        file.sync_all()
+    })()
+    .and_then(|()| std::fs::rename(&temporary, &path));
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Writes the changed text back to its file, or returns it if it has none, and says on standard
 /// error what was done. For `MarkWordChoice` and `--unhaper`, the summary also says how much of
 /// the text the changes reach and names the longest stretches that they do not reach.
 pub fn fix_one_input(
@@ -35,7 +91,7 @@ pub fn fix_one_input(
     document: &Document,
     named_lints: &BTreeMap<String, Vec<Lint>>,
     options: FixOptions,
-) -> harper_error::Result<()> {
+) -> harper_error::Result<Option<String>> {
     let mut fixes: Vec<(&str, &Lint)> = named_lints
         .iter()
         .flat_map(|(rule, lints)| lints.iter().map(move |lint| (rule.as_str(), lint)))
@@ -79,12 +135,16 @@ pub fn fix_one_input(
     }
     let fixed: String = fixed.into_iter().collect();
 
-    match file {
-        Some(path) if !spans.is_empty() => std::fs::write(path, &fixed)
-            .map_err(|error| message!("Failed to write {}: {error}", path.display()))?,
-        Some(_) => {}
-        None => print!("{fixed}"),
-    }
+    let text_without_a_file = match file {
+        Some(path) => {
+            if !spans.is_empty() {
+                replace_file(path, |file| file.write_all(fixed.as_bytes()))
+                    .map_err(|error| message!("Failed to write {}: {error}", path.display()))?;
+            }
+            None
+        }
+        None => Some(fixed),
+    };
 
     if options.fix {
         let mut by_rule: BTreeMap<&str, usize> = BTreeMap::new();
@@ -106,10 +166,11 @@ pub fn fix_one_input(
     if options.unhaper.is_some() {
         let count = |kind: Kind| edits.iter().filter(|edit| edit.kind == kind).count();
         eprintln!(
-            "{shown_path}: {} edits made by --unhaper: typos {}, slips {}, letters of another script {}",
+            "{shown_path}: {} edits made by --unhaper: typos {}, slips {}, fillers {}, letters of another script {}",
             edits.len(),
             count(Kind::Typo),
             count(Kind::Slip),
+            count(Kind::Filler),
             count(Kind::Lookalike)
         );
     }
@@ -128,5 +189,92 @@ pub fn fix_one_input(
         }
     }
 
-    Ok(())
+    Ok(text_without_a_file)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Write};
+    use std::path::Path;
+
+    use super::replace_file;
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn replaces_the_content_and_leaves_no_other_file() {
+        let root = harper_tempdir::tempdir().unwrap();
+        let file = root.path().join("note.md");
+        std::fs::write(&file, "the old text, which is longer").unwrap();
+
+        replace_file(&file, |out| out.write_all(b"the new text")).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the new text");
+        assert_eq!(names_in(root.path()), ["note.md"]);
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_the_file_as_it_was() {
+        let root = harper_tempdir::tempdir().unwrap();
+        let file = root.path().join("note.md");
+        std::fs::write(&file, "the old text").unwrap();
+
+        let result = replace_file(&file, |out| {
+            out.write_all(b"the n")?;
+            Err(io::Error::other("no room is left"))
+        });
+
+        assert_eq!(result.unwrap_err().to_string(), "no room is left");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the old text");
+        assert_eq!(names_in(root.path()), ["note.md"]);
+    }
+
+    #[test]
+    fn a_read_only_file_is_refused() {
+        let root = harper_tempdir::tempdir().unwrap();
+        let file = root.path().join("note.md");
+        std::fs::write(&file, "the old text").unwrap();
+        let writable = std::fs::metadata(&file).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&file, read_only).unwrap();
+
+        let result = replace_file(&file, |out| out.write_all(b"the new text"));
+        // The folder of the test can only be removed with the file writable again.
+        std::fs::set_permissions(&file, writable).unwrap();
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the old text");
+        assert_eq!(names_in(root.path()), ["note.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_permissions_and_follows_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = harper_tempdir::tempdir().unwrap();
+        let file = root.path().join("note.md");
+        let link = root.path().join("link.md");
+        std::fs::write(&file, "the old text").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+
+        replace_file(&link, |out| out.write_all(b"the new text")).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the new text");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(names_in(root.path()), ["link.md", "note.md"]);
+    }
 }

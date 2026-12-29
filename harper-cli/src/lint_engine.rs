@@ -55,6 +55,7 @@ pub fn lint_one_input(
     let mut lint_kind_rule_pairs: HashMap<(LintKind, String), usize> = HashMap::default();
     let mut spellos: HashMap<String, usize> = HashMap::default();
     let mut json: Option<JsonFileResult> = None;
+    let mut unread = false;
 
     if let Some(single_input) = current.input.as_single() {
         // Create a new merged dictionary for this input.
@@ -75,7 +76,8 @@ pub fn lint_one_input(
 
         match single_input.load(markdown_options, &merged_dictionary) {
             Err(err) => {
-                eprintln!("{}", err);
+                eprintln!("{}: {}", current.format_path(), err);
+                unread = true;
                 if matches!(report_mode, ReportStyle::Json) {
                     json = Some(JsonFileResult {
                         file: current.plain_path(),
@@ -113,7 +115,7 @@ pub fn lint_one_input(
                         named_lints.clear();
                     }
 
-                    crate::fix::fix_one_input(
+                    let changed_text = crate::fix::fix_one_input(
                         &current.plain_path(),
                         single_input.as_file().map(|file| file.path().as_path()),
                         &doc,
@@ -131,6 +133,8 @@ pub fn lint_one_input(
                         lint_kind_rule_pairs,
                         spellos,
                         json,
+                        changed_text,
+                        unread,
                     });
                 }
 
@@ -205,6 +209,8 @@ pub fn lint_one_input(
         lint_kind_rule_pairs,
         spellos,
         json,
+        changed_text: None,
+        unread,
     })
 }
 
