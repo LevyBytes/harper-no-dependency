@@ -66,6 +66,7 @@ fn parse_single_expr(
             TokenKind::Punctuation(
                 Punctuation::OpenRound
                     | Punctuation::Bang
+                    | Punctuation::Tilde
                     | Punctuation::OpenSquare
                     | Punctuation::LessThan
             )
@@ -157,6 +158,15 @@ fn parse_single_expr(
 
             Ok(FoundNode::new(AstExprNode::Filter(children), close_idx + 1))
         }
+        // Zero-width negative lookahead notation
+        TokenKind::Punctuation(Punctuation::Tilde) => {
+            let res = parse_child(&tokens[1..], source)?;
+
+            Ok(FoundNode::new(
+                AstExprNode::NotAhead(Box::new(res.node)),
+                res.next_idx + 1,
+            ))
+        }
 
         TokenKind::Punctuation(p) => Ok(FoundNode::new(AstExprNode::Punctuation(p), 1)),
         _ => Err(Error::UnsupportedToken(tok.get_str(source))),
@@ -179,10 +189,11 @@ mod tests {
             ("[", "]"),
             ("<", ">"),
             ("!", ""),
+            ("~", ""),
             ("!(a [", "])"),
         ] {
             // The whole expression is a sequence, which is the first level.
-            let levels = open.matches(['(', '[', '<', '!']).count();
+            let levels = open.matches(['(', '[', '<', '!', '~']).count();
             let nested = |count: usize| format!("{}b{}", open.repeat(count), close.repeat(count));
 
             assert!(
@@ -209,8 +220,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_negative_lookahead() {
+        assert_eq!(
+            parse_expr_str("a~b", true).unwrap(),
+            AstExprNode::Seq(vec![
+                AstExprNode::Word(char_string!("a")),
+                AstExprNode::NotAhead(Box::new(AstExprNode::Word(char_string!("b")))),
+            ])
+        );
+    }
+
+    #[test]
     fn expressions_side_by_side_are_not_nested() {
-        let source = "(a) !b [c] <d> ".repeat(MAX_NESTING);
+        let source = "(a) !b ~b [c] <d> ".repeat(MAX_NESTING);
 
         assert!(parse_expr_str(&source, true).is_ok());
     }

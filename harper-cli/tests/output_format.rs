@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::path::{MAIN_SEPARATOR, Path};
 use std::process::Command;
 
 fn harper_cli() -> Command {
@@ -165,4 +166,119 @@ fn default_format_unchanged() {
         stdout.contains("lints") || stdout.contains("No lints found"),
         "default format should include lint count summary"
     );
+}
+
+/// Checks the paths from `folder`, and returns what is printed.
+fn lint_from(folder: &Path, options: &[&str], paths: &[&str]) -> String {
+    let output = harper_cli()
+        .current_dir(folder)
+        .args(options)
+        .args(paths)
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Two folders, each with a `README.md` that has a lint.
+fn two_readmes() -> harper_tempdir::TempDir {
+    let root = harper_tempdir::tempdir().unwrap();
+    for folder in ["docs/one", "docs/two"] {
+        let folder = root.path().join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("README.md"), BAD_INPUT).unwrap();
+    }
+    root
+}
+
+#[test]
+fn files_with_the_same_name_are_told_apart() {
+    let root = two_readmes();
+    let paths = ["docs/one/README.md", "docs/two/README.md"];
+
+    let compact = lint_from(root.path(), &["lint", "--format", "compact"], &paths);
+    let json = lint_from(root.path(), &["lint", "--format", "json"], &paths);
+    let json: harper_json::Value = harper_json::from_str(&json).unwrap();
+    let default = lint_from(root.path(), &["--no-color", "lint"], &paths);
+    for (i, path) in paths.iter().enumerate() {
+        assert!(compact.contains(&format!("{path}:1:9: ")), "{compact}");
+        assert_eq!(json[i]["file"].as_str(), Some(*path));
+        // The line with the number of lints, and the head of the report.
+        assert!(default.contains(&format!("{path}: 1 lints")), "{default}");
+        assert!(default.contains(&format!("[ {path}:1:1 ]")), "{default}");
+    }
+}
+
+#[test]
+fn files_of_a_folder_are_named_with_its_whole_path() {
+    let root = two_readmes();
+    let one = root.path().join("docs/one");
+
+    for (from, folder) in [(root.path(), "docs/one"), (&one, "."), (&one, "../two")] {
+        let compact = lint_from(from, &["lint", "--format", "compact"], &[folder]);
+        let path = format!("{folder}{MAIN_SEPARATOR}README.md:1:9: ");
+        assert!(compact.starts_with(&path), "{path} is not in {compact}");
+    }
+}
+
+#[test]
+fn folders_are_in_color_and_the_file_name_is_not() {
+    let root = two_readmes();
+
+    let output = lint_from(root.path(), &["lint"], &["docs/one/README.md"]);
+    assert!(
+        output.contains("\x1b[33mdocs/one/\x1b[0mREADME.md: 1 lints"),
+        "{output}"
+    );
+}
+
+/// Regression test for #4513: files in a directory are linted in parallel,
+/// but each file's report must still be printed in one piece.
+#[test]
+fn directory_reports_do_not_interleave() {
+    let dir = harper_tempdir::tempdir().unwrap();
+    let file_count = 32;
+    for i in 0..file_count {
+        let mut f = std::fs::File::create(dir.path().join(format!("f{i}.md"))).unwrap();
+        write!(f, "{BAD_INPUT}").unwrap();
+    }
+
+    let output = harper_cli()
+        .args([
+            "--no-color",
+            "lint",
+            "--format",
+            "default",
+            dir.path().to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // Each report starts with a "<path>: N lints" line and ends with a "rules:" line
+    // followed by the rule counts. No other report may start in between.
+    let mut lines = stdout.lines();
+    let mut reports = 0;
+    while let Some(line) = lines.next() {
+        if !line.ends_with(" lints") {
+            continue;
+        }
+        reports += 1;
+        loop {
+            let line = lines
+                .next()
+                .unwrap_or_else(|| panic!("report cut short:\n{stdout}"));
+            assert!(
+                !line.ends_with(" lints"),
+                "a report started inside another one:\n{stdout}"
+            );
+            if line == "rules:" {
+                lines.next();
+                break;
+            }
+        }
+    }
+
+    assert_eq!(reports, file_count, "missing reports:\n{stdout}");
 }

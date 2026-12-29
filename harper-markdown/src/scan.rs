@@ -86,22 +86,22 @@ pub fn closing_fence(line: &[u8], c: u8, len: usize) -> bool {
     run >= len && is_blank(&line[run..])
 }
 
-pub fn thematic_break(line: &[u8]) -> bool {
-    let Some(&c) = line.first() else {
-        return false;
+/// A thematic break: three or more of the same marker alone on a line. When there is none, the
+/// error is the first place after the start of the line where one could still start.
+pub fn thematic_break(line: &[u8]) -> Result<(), usize> {
+    let c = match line.first() {
+        Some(&c @ (b'*' | b'-' | b'_')) => c,
+        _ => return Err(1),
     };
-    if !matches!(c, b'*' | b'-' | b'_') {
-        return false;
-    }
     let mut count = 0;
-    for &b in line {
+    for (i, &b) in line.iter().enumerate() {
         if b == c {
             count += 1;
         } else if !is_space_or_tab(b) {
-            return false;
+            return Err(i);
         }
     }
-    count >= 3
+    if count >= 3 { Ok(()) } else { Err(line.len()) }
 }
 
 /// A setext heading underline, giving the level.

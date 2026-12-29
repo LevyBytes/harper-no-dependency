@@ -473,6 +473,75 @@ fn deep_lists_do_not_exhaust_the_stack() {
 }
 
 #[test]
+fn blank_lines_do_not_visit_every_open_list_again() {
+    let depth = 100_000;
+    // In a quote too, and with whitespace that no list has to read whole.
+    for (quote, blank) in [("", "\n"), ("> ", ">\n")] {
+        let source = format!(
+            "{quote}{}x\n{}{quote}{}y\n",
+            "- ".repeat(depth),
+            blank.repeat(depth),
+            " ".repeat(depth * 2)
+        );
+        assert_eq!(texts(&source), ["x", "y"]);
+    }
+}
+
+#[test]
+fn list_markers_and_thematic_breaks_on_one_line() {
+    for (source, lists, rules) in [
+        ("- - -", 0, 1),
+        ("- * * *", 1, 1),
+        ("* - ***", 2, 1),
+        ("- - * * a", 4, 0),
+        ("* * a * * *", 2, 0),
+        ("- - _ _", 2, 0),
+    ] {
+        let events = parse(source);
+        let count = |is: fn(&Event) -> bool| events.iter().filter(|(e, _)| is(e)).count();
+        assert_eq!(
+            (
+                count(|e| matches!(e, Event::Start(Tag::List(_)))),
+                count(|e| matches!(e, Event::Rule))
+            ),
+            (lists, rules),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn closers_without_an_opener_do_not_search_again() {
+    for marks in ["*_ ", "_* ", "*^ ", "**_ "] {
+        let source = format!("{}x", marks.repeat(100_000));
+        assert_eq!(texts(&source).concat(), source);
+    }
+}
+
+#[test]
+fn wikilinks_inside_each_other() {
+    let image = "<img src=\"dog.png\" alt=\"dog.png\" />";
+    for (source, html) in [
+        ("![[![[dog.png]]]]", format!("![[{image}]]")),
+        ("![[cat.png|![[dog.png]]]]", format!("![[cat.png|{image}]]")),
+    ] {
+        assert_eq!(render(source), format!("<p>{html}</p>\n"), "{source}");
+    }
+
+    // Only the innermost one is an image, so none of the others copies what is inside it.
+    let depth = 100_000;
+    let source = format!("{}x{}", "![[".repeat(depth), "]]".repeat(depth));
+    let targets: Vec<String> = parse(&source)
+        .into_iter()
+        .filter_map(|(e, _)| match e {
+            Event::Start(Tag::Image { dest, .. }) => Some(dest.into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets, ["x"]);
+}
+
+#[test]
 fn deep_emphasis_does_not_exhaust_the_stack() {
     let stars = "*".repeat(100_000);
     let source = format!("{stars}x{stars}");

@@ -91,6 +91,7 @@ pub enum AstExprNode {
     DerivativeOf(CharString),
     Punctuation(Punctuation),
     Not(Box<AstExprNode>),
+    NotAhead(Box<AstExprNode>),
     Seq(Vec<AstExprNode>),
     Arr(Vec<AstExprNode>),
     Filter(Vec<AstExprNode>),
@@ -149,6 +150,11 @@ impl AstExprNode {
             AstExprNode::Whitespace => all.width = MAX_WHITESPACE,
             // It matches any token at which the inner one does not match.
             AstExprNode::Not(child) => all = all.with(child.extent(ctx_extents), 1),
+            // It only looks at what comes next.
+            AstExprNode::NotAhead(child) => {
+                all = all.with(child.extent(ctx_extents), 1);
+                all.width = 0;
+            }
             AstExprNode::Seq(children) => {
                 all.width = 0;
                 for child in children {
@@ -244,6 +250,9 @@ impl AstExprNode {
                 .get(&name.to_string())
                 .map(|e| Box::new(e.clone()) as Box<dyn Expr>)
                 .ok_or_else(|| Error::UnableToResolveExpr(name.to_string())),
+            AstExprNode::NotAhead(ast_node) => {
+                Ok(Box::new(NegativeLookahead(ast_node.to_expr(ctx_exprs)?)) as Box<dyn Expr>)
+            }
         }
     }
 }
@@ -313,5 +322,16 @@ mod tests {
             assert_eq!(Whitespace.matches(&spaces[..count], &[]), Some(matched));
         }
         assert_eq!(Whitespace.matches(&[], &[]), None);
+    }
+}
+
+struct NegativeLookahead(Box<dyn Expr>);
+
+impl Expr for NegativeLookahead {
+    fn run(&self, cursor: usize, tokens: &[Token], source: &[char]) -> Option<crate::Span<Token>> {
+        match self.0.run(cursor, tokens, source) {
+            Some(_) => None,
+            None => Some(crate::Span::new(cursor, cursor)),
+        }
     }
 }

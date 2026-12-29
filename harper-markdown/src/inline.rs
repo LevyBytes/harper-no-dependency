@@ -627,7 +627,8 @@ impl<'a, 'b> Inline<'a, 'b> {
                         if matches!(self.nodes[link].kind, Kind::Link(..)) {
                             links.disable_links();
                         }
-                        wikilinks.disable_links();
+                        // The innermost one counts. An image around it would read it all again.
+                        wikilinks.clear();
                         prev = Some(link);
                         cur = self.nodes[link].next;
                         continue;
@@ -973,7 +974,8 @@ impl<'a, 'b> Inline<'a, 'b> {
             both: bool,
         }
         let mut stack: Vec<Delim> = Vec::new();
-        // Lower bounds for searching the stack, per delimiter class.
+        // Lower bounds for searching the stack, per delimiter class. What finds no opener as a closer
+        // alone finds none as both either, so it sets the bounds of both.
         const BOUNDS: usize = 14;
         let mut bounds = [0usize; BOUNDS];
         const UNDERSCORE_NOT_BOTH: usize = 0;
@@ -1017,16 +1019,14 @@ impl<'a, 'b> Inline<'a, 'b> {
         let set_bound =
             |bounds: &mut [usize; BOUNDS], c: u8, count: usize, both: bool, value: usize| match c {
                 b'^' => {
-                    if both {
-                        bounds[CARET_BASE + count % 3] = value;
-                    } else {
+                    bounds[CARET_BASE + count % 3] = value;
+                    if !both {
                         bounds[CARET_NOT_BOTH] = value;
                     }
                 }
                 b'_' => {
-                    if both {
-                        bounds[UNDERSCORE_BASE + count % 3] = value;
-                    } else {
+                    bounds[UNDERSCORE_BASE + count % 3] = value;
+                    if !both {
                         bounds[UNDERSCORE_NOT_BOTH] = value;
                     }
                 }

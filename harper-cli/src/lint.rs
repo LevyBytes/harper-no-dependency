@@ -150,38 +150,30 @@ pub struct JsonSpan {
 }
 
 pub struct InputInfo<'a> {
-    pub parent_input_id: &'a str,
     pub input: &'a AnyInput,
     pub color: bool,
 }
 
 struct InputJob {
     batch_mode: bool,
-    parent_input_id: String,
     input: AnyInput,
 }
 
 impl InputInfo<'_> {
     /// Path without ANSI escapes, for machine-readable output.
     pub fn plain_path(&self) -> String {
-        let child = self.input.get_identifier();
-        if self.parent_input_id.is_empty() {
-            child.into_owned()
-        } else {
-            format!("{}/{}", self.parent_input_id, child)
-        }
+        self.input.get_identifier().into_owned()
     }
 
+    /// Path with its folders in color, which makes the name of the file stand out.
     pub fn format_path(&self) -> String {
-        if self.color {
-            let child = self.input.get_identifier();
-            if self.parent_input_id.is_empty() {
-                child.into_owned()
-            } else {
-                format!("\x1b[33m{}/\x1b[0m{}", self.parent_input_id, child)
+        let path = self.plain_path();
+        match path.rfind(std::path::is_separator) {
+            Some(last) if self.color => {
+                let (folders, name) = path.split_at(last + 1);
+                format!("\x1b[33m{folders}\x1b[0m{name}")
             }
-        } else {
-            self.plain_path()
+            _ => path,
         }
     }
 }
@@ -297,14 +289,12 @@ pub fn lint(
             for entry in file_entries.into_iter().map(SingleInput::from) {
                 input_jobs.push(InputJob {
                     batch_mode: true,
-                    parent_input_id: user_input.get_identifier().to_string(),
                     input: entry.into(),
                 });
             }
         } else {
             input_jobs.push(InputJob {
                 batch_mode: false,
-                parent_input_id: String::new(),
                 input: user_input.clone(),
             });
         }
@@ -312,11 +302,7 @@ pub fn lint(
 
     let per_input_results = {
         let run_job = |job: InputJob| {
-            let InputJob {
-                batch_mode,
-                parent_input_id,
-                input,
-            } = job;
+            let InputJob { batch_mode, input } = job;
             lint_one_input(
                 // Common properties of harper-cli
                 markdown_options,
@@ -330,7 +316,6 @@ pub fn lint(
                 batch_mode,
                 // The current input to be linted
                 InputInfo {
-                    parent_input_id: parent_input_id.as_str(),
                     input: &input,
                     color: lint_options.color,
                 },
