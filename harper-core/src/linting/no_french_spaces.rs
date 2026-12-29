@@ -18,11 +18,11 @@ impl Linter for NoFrenchSpaces {
                     TokenKind::Newline(_) | TokenKind::ParagraphBreak
                 )
             {
-                let (count, _) = spaces_before_line_break(first, document.get_source());
+                let (length, count) = spaces_before_line_break(first, document.get_source());
 
                 if count > 1 {
                     output.push(Lint {
-                        span: Span::new(first.span.start, first.span.start + count),
+                        span: Span::new(first.span.start, first.span.start + length),
                         lint_kind: LintKind::Formatting,
                         suggestions: vec![Suggestion::ReplaceWith(vec![' '])],
                         message: "French spaces are generally not recommended.".to_owned(),
@@ -86,6 +86,15 @@ mod tests {
     fn detects_spaces_after_a_tab_before_a_line_break() {
         assert_suggestion_result(
             "This is a short sentence.\t  \nThis is another short sentence.",
+            NoFrenchSpaces,
+            "This is a short sentence. \nThis is another short sentence.",
+        );
+    }
+
+    #[test]
+    fn detects_a_tab_before_a_line_break() {
+        assert_suggestion_result(
+            "This is a short sentence.\t\nThis is another short sentence.",
             NoFrenchSpaces,
             "This is a short sentence. \nThis is another short sentence.",
         );

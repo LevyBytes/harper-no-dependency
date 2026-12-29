@@ -130,6 +130,78 @@ fn match_pieces(pieces: &[Piece], tokens: &[Token], source: &[char]) -> Option<u
     Some(pieces.len())
 }
 
+/// How many phrases in a row are looked at to tell whether the first of them changes.
+const MAX_PHRASES_IN_A_ROW: usize = 32;
+
+/// A list of phrases, those of them that stay where the list has removals, and whether its
+/// phrases count at the start of a clause only.
+pub(super) type PhraseList = (&'static [Entry], Option<&'static [&'static str]>, bool);
+
+/// The phrases of all lists, to tell what a fix does to the phrase after another one.
+pub(super) struct AllPhrases {
+    matcher: PhraseMatcher,
+    /// For each phrase, whether it has a replacement.
+    replaced: Vec<bool>,
+    /// For each phrase, whether its removal is offered when it has no replacement.
+    removable: Vec<bool>,
+}
+
+impl AllPhrases {
+    /// Each list comes with the phrases that stay, as `PhraseFlagger::new` takes them, and with
+    /// whether its phrases count at the start of a clause only. Such a phrase is not flagged
+    /// after another phrase, so it does not change there.
+    pub(super) fn new(lists: &[PhraseList]) -> Self {
+        let entries = || {
+            lists.iter().flat_map(|(entries, removable, at_start)| {
+                entries
+                    .iter()
+                    .map(move |entry| (entry, *removable, *at_start))
+            })
+        };
+
+        Self {
+            matcher: PhraseMatcher::new(entries().map(|((phrase, _), ..)| *phrase)),
+            replaced: entries()
+                .map(|((_, with), _, at_start)| !at_start && !with.is_empty())
+                .collect(),
+            removable: entries()
+                .map(|((phrase, _), removable, at_start)| {
+                    !at_start && removable.is_some_and(|stay| !stay.contains(phrase))
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether a fix changes the phrase that starts at the token: it is replaced, or it is
+    /// removed. A phrase is removed only before a word that is not itself a phrase that changes,
+    /// so of removable phrases in a row every second one goes, counted from the last.
+    fn changes(&self, tokens: &[Token], mut at: usize, source: &[char]) -> bool {
+        // The phrases in a row that are removed if the one after them does not change.
+        let mut open = 0;
+
+        let last_changes = loop {
+            let Some((end, index)) = self.matcher.find(tokens, at, source) else {
+                break false;
+            };
+            if self.replaced[index] {
+                break true;
+            }
+            let before_a_word = tokens.get(end).is_some_and(|t| t.kind.is_whitespace())
+                && tokens.get(end + 1).is_some_and(|t| t.kind.is_word());
+            if !self.removable[index] || !before_a_word {
+                break false;
+            }
+            if open == MAX_PHRASES_IN_A_ROW {
+                break true;
+            }
+            open += 1;
+            at = end + 1;
+        };
+
+        last_changes ^ (open % 2 == 1)
+    }
+}
+
 /// Flags the phrases of a list. Each phrase may have replacements, and a phrase without any can be
 /// offered for removal.
 ///
@@ -145,6 +217,7 @@ pub(super) struct PhraseFlagger {
     removable: Vec<bool>,
     /// Whether a phrase counts only where no word of its clause is before it.
     at_start: bool,
+    all: &'static AllPhrases,
 }
 
 impl PhraseFlagger {
@@ -154,6 +227,7 @@ impl PhraseFlagger {
         description: &'static str,
         removable: Option<&'static [&'static str]>,
         at_start: bool,
+        all: &'static AllPhrases,
     ) -> Self {
         Self {
             matcher: PhraseMatcher::new(entries.iter().map(|(phrase, _)| *phrase)),
@@ -165,6 +239,7 @@ impl PhraseFlagger {
                 .map(|(phrase, _)| removable.is_some_and(|stay| !stay.contains(phrase)))
                 .collect(),
             at_start,
+            all,
         }
     }
 }
@@ -265,9 +340,10 @@ impl ExprLinter for PhraseFlagger {
         if suggestions.is_empty()
             && self.removable[index]
             && let Some((before, after @ [space, next, ..])) = context
-            // Of phrases in a row, only the last one goes, so that the article before them is
-            // fitted once: "a really deeply old house" is not left as "a old house".
-            && self.matcher.find(after, 1, source).is_none()
+            // The article before the phrase is fitted to the word after it, so that word has to
+            // stay as it is: "a really deeply old house" is not left as "a old house", and "a
+            // really deep dive" not as "a analysis". The phrase goes where the next one stays.
+            && !self.all.changes(after, 1, source)
             && before.last().is_some_and(|t| t.kind.is_whitespace())
             && (before.iter().any(|t| t.kind.is_word())
                 || found.first().is_some_and(|c| c.is_lowercase()))

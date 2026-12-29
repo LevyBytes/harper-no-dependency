@@ -36,7 +36,8 @@ pub struct FixOptions<'a> {
 ///
 /// The new content goes to a new file in the same folder, which then takes the place of the old
 /// one. A write that fails leaves the file as it was. The file keeps its permissions, a link
-/// stays a link to the file, and a file that is read-only is refused.
+/// stays a link to the file, and a file that is read-only is refused. On Linux it keeps its
+/// access list too.
 fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let path = std::fs::canonicalize(path)?;
     let permissions = std::fs::metadata(&path)?.permissions();
@@ -76,8 +77,12 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
     };
 
     // The closure owns the new file, so it is closed before it is moved or removed.
+    let target = &path;
     let result = (move || {
         write(&mut file)?;
+        // A folder can give its new files an access list of its own. The new file takes the
+        // list of the old one, or none, before it takes its place.
+        harper_os::copy_access_list(target, &file)?;
         file.set_permissions(permissions)?;
         file.sync_all()
     })()

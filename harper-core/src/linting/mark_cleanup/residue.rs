@@ -110,7 +110,16 @@ fn residue(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
 /// "utm_source=chatgpt.com&" inside one, and "?utm_source=chatgpt.com&" where nothing follows
 /// the "&".
 fn link_parameter(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
-    let before = at.checked_sub(1).map(|i| source[i]);
+    // In Markdown and HTML, the "&" between two parameters can be written "&amp;".
+    const ENCODED: &str = "&amp;";
+    let encoded_before =
+        at >= ENCODED.len() && starts_with(source, at - ENCODED.len(), ENCODED).is_some();
+    let before = if encoded_before {
+        Some('&')
+    } else {
+        at.checked_sub(1).map(|i| source[i])
+    };
+    let before_length = if encoded_before { ENCODED.len() } else { 1 };
     // What can follow a link in a sentence or in markup.
     let closes = |c: char| c.is_whitespace() || ")]}>\"'<".contains(c);
     let ends_link = |at: usize| match source.get(at).copied() {
@@ -122,7 +131,7 @@ fn link_parameter(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
     };
 
     // In "my_utm_source=openai", the parameter has another name.
-    if before.is_some_and(is_name_char) {
+    if !encoded_before && before.is_some_and(is_name_char) {
         return None;
     }
 
@@ -135,10 +144,11 @@ fn link_parameter(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
         if after != Some('&') && !ends_link(end) {
             continue;
         }
+        let after_end = starts_with(source, end, ENCODED).unwrap_or(end + 1);
         return Some(match (before, after) {
-            (Some('?'), Some('&')) if ends_link(end + 1) => (at - 1, end + 1, true),
-            (Some('?' | '&'), Some('&')) => (at, end + 1, true),
-            (Some('?' | '&'), _) => (at - 1, end, true),
+            (Some('?'), Some('&')) if ends_link(after_end) => (at - 1, after_end, true),
+            (Some('?' | '&'), Some('&')) => (at, after_end, true),
+            (Some('?' | '&'), _) => (at - before_length, end, true),
             _ => (at, end, false),
         });
     }
@@ -147,25 +157,59 @@ fn link_parameter(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
 }
 
 /// The addresses of Markdown links in a stretch of text that no token holds, each as where it
-/// starts and ends. In a file of code, such text is the code around the comments, so only these
-/// forms count: "[text](address", where the stretch starts at the end of the text or holds the
-/// whole of an image, and "[name]: address" on a line of its own.
+/// starts and ends: "[text](address", "![text](address" and "[name]: address" on a line of its
+/// own.
 ///
-/// The stretch is read once, however many parameters its addresses have.
+/// In a file of code, such text is the code around the comments, which is not Markdown. So a
+/// stretch is read only as far as it holds nothing but links and the marks of Markdown: the
+/// first other character, such as a letter of code or the quotation mark of a string, ends the
+/// reading. The stretch is read once, however many parameters its addresses have.
 fn markdown_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
     let mut addresses = Vec::new();
-    // An address has no spaces, and a quotation mark starts its title.
+    // An address has no spaces, a quotation mark starts its title, and the bracket that closes
+    // the link is not part of it.
     let address_end = |start: usize| {
-        source[start..to]
-            .iter()
-            .position(|c| c.is_whitespace() || matches!(c, '"' | '\''))
-            .map_or(to, |i| start + i)
+        let mut open = 0usize;
+        for (i, c) in source[start..to].iter().enumerate() {
+            match c {
+                '(' => open += 1,
+                ')' if open == 0 => return start + i,
+                ')' => open -= 1,
+                '"' | '\'' => return start + i,
+                c if c.is_whitespace() => return start + i,
+                _ => {}
+            }
+        }
+        to
+    };
+    // Where reading goes on after an address: after its title, if it has one, and the bracket
+    // that closes the link. `None` if something else follows the address.
+    let after_link = |end: usize| {
+        let blanks = |at: usize| {
+            at + source[at..to]
+                .iter()
+                .take_while(|c| matches!(c, ' ' | '\t'))
+                .count()
+        };
+        let mut at = blanks(end);
+        if let Some(quote) = source[at..to].first().filter(|c| matches!(c, '"' | '\'')) {
+            let length = source[at + 1..to]
+                .iter()
+                .position(|c| c == quote || *c == '\n')
+                .filter(|i| source[at + 1 + i] == *quote);
+            match length {
+                Some(length) => at = blanks(at + length + 2),
+                // The rest of the title is in tokens.
+                None => return Some(to),
+            }
+        }
+        match source[at..to].first() {
+            None => Some(to),
+            Some(')') => Some(at + 1),
+            Some(_) => None,
+        }
     };
 
-    // Only the marks of emphasis are before this place, as after the text of a link.
-    let mut after_text = true;
-    // An image has started with "![" and its text has not ended.
-    let mut in_image = false;
     let mut starts_line = true;
     let mut at = from;
 
@@ -173,39 +217,54 @@ fn markdown_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, us
         let c = source[at];
 
         if starts_line && let Some(start) = reference_address(source, at, to) {
-            let end = address_end(start);
-            addresses.push((start, end));
-            (at, after_text, in_image, starts_line) = (end, false, false, false);
+            addresses.push((start, address_end(start)));
+            // The rest of the line is the title.
+            at = source[start..to]
+                .iter()
+                .position(|c| *c == '\n')
+                .map_or(to, |i| start + i);
             continue;
         }
         starts_line = c == '\n' || (starts_line && matches!(c, ' ' | '\t'));
 
-        if c == ']' && source.get(at + 1) == Some(&'(') && at + 1 < to {
-            if after_text || in_image {
-                let end = address_end(at + 2);
-                addresses.push((at + 2, end));
-                at = end;
-            } else {
-                at += 2;
-            }
-            (after_text, in_image) = (false, false);
+        let next = (at + 1 < to).then(|| source[at + 1]);
+        let address = match (c, next) {
+            (']', Some('(')) => Some(at + 2),
+            ('!', Some('[')) => image_address(source, at, to),
+            _ => None,
+        };
+        if let Some(start) = address {
+            let end = address_end(start);
+            let Some(after) = after_link(end) else {
+                break;
+            };
+            addresses.push((start, end));
+            at = after;
             continue;
         }
 
-        if c == '!' && source.get(at + 1) == Some(&'[') && at + 1 < to {
-            in_image = true;
-            after_text = false;
-            at += 2;
-            continue;
+        if !(c.is_whitespace() || MARKDOWN_MARKS.contains(c)) {
+            break;
         }
-        if matches!(c, ']' | '\n') {
-            in_image = false;
-        }
-        after_text &= matches!(c, '*' | '_' | '~');
         at += 1;
     }
 
     addresses
+}
+
+/// What Markdown puts around its links where no token holds it: emphasis, brackets, and the
+/// marks of quotations, lists, headings and tables.
+const MARKDOWN_MARKS: &str = "*_~[]()>#-+|.0123456789";
+
+/// Where the address of "![text](address" starts, if that form starts at `at`.
+fn image_address(source: &[char], at: usize, to: usize) -> Option<usize> {
+    let text_end = source[at + 2..to]
+        .iter()
+        .position(|c| matches!(c, ']' | '\n'))
+        .map(|i| at + 2 + i)?;
+
+    (source[text_end] == ']' && text_end + 1 < to && source[text_end + 1] == '(')
+        .then_some(text_end + 2)
 }
 
 /// Where the address of "[name]: address" starts, if that form starts at `at`, which starts a
@@ -423,6 +482,62 @@ mod tests {
             ),
         ] {
             assert_eq!(cleaned_markdown(text), clean);
+        }
+    }
+
+    #[test]
+    fn removes_an_encoded_separator() {
+        for (text, clean) in [
+            (
+                "[docs](https://example.com/?utm_source=openai&amp;id=4)",
+                "[docs](https://example.com/?id=4)",
+            ),
+            (
+                "[docs](https://example.com/?id=4&amp;utm_source=openai)",
+                "[docs](https://example.com/?id=4)",
+            ),
+            (
+                "[docs](https://example.com/?id=4&amp;utm_source=openai&amp;x=1)",
+                "[docs](https://example.com/?id=4&amp;x=1)",
+            ),
+            (
+                "[docs](https://example.com/a_(b)?utm_source=openai) and more.",
+                "[docs](https://example.com/a_(b)) and more.",
+            ),
+        ] {
+            assert_eq!(cleaned_markdown(text), clean);
+        }
+    }
+
+    /// Reads no text, as the parser of a file of code does where the file has no comments.
+    struct NoText;
+
+    impl crate::parsers::Parser for NoText {
+        fn parse(&self, _source: &[char]) -> Vec<crate::Token> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn leaves_code_without_tokens_alone() {
+        for text in [
+            "const IMAGE: &str = \"![A chart](https://example.com/chart.png?utm_source=openai)\";",
+            "let link = \"[docs](https://example.com/?utm_source=openai)\";",
+            "const NOTES: &str = r#\"\n![A chart](https://example.com/c.png?utm_source=openai)\n\n[1]: https://example.com/?utm_source=openai\n\"#;",
+            "x = a[i](b?utm_source=openai)",
+        ] {
+            let document = Document::new(text, &NoText, &crate::spell::FstDictionary::curated());
+            assert!(MarkChatbotResidue.lint(&document).is_empty(), "{text}");
+        }
+
+        // A Markdown file can hold nothing but an image or the address of a link.
+        for text in [
+            "![A chart](https://example.com/chart.png?utm_source=openai)",
+            "- ![A chart](https://example.com/chart.png?utm_source=openai \"Chart\")\n",
+            "[1]: https://example.com/?utm_source=openai\n",
+        ] {
+            let document = Document::new(text, &NoText, &crate::spell::FstDictionary::curated());
+            assert_eq!(MarkChatbotResidue.lint(&document).len(), 1, "{text}");
         }
     }
 

@@ -45,6 +45,9 @@ fn odd_space_name(c: char) -> Option<&'static str> {
     })
 }
 
+/// The most tags that name the region of a flag, with the tag that ends the name.
+const MAX_FLAG_TAGS: usize = 8;
+
 /// Whether a character has a use where it stands, so that it is no mark.
 fn has_a_use(c: char, at: usize, source: &[char]) -> bool {
     let before = at.checked_sub(1).and_then(|i| source.get(i)).copied();
@@ -71,6 +74,23 @@ fn has_a_use(c: char, at: usize, source: &[char]) -> bool {
         }
         // These order text that runs from right to left.
         '\u{061C}' | '\u{200E}' | '\u{200F}' => joins(before) || joins(after),
+        // After a black flag, tags name a region, as in the flag of England. The last one ends
+        // the name.
+        '\u{E0020}'..='\u{E007F}' => {
+            let is_letter = |c: &char| ('\u{E0020}'..='\u{E007E}').contains(c);
+            let first = source[..at]
+                .iter()
+                .rposition(|c| !is_letter(c))
+                .filter(|i| source[*i] == '\u{1F3F4}');
+            let last = source[at..]
+                .iter()
+                .position(|c| !is_letter(c))
+                .filter(|i| source[at + i] == '\u{E007F}')
+                .map(|i| at + i);
+            first
+                .zip(last)
+                .is_some_and(|(first, last)| last - first <= MAX_FLAG_TAGS)
+        }
         _ => false,
     }
 }
@@ -209,6 +229,29 @@ mod tests {
         ] {
             assert_no_lints(text, MarkInvisibleCharacters);
         }
+    }
+
+    #[test]
+    fn keeps_the_tags_of_a_flag() {
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+        assert_no_lints(
+            &format!("The flag {england} of England."),
+            MarkInvisibleCharacters,
+        );
+
+        // Tags without the flag, without their end, or more of them than a region has.
+        assert_lint_count(
+            "A\u{E0067}\u{E0062}\u{E007F} flag.",
+            MarkInvisibleCharacters,
+            3,
+        );
+        assert_lint_count(
+            "\u{1F3F4}\u{E0067}\u{E0062} flag.",
+            MarkInvisibleCharacters,
+            2,
+        );
+        let long = format!("{}{}{}", '\u{1F3F4}', "\u{E0067}".repeat(12), '\u{E007F}');
+        assert_lint_count(&long, MarkInvisibleCharacters, 13);
     }
 
     #[test]

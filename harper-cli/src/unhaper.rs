@@ -388,7 +388,8 @@ fn kept_as_written(tokens: &[Token]) -> Vec<bool> {
     for (i, token) in tokens.iter().enumerate() {
         match token.kind {
             TokenKind::HeadingStart => in_heading = true,
-            TokenKind::ParagraphBreak | TokenKind::Newline(_) => in_heading = false,
+            // A heading can have several lines, so it ends with its paragraph.
+            TokenKind::ParagraphBreak => in_heading = false,
             TokenKind::Punctuation(Punctuation::Quote(quote)) => {
                 if let Some(twin) = quote.twin_loc
                     && twin > i
@@ -764,6 +765,24 @@ mod tests {
             assert!(changed.contains("Their-People"), "{changed}");
             assert!(changed.contains("file.their"), "{changed}");
         }
+    }
+
+    #[test]
+    fn a_heading_of_two_lines_stays() {
+        let heading = "the report about their people\ntheir people believe that\n---\n";
+        let text = format!(
+            "{heading}\nShe wrote that their people believe their simple report about their work today.\n"
+        );
+        let mut edited = 0;
+
+        for seed in 0..40 {
+            let edits = edits_of(&text, 50, seed);
+            let changed = applied(&text, &edits);
+            assert!(changed.starts_with(heading), "{changed}");
+            edited += edits.len();
+        }
+        // The text after the heading is not part of it.
+        assert!(edited > 0);
     }
 
     #[test]

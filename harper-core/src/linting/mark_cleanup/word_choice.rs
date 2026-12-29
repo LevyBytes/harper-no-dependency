@@ -1160,6 +1160,13 @@ mod tests {
     }
 
     #[test]
+    fn keeps_plainly() {
+        // "plainly" can mean "simply", and "clearly" can mean "so that it can be heard".
+        assert_lint_count("She was plainly dressed.", MarkWordChoice, 0);
+        assert_lint_count("He spoke clearly.", MarkWordChoice, 0);
+    }
+
+    #[test]
     fn keeps_quantity_apart_from_distance() {
         assert_lint_count("Eat as much as possible.", MarkWordChoice, 0);
         assert_lint_count("Go as far as possible.", MarkWordChoice, 0);

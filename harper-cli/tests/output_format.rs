@@ -490,12 +490,12 @@ fn a_file_that_cannot_be_read_fails_a_run_that_changes_files() {
     // Not UTF-8.
     std::fs::write(root.path().join("broken.md"), [b'a', 0xff, 0xfe]).unwrap();
     let file = root.path().join("note.md");
-    std::fs::write(&file, MARKED).unwrap();
 
-    for options in [
-        &["--only", "MarkInvisibleCharacters", "--fix"][..],
-        &["--unhaper"][..],
+    for (options, text) in [
+        (&["--only", "MarkInvisibleCharacters", "--fix"][..], MARKED),
+        (&["--unhaper", "--unhaper-rate", "50"][..], PLAIN),
     ] {
+        std::fs::write(&file, text).unwrap();
         let output = harper_cli()
             .current_dir(root.path())
             .args(["--no-color", "lint"])
@@ -511,13 +511,17 @@ fn a_file_that_cannot_be_read_fails_a_run_that_changes_files() {
             report.contains("1 of 2 inputs could not be read"),
             "{report}"
         );
+
+        // The file that was read has its fix or its edits.
+        let changed = std::fs::read_to_string(&file).unwrap();
+        if text == MARKED {
+            assert_eq!(changed, MARKED.replace('\u{200B}', ""));
+        } else {
+            assert_ne!(changed, PLAIN);
+            assert!(report.contains("edits made by --unhaper"), "{report}");
+        }
     }
 
-    // The file that was read has its fix.
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        MARKED.replace('\u{200B}', "")
-    );
     assert_eq!(
         std::fs::read(root.path().join("broken.md")).unwrap(),
         [b'a', 0xff, 0xfe]

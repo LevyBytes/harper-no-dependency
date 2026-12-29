@@ -9,10 +9,12 @@ mod restatement;
 mod self_answered_question;
 mod trailing_analysis;
 
+use std::sync::LazyLock;
+
 use super::LintGroup;
 use contrast::SlopContrast;
 use dashes::SlopDashes;
-use phrase_flagger::{Entry, PhraseFlagger};
+use phrase_flagger::{AllPhrases, Entry, PhraseFlagger};
 use restatement::SlopRestatement;
 use self_answered_question::SlopSelfAnsweredQuestion;
 use trailing_analysis::SlopTrailingAnalysis;
@@ -182,6 +184,10 @@ const FILLER_PHRASES: &[Entry] = &[
     ("when it comes to", &[]),
     ("with regard to", &["about"]),
 ];
+
+/// "just" is also an adjective, as in "a just society", so it is flagged and not offered for
+/// removal.
+const INTENSIFIERS_THAT_STAY: &[&str] = &["just"];
 
 /// Filler phrases that carry what comes after them, as "in a world where" carries a clause. The
 /// sentence does not work without them, so they are flagged and not offered for removal.
@@ -364,7 +370,7 @@ type PhraseRule = (
 pub fn lint_group() -> LintGroup {
     let mut group = LintGroup::empty();
 
-    let phrase_rules: [PhraseRule; 9] = [
+    const PHRASE_RULES: [PhraseRule; 9] = [
         (
             "SlopWords",
             WORDS,
@@ -378,7 +384,7 @@ pub fn lint_group() -> LintGroup {
             INTENSIFIERS,
             "`{}` often adds nothing here. Keep it only if it carries emphasis, doubt or contrast.",
             "Flags adverbs that are often empty, such as `really`, `truly` and `fundamentally`.",
-            Some(&[]),
+            Some(INTENSIFIERS_THAT_STAY),
             false,
         ),
         (
@@ -439,10 +445,17 @@ pub fn lint_group() -> LintGroup {
         ),
     ];
 
-    for (name, entries, message, description, removable, at_start) in phrase_rules {
+    static ALL: LazyLock<AllPhrases> = LazyLock::new(|| {
+        AllPhrases::new(
+            &PHRASE_RULES
+                .map(|(_, entries, _, _, removable, at_start)| (entries, removable, at_start)),
+        )
+    });
+
+    for (name, entries, message, description, removable, at_start) in PHRASE_RULES {
         group.add_chunk_expr_linter(
             name,
-            PhraseFlagger::new(entries, message, description, removable, at_start),
+            PhraseFlagger::new(entries, message, description, removable, at_start, &ALL),
         );
     }
 
@@ -629,27 +642,67 @@ mod tests {
 
     #[test]
     fn two_removals_in_a_row_keep_the_article() {
-        // All first suggestions at once, as `harper-cli lint --fix` applies them.
-        let fixed = |text: &str| {
-            let document = Document::new_plain_english_curated(text);
-            let mut fixed: Vec<char> = text.chars().collect();
-            for lint in lint_group().lint(&document).iter().rev() {
-                if let Some(suggestion) = lint.suggestions.first() {
-                    suggestion.apply(lint.span, &mut fixed);
-                }
-            }
-            fixed.iter().collect::<String>()
-        };
-
         let once = fixed("It is a really deeply old house.");
         assert_eq!(once, "It is a really old house.");
         assert_eq!(fixed(&once), "It is an old house.");
     }
 
+    /// The text with the first suggestion of every lint, as `harper-cli lint --fix` applies
+    /// them.
+    fn fixed(text: &str) -> String {
+        let document = Document::new_plain_english_curated(text);
+        let mut fixed: Vec<char> = text.chars().collect();
+        for lint in lint_group().lint(&document).iter().rev() {
+            if let Some(suggestion) = lint.suggestions.first() {
+                suggestion.apply(lint.span, &mut fixed);
+            }
+        }
+        fixed.iter().collect()
+    }
+
+    #[test]
+    fn keeps_just() {
+        for text in [
+            "A just society protects everyone.",
+            "The ruling is just and fair.",
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let lints = lint_group().lint(&document);
+            assert_eq!(lints.len(), 1, "{text}");
+            assert!(lints[0].suggestions.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_removal_before_a_replacement_keeps_the_article() {
+        // "deep dive" is replaced, so "really" stays until that is done.
+        let once = fixed("That was a really deep dive.");
+        assert_eq!(once, "That was a really analysis.");
+        assert_eq!(fixed(&once), "That was an analysis.");
+        assert_eq!(fixed("That was a deep dive."), "That was an analysis.");
+        // A phrase that is flagged and stays as it is does not hold the removal back.
+        assert_eq!(
+            fixed("It is a really seamless old house."),
+            "It is a seamless old house."
+        );
+    }
+
+    #[test]
+    fn removes_the_first_when_the_second_stays() {
+        // "deeply" ends the clause and "just" has no removal, so each stays.
+        assert_eq!(fixed("It matters really deeply."), "It matters deeply.");
+        assert_eq!(fixed("It is really just old."), "It is just old.");
+        // Of three in a row, the first and the last go.
+        assert_eq!(
+            fixed("It is a really deeply truly old house."),
+            "It is a deeply old house."
+        );
+    }
+
     #[test]
     fn removes_filler_after_a_comma() {
         assert_suggestion_result(
-            "It is nothing special, just an everyday thing.",
+            "It is nothing special, simply an everyday thing.",
             lint_group(),
             "It is nothing special, an everyday thing.",
         );

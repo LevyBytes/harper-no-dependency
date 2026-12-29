@@ -439,7 +439,9 @@ impl Document {
                         .position(|c| c.is_whitespace())
                         .map_or(start, |i| at + i);
                     // A mark that starts a line has a space after it. `**` before a word has not.
-                    let stands_alone = self.source.get(end).is_none_or(|c| c.is_whitespace());
+                    // The `>` of a quotation needs no space.
+                    let stands_alone = self.source.get(end).is_none_or(|c| c.is_whitespace())
+                        || self.source[at..end].iter().all(|c| *c == '>');
                     if !(starts_line && stands_alone) {
                         markup.push(&self.source[at..end]);
                         starts_line = false;
@@ -1084,6 +1086,8 @@ mod tests {
         for (text, expected) in [
             ("> We are chalk\n> full of errors.", vec![]),
             ("> > We are chalk\n> > full of errors.", vec![]),
+            ("> We are chalk\n>full of errors.", vec![]),
+            (">We are chalk\n>>full of errors.", vec![]),
             ("We are chalk\n**full** of errors.", vec!["**"]),
             ("> We are chalk\n> **full** of errors.", vec!["**"]),
             (

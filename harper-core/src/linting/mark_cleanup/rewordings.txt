@@ -55,7 +55,6 @@
 = fortunately | luckily
 = unfortunately | sadly | regrettably
 > obviously {bc} | clearly | plainly | evidently
-= clearly | plainly
 > overall {ss} {bc} | on the whole | in general
 = on the whole | by and large
 > all in all | on the whole | by and large
