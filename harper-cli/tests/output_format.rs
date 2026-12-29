@@ -282,3 +282,199 @@ fn directory_reports_do_not_interleave() {
 
     assert_eq!(reports, file_count, "missing reports:\n{stdout}");
 }
+
+/// The rules that a compact report names, in order.
+fn rules_of(options: &[&str], text: &str) -> Vec<String> {
+    let output = harper_cli()
+        .args(["--no-color", "lint", "--format", "compact"])
+        .args(options)
+        .arg(text)
+        .output()
+        .unwrap();
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| Some(line.split("::").nth(1)?.split(':').next()?.to_owned()))
+        .collect()
+}
+
+const SLOP_AND_MARKS: &str = "We delve into the p\u{0430}yment\u{200B} flow.";
+
+#[test]
+fn slop_and_mark_rules_are_off_by_default() {
+    let rules = rules_of(&[], SLOP_AND_MARKS);
+    assert!(
+        !rules
+            .iter()
+            .any(|rule| rule.starts_with("Slop") || rule.starts_with("Mark")),
+        "{rules:?}"
+    );
+}
+
+#[test]
+fn enable_turns_rules_on_by_name_and_by_group() {
+    let has =
+        |options: &[&str], rule: &str| rules_of(options, SLOP_AND_MARKS).iter().any(|r| r == rule);
+
+    assert!(has(&["--enable", "SlopWords"], "SlopWords"));
+    assert!(!has(&["--enable", "SlopWords"], "MarkInvisibleCharacters"));
+
+    for rule in [
+        "SlopWords",
+        "MarkInvisibleCharacters",
+        "MarkLookalikeLetters",
+    ] {
+        assert!(has(&["--enable", "slop,MarkCleanup"], rule), "{rule}");
+    }
+
+    // `--ignore` still wins, and `--only` takes a group too.
+    assert!(!has(
+        &["--enable", "Slop", "--ignore", "SlopWords"],
+        "SlopWords"
+    ));
+    assert!(has(&["--only", "Slop"], "SlopWords"));
+}
+
+const MARKED: &str = "We did it in order to save time\u{200B}. Maybe that helps.";
+const CLEANED: &str = "We did it to save time. Perhaps that helps.";
+
+#[test]
+fn fix_needs_the_rules_to_apply() {
+    let output = harper_cli()
+        .args(["--no-color", "lint", "--fix", MARKED])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("`--fix` needs `--only`"));
+}
+
+#[test]
+fn fix_prints_text_that_has_no_file() {
+    let output = harper_cli()
+        .args([
+            "--no-color",
+            "lint",
+            "--only",
+            "MarkCleanup",
+            "--fix",
+            MARKED,
+        ])
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+
+    assert!(output.status.success(), "{report}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), CLEANED);
+    assert!(
+        report.contains("3 fixes applied: MarkInvisibleCharacters 1, MarkWordChoice 2"),
+        "{report}"
+    );
+    assert!(
+        report.contains("the changes reach 8 of 11 words (72%)"),
+        "{report}"
+    );
+}
+
+#[test]
+fn fix_writes_a_file_back_and_applies_only_the_named_rules() {
+    let root = harper_tempdir::tempdir().unwrap();
+    let file = root.path().join("note.md");
+    std::fs::write(&file, MARKED).unwrap();
+
+    let output = harper_cli()
+        .current_dir(root.path())
+        .args([
+            "--no-color",
+            "lint",
+            "--only",
+            "MarkInvisibleCharacters",
+            "--fix",
+            "note.md",
+        ])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        MARKED.replace('\u{200B}', "")
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("note.md: 1 fixes applied"));
+}
+
+const PLAIN: &str = "the team wanted a simple report, and their manager asked for it before the meeting. it doesn't take long to write something useful when people believe that the numbers are right. then the whole group agreed that a different approach would probably work better than the first one.";
+
+fn unhaper(options: &[&str]) -> (String, String) {
+    let output = harper_cli()
+        .args(["--no-color", "lint", "--unhaper"])
+        .args(options)
+        .arg(PLAIN)
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn unhaper_makes_the_same_edits_for_the_same_seed() {
+    let (text, report) = unhaper(&["--unhaper-rate", "20"]);
+
+    assert_ne!(text, PLAIN);
+    assert!(
+        report.contains("edits made by --unhaper: typos "),
+        "{report}"
+    );
+    assert!(report.contains("the changes reach "), "{report}");
+    assert!(!report.contains("fixes applied"), "{report}");
+
+    assert_eq!(unhaper(&["--unhaper-rate", "20"]).0, text);
+    assert_ne!(unhaper(&["--unhaper-rate", "20", "--seed", "9"]).0, text);
+}
+
+#[test]
+fn unhaper_makes_more_edits_at_a_higher_rate() {
+    let changed_words = |rate: &str| {
+        let (text, _) = unhaper(&["--unhaper-rate", rate]);
+        PLAIN
+            .split(' ')
+            .filter(|word| !text.split(' ').any(|other| other == *word))
+            .count()
+    };
+
+    assert!(changed_words("2") < changed_words("30"));
+}
+
+#[test]
+fn unhaper_goes_with_fix_and_has_a_range_for_its_rate() {
+    let output = harper_cli()
+        .args(["--no-color", "lint", "--only", "MarkCleanup", "--fix"])
+        .args(["--unhaper", "--unhaper-rate", "20", PLAIN])
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success());
+    assert!(report.contains("fixes applied: MarkWordChoice"), "{report}");
+    assert!(report.contains("edits made by --unhaper"), "{report}");
+
+    let output = harper_cli()
+        .args([
+            "--no-color",
+            "lint",
+            "--unhaper",
+            "--unhaper-rate",
+            "80",
+            PLAIN,
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("`--unhaper-rate` is from 1 to 50"));
+}

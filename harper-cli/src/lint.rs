@@ -104,12 +104,15 @@ pub struct LintOptions {
     pub count: bool,
     pub ignore: Option<Vec<String>>,
     pub only: Option<Vec<String>>,
+    pub enable: Option<Vec<String>>,
     pub keep_overlapping_lints: bool,
     pub dialect: Dialect,
     pub weirpack_inputs: Vec<SingleInput>,
     pub color: bool,
     pub format: OutputFormat,
     pub quiet: bool,
+    pub fix: bool,
+    pub unhaper: Option<crate::unhaper::Unhaper>,
     pub no_parallel: bool,
 }
 
@@ -178,6 +181,23 @@ impl InputInfo<'_> {
     }
 }
 
+/// Replaces the name of a group of rules that are off by default with the names of its rules.
+fn expand_rule_groups(rules: &mut Vec<String>) {
+    use harper_core::linting::{mark_cleanup, slop};
+
+    *rules = std::mem::take(rules)
+        .into_iter()
+        .flat_map(|rule| {
+            let group = match rule.to_ascii_lowercase().as_str() {
+                "slop" => slop::RULES,
+                "markcleanup" => mark_cleanup::RULES,
+                _ => return vec![rule],
+            };
+            group.iter().map(|name| name.to_string()).collect()
+        })
+        .collect();
+}
+
 pub fn lint(
     markdown_options: MarkdownOptions,
     curated_dictionary: Arc<dyn Dictionary>,
@@ -191,11 +211,28 @@ pub fn lint(
         count,
         ref mut ignore,
         ref mut only,
+        ref mut enable,
         dialect,
         ref weirpack_inputs,
         no_parallel,
+        fix,
+        unhaper,
         ..
     } = lint_options;
+
+    if let Some(unhaper) = unhaper
+        && !(crate::unhaper::MIN_PERCENT..=crate::unhaper::MAX_PERCENT).contains(&unhaper.percent)
+    {
+        bail!(
+            "`--unhaper-rate` is from {} to {}",
+            crate::unhaper::MIN_PERCENT,
+            crate::unhaper::MAX_PERCENT
+        );
+    }
+
+    if fix && only.is_none() {
+        bail!("`--fix` needs `--only`, which names the rules whose fixes are applied");
+    }
 
     // Zero or more inputs, default to stdin if not provided
     if inputs.is_empty() {
@@ -224,6 +261,23 @@ pub fn lint(
         for rule in pack.rules.keys() {
             config.set_rule_enabled(rule, true);
         }
+    }
+
+    for rules in [&mut *only, &mut *enable, &mut *ignore]
+        .into_iter()
+        .flatten()
+    {
+        expand_rule_groups(rules);
+    }
+
+    if let Some(enable) = enable {
+        enable.retain(|rule| {
+            if !config.has_rule(rule) {
+                eprintln!("Warning: Cannot enable unknown rule '{}'.", rule);
+                return false;
+            }
+            true
+        });
     }
 
     if let Some(only) = only {
@@ -349,6 +403,16 @@ pub fn lint(
         if let Some(json) = lint_results.json {
             json_results.push(json);
         }
+    }
+
+    if fix || unhaper.is_some() {
+        if refused_weirpacks > 0 {
+            bail!(
+                "{refused_weirpacks} of {} Weirpacks could not be used",
+                weirpack_inputs.len()
+            );
+        }
+        return Ok(());
     }
 
     let has_lints = !all_lint_kinds.is_empty();

@@ -185,6 +185,9 @@ fn is_head(
         ])
 }
 
+/// The most tokens of a nominal phrase, spaces included.
+const MAX_PHRASE_TOKENS: usize = 40;
+
 /// Reads a complete nominal phrase, preserving determiner and possessive scope
 /// across coordinated modifiers, adverbs, and participles. Coordination is only
 /// joined before a nominal head, never across a new clause or a noun list.
@@ -203,6 +206,10 @@ pub(super) fn phrase<'a>(tokens: &'a [Token], start: usize) -> Option<ArticlePhr
     }
     let first = tokens.get(cursor)?;
     loop {
+        // Without a limit, a long run of nouns is read again from each of its words.
+        if cursor - start > MAX_PHRASE_TOKENS {
+            return None;
+        }
         let token = tokens.get(cursor)?;
         if token.kind.is_upos(UPOS::ADV)
             && !tokens.get(cursor + 2).is_some_and(|t| {

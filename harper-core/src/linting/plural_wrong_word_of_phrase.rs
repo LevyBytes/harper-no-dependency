@@ -139,7 +139,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Wrong letters capitalized due to how `Suggstion::replace_with_match_case` works by index."]
     fn corrects_line_of_codes_title_case() {
         assert_suggestion_result(
             "A simple tool for Line Of Codes (LOC) calculation.",

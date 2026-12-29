@@ -38,12 +38,15 @@ pub fn lint_one_input(
         count: _,
         ignore,
         only,
+        enable,
         keep_overlapping_lints,
         dialect,
         weirpack_inputs: _,
         color: _,
         format: _,
         quiet: _,
+        fix,
+        unhaper,
         no_parallel: _,
     } = lint_options;
 
@@ -92,17 +95,44 @@ pub fn lint_one_input(
                 }
 
                 // Turn specified rules on or off
-                configure_lint_group(&mut lint_group, only, ignore);
+                configure_lint_group(&mut lint_group, only, enable, ignore);
 
                 // Run the linter, getting back a map of rule name -> lints
                 let mut named_lints = lint_group.organized_lints(&doc);
 
                 // Lint counts, for brief reporting
                 let lint_count_before = named_lints.values().map(|v| v.len()).sum::<usize>();
-                if !keep_overlapping_lints {
+                if !keep_overlapping_lints || *fix {
                     remove_overlaps_map(&mut named_lints);
                 }
                 let lint_count_after = named_lints.values().map(|v| v.len()).sum::<usize>();
+
+                if *fix || unhaper.is_some() {
+                    // Without `--fix`, only the edits of `--unhaper` are made.
+                    if !*fix {
+                        named_lints.clear();
+                    }
+
+                    crate::fix::fix_one_input(
+                        &current.plain_path(),
+                        single_input.as_file().map(|file| file.path().as_path()),
+                        &doc,
+                        &named_lints,
+                        crate::fix::FixOptions {
+                            fix: *fix,
+                            word_choice: lint_group.config.is_rule_enabled("MarkWordChoice"),
+                            unhaper: unhaper.as_ref(),
+                        },
+                    )?;
+
+                    return Ok(LintOneResult {
+                        lint_kinds,
+                        lint_rules,
+                        lint_kind_rule_pairs,
+                        spellos,
+                        json,
+                    });
+                }
 
                 // Extract the lint kinds and rules etc. for reporting
                 (lint_kinds, lint_rules) = count_lint_kinds_and_rules(&named_lints);
@@ -181,10 +211,17 @@ pub fn lint_one_input(
 fn configure_lint_group(
     lint_group: &mut LintGroup,
     only: &Option<Vec<String>>,
+    enable: &Option<Vec<String>>,
     ignore: &Option<Vec<String>>,
 ) {
     if let Some(rules) = only {
         lint_group.set_all_rules_to(Some(false));
+        rules
+            .iter()
+            .for_each(|rule| lint_group.config.set_rule_enabled(rule, true));
+    }
+
+    if let Some(rules) = enable {
         rules
             .iter()
             .for_each(|rule| lint_group.config.set_rule_enabled(rule, true));

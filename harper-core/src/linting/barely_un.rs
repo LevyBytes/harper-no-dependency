@@ -70,16 +70,17 @@ impl<D: Dictionary> ExprLinter for BarelyUn<D> {
 
 #[cfg(test)]
 mod tests {
-    use crate::linting::tests::{assert_no_lints, assert_suggestion_result};
+    use crate::linting::tests::assert_suggestion_result;
 
     use super::BarelyUn;
     use crate::spell::FstDictionary;
 
     #[test]
-    fn dont_crash_at_line_break() {
-        assert_no_lints(
+    fn fix_across_line_break() {
+        assert_suggestion_result(
             "He was barely\n unconscious",
             BarelyUn::new(FstDictionary::curated()),
+            "He was barely\n conscious",
         );
     }
 

@@ -1,0 +1,211 @@
+use crate::char_ext::CharExt;
+use crate::linting::{Lint, LintKind, Linter, Suggestion};
+use crate::{Document, Token};
+
+/// The name of a character that has no visible form, if it is one.
+fn invisible_name(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{00AD}' => "soft hyphen",
+        '\u{034F}' => "combining grapheme joiner",
+        '\u{061C}' => "Arabic letter mark",
+        '\u{180E}' => "Mongolian vowel separator",
+        '\u{200B}' => "zero width space",
+        '\u{200C}' => "zero width non-joiner",
+        '\u{200D}' => "zero width joiner",
+        '\u{200E}' => "left-to-right mark",
+        '\u{200F}' => "right-to-left mark",
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => "text direction control",
+        '\u{2060}' => "word joiner",
+        '\u{2061}'..='\u{2064}' => "invisible operator",
+        '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => "variation selector",
+        '\u{FEFF}' => "zero width no-break space",
+        '\u{E0000}'..='\u{E007F}' => "tag character",
+        _ => return None,
+    })
+}
+
+/// The name of a space that is not the ordinary one, if it is one.
+fn odd_space_name(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{00A0}' => "no-break space",
+        '\u{1680}' => "Ogham space mark",
+        '\u{2000}' | '\u{2002}' => "en space",
+        '\u{2001}' | '\u{2003}' => "em space",
+        '\u{2004}' => "three-per-em space",
+        '\u{2005}' => "four-per-em space",
+        '\u{2006}' => "six-per-em space",
+        '\u{2007}' => "figure space",
+        '\u{2008}' => "punctuation space",
+        '\u{2009}' => "thin space",
+        '\u{200A}' => "hair space",
+        '\u{202F}' => "narrow no-break space",
+        '\u{205F}' => "medium mathematical space",
+        '\u{3000}' => "ideographic space",
+        _ => return None,
+    })
+}
+
+/// Whether a character has a use where it stands, so that it is no mark.
+fn has_a_use(c: char, at: usize, source: &[char]) -> bool {
+    let before = at.checked_sub(1).and_then(|i| source.get(i)).copied();
+    let after = source.get(at + 1).copied();
+    // Letters of scripts that join, and emoji, are not Latin and not ASCII.
+    let joins = |c: Option<char>| {
+        c.is_some_and(|c| {
+            !c.is_ascii()
+                && !c.is_english_lingual()
+                && !c.is_whitespace()
+                && invisible_name(c).is_none()
+                && odd_space_name(c).is_none()
+        })
+    };
+
+    match c {
+        // A byte order mark starts a file.
+        '\u{FEFF}' => at == 0,
+        // These join or part letters of Arabic and Indic scripts, and join emoji.
+        '\u{200C}' | '\u{200D}' => joins(before) || joins(after),
+        // These choose the form of the symbol before them.
+        '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => {
+            before.is_some_and(|c| !c.is_ascii_alphabetic() && !c.is_whitespace())
+        }
+        // These order text that runs from right to left.
+        '\u{061C}' | '\u{200E}' | '\u{200F}' => joins(before) || joins(after),
+        _ => false,
+    }
+}
+
+/// The tokens that hold one character each which no lexer knows. Code is a longer token.
+fn lone_characters<'a>(document: &'a Document) -> impl Iterator<Item = (&'a Token, char)> + 'a {
+    let source = document.get_source();
+
+    document
+        .get_tokens()
+        .iter()
+        .filter(|token| token.kind.is_unlintable() && token.span.len() == 1)
+        .map(|token| (token, source[token.span.start]))
+}
+
+/// Flags characters that have no visible form, such as a zero width space inside a word.
+pub(super) struct MarkInvisibleCharacters;
+
+impl Linter for MarkInvisibleCharacters {
+    fn lint(&mut self, document: &Document) -> Vec<Lint> {
+        let source = document.get_source();
+
+        lone_characters(document)
+            .filter(|(token, c)| !has_a_use(*c, token.span.start, source))
+            .filter_map(|(token, c)| {
+                let name = invisible_name(c)?;
+                Some(Lint {
+                    span: token.span,
+                    lint_kind: LintKind::Formatting,
+                    suggestions: vec![Suggestion::Remove],
+                    message: format!(
+                        "An invisible character is here: U+{:04X}, {name}.",
+                        c as u32
+                    ),
+                    priority: 63,
+                })
+            })
+            .collect()
+    }
+
+    fn description(&self) -> &str {
+        "Flags characters that have no visible form, such as a zero width space, and offers to remove them."
+    }
+}
+
+/// Flags spaces that are not the ordinary one, such as a narrow no-break space.
+pub(super) struct MarkOddSpaces;
+
+impl Linter for MarkOddSpaces {
+    fn lint(&mut self, document: &Document) -> Vec<Lint> {
+        lone_characters(document)
+            .filter_map(|(token, c)| {
+                let name = odd_space_name(c)?;
+                Some(Lint {
+                    span: token.span,
+                    lint_kind: LintKind::Formatting,
+                    suggestions: vec![Suggestion::ReplaceWith(vec![' '])],
+                    message: format!(
+                        "This space is not an ordinary one: U+{:04X}, {name}.",
+                        c as u32
+                    ),
+                    priority: 63,
+                })
+            })
+            .collect()
+    }
+
+    fn description(&self) -> &str {
+        "Flags spaces that are not the ordinary one, such as a no-break space or a thin space, and offers an ordinary space."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MarkInvisibleCharacters, MarkOddSpaces};
+    use crate::linting::tests::{assert_lint_count, assert_no_lints, assert_suggestion_result};
+
+    #[test]
+    fn removes_invisible_characters() {
+        assert_suggestion_result(
+            "A zero\u{200B}width space, a soft\u{00AD}hyphen and a word\u{2060} joiner\u{FEFF}.",
+            MarkInvisibleCharacters,
+            "A zerowidth space, a softhyphen and a word joiner.",
+        );
+    }
+
+    #[test]
+    fn flags_tags_and_direction_controls() {
+        assert_lint_count(
+            "Hidden\u{E0041}\u{E0042} text and \u{202E}reversed\u{202C} text.",
+            MarkInvisibleCharacters,
+            4,
+        );
+    }
+
+    #[test]
+    fn allows_characters_in_use() {
+        for text in [
+            "\u{FEFF}A file may start with a byte order mark.",
+            "A family: \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}.",
+            "Persian: \u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}.",
+            "A heart \u{2764}\u{FE0F} and a keycap 1\u{FE0F}\u{20E3}.",
+            "Plain text.",
+        ] {
+            assert_no_lints(text, MarkInvisibleCharacters);
+        }
+    }
+
+    #[test]
+    fn flags_a_selector_after_a_letter() {
+        assert_lint_count("A wor\u{FE00}d.", MarkInvisibleCharacters, 1);
+    }
+
+    #[test]
+    fn replaces_odd_spaces() {
+        assert_suggestion_result(
+            "A\u{202F}narrow space, a\u{00A0}no-break space and a\u{2009}thin space.",
+            MarkOddSpaces,
+            "A narrow space, a no-break space and a thin space.",
+        );
+    }
+
+    #[test]
+    fn allows_ordinary_spaces() {
+        assert_no_lints("Plain text  with\ttabs\n  and line breaks.", MarkOddSpaces);
+    }
+
+    #[test]
+    fn leaves_markdown_code_alone() {
+        use crate::Document;
+        use crate::linting::Linter;
+
+        let document =
+            Document::new_markdown_default_curated("Text and `code\u{200B}with\u{00A0}marks`.");
+        assert!(MarkInvisibleCharacters.lint(&document).is_empty());
+        assert!(MarkOddSpaces.lint(&document).is_empty());
+    }
+}

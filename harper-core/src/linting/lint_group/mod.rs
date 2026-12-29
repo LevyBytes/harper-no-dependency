@@ -375,8 +375,10 @@ use super::be_adjective_confusions;
 use super::closed_compounds;
 use super::gonna_gotta_wanna;
 use super::initialisms;
+use super::mark_cleanup;
 use super::phrase_set_corrections;
 use super::proper_noun_capitalization_linters;
+use super::slop;
 use super::weir_rules;
 
 use crate::{
@@ -657,6 +659,8 @@ impl LintGroup {
         out.merge_from(phrase_set_corrections::lint_group());
         out.merge_from(proper_noun_capitalization_linters::lint_group());
         out.merge_from(closed_compounds::lint_group());
+        out.merge_from(slop::lint_group());
+        out.merge_from(mark_cleanup::lint_group());
         out.merge_from(initialisms::lint_group());
         out.merge_from(be_adjective_confusions::lint_group());
         out.merge_from(gonna_gotta_wanna::lint_group(dialect));

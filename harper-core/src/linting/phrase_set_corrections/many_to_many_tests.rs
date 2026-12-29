@@ -845,7 +845,6 @@ fn correct_holly_grale_network() {
 // HolyWar
 
 #[test]
-#[ignore = "Known failure due to replace_with_match_case working by character index"]
 fn correct_holy_war() {
     assert_suggestion_result(
         "I know it is Holly War about idempotent in HTTP and DELETE",
@@ -1202,7 +1201,6 @@ fn corrects_monumentously() {
 // NervousWreck
 
 #[test]
-#[ignore = "Harper matches case by letter index as 'How Not to Be a Complete NervoUs wreck in an Interview'"]
 fn correct_nerve_wreck_space_title_case() {
     assert_suggestion_result(
         "How Not to Be a Complete Nerve Wreck in an Interview",

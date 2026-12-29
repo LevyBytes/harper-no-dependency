@@ -1,0 +1,573 @@
+//! Rules for the habits of text that a language model wrote and nobody edited: stock words, filler,
+//! announcements and a few sentence shapes. One of them alone proves nothing about a text, so every
+//! rule here is off until a user turns it on.
+
+mod contrast;
+mod dashes;
+mod phrase_flagger;
+mod self_answered_question;
+mod trailing_analysis;
+
+use super::LintGroup;
+use contrast::SlopContrast;
+use dashes::SlopDashes;
+use phrase_flagger::{Entry, PhraseFlagger};
+use self_answered_question::SlopSelfAnsweredQuestion;
+use trailing_analysis::SlopTrailingAnalysis;
+
+/// The names of the rules of this module. All of them are off by default.
+pub const RULES: &[&str] = &[
+    "SlopContrast",
+    "SlopDashes",
+    "SlopFiction",
+    "SlopFillerPhrases",
+    "SlopIntensifiers",
+    "SlopJargon",
+    "SlopOpeners",
+    "SlopPuffery",
+    "SlopSelfAnsweredQuestion",
+    "SlopSignposts",
+    "SlopTrailingAnalysis",
+    "SlopVagueAttribution",
+    "SlopWords",
+];
+
+const WORDS: &[Entry] = &[
+    ("beacon", &[]),
+    ("bolster", &[]),
+    ("bolstered", &[]),
+    ("bolstering", &[]),
+    ("bolsters", &[]),
+    ("commendable", &[]),
+    ("cutting-edge", &[]),
+    ("delve", &[]),
+    ("delved", &[]),
+    ("delves", &[]),
+    ("delving", &[]),
+    ("elevate", &[]),
+    ("elevated", &[]),
+    ("elevates", &[]),
+    ("elevating", &[]),
+    ("embark", &[]),
+    ("embarked", &[]),
+    ("embarking", &[]),
+    ("embarks", &[]),
+    ("empower", &[]),
+    ("empowered", &[]),
+    ("empowering", &[]),
+    ("empowers", &[]),
+    ("ever-changing", &[]),
+    ("ever-evolving", &[]),
+    ("facilitate", &["help"]),
+    ("facilitated", &["helped"]),
+    ("facilitates", &["helps"]),
+    ("facilitating", &["helping"]),
+    ("foster", &[]),
+    ("fostered", &[]),
+    ("fostering", &[]),
+    ("fosters", &[]),
+    ("garner", &["get"]),
+    ("garnered", &["got"]),
+    ("garnering", &["getting"]),
+    ("garners", &["gets"]),
+    ("groundbreaking", &[]),
+    ("harnessed", &["used"]),
+    ("harnessing", &["using"]),
+    ("intricacies", &[]),
+    ("intricate", &[]),
+    ("leverage", &[]),
+    ("leveraged", &[]),
+    ("leverages", &[]),
+    ("leveraging", &[]),
+    ("meticulous", &[]),
+    ("meticulously", &[]),
+    ("multifaceted", &[]),
+    ("paradigm", &[]),
+    ("paramount", &[]),
+    ("pivotal", &[]),
+    ("realm", &[]),
+    ("robust", &[]),
+    ("seamless", &[]),
+    ("seamlessly", &[]),
+    ("showcase", &["show"]),
+    ("showcased", &["showed"]),
+    ("showcases", &["shows"]),
+    ("showcasing", &["showing"]),
+    ("streamline", &[]),
+    ("streamlined", &[]),
+    ("streamlines", &[]),
+    ("streamlining", &[]),
+    ("supercharge", &[]),
+    ("supercharged", &[]),
+    ("supercharges", &[]),
+    ("supercharging", &[]),
+    ("synergies", &[]),
+    ("synergy", &[]),
+    ("tapestry", &[]),
+    ("transformative", &[]),
+    ("underscore", &[]),
+    ("underscored", &[]),
+    ("underscores", &[]),
+    ("underscoring", &[]),
+    ("unleash", &[]),
+    ("unleashed", &[]),
+    ("unleashes", &[]),
+    ("unleashing", &[]),
+    ("utilise", &["use"]),
+    ("utilised", &["used"]),
+    ("utilises", &["uses"]),
+    ("utilising", &["using"]),
+    ("utilize", &["use"]),
+    ("utilized", &["used"]),
+    ("utilizes", &["uses"]),
+    ("utilizing", &["using"]),
+    ("vibrant", &[]),
+];
+
+const INTENSIFIERS: &[Entry] = &[
+    ("actually", &[]),
+    ("arguably", &[]),
+    ("basically", &[]),
+    ("crucially", &[]),
+    ("deeply", &[]),
+    ("essentially", &[]),
+    ("fundamentally", &[]),
+    ("genuinely", &[]),
+    ("honestly", &[]),
+    ("importantly", &[]),
+    ("inevitably", &[]),
+    ("inherently", &[]),
+    ("interestingly", &[]),
+    ("just", &[]),
+    ("literally", &[]),
+    ("notably", &[]),
+    ("really", &[]),
+    ("remarkably", &[]),
+    ("simply", &[]),
+    ("truly", &[]),
+    ("undoubtedly", &[]),
+];
+
+const FILLER_PHRASES: &[Entry] = &[
+    ("as a matter of fact", &[]),
+    ("at its core", &[]),
+    ("at the end of the day", &[]),
+    ("at this point in time", &["now"]),
+    ("due to the fact that", &["because"]),
+    ("going forward", &[]),
+    ("in a world where", &[]),
+    ("in order to", &["to"]),
+    ("in terms of", &[]),
+    ("in the age of", &[]),
+    ("in the world of", &[]),
+    ("in today's digital age", &[]),
+    ("in today's fast-paced world", &[]),
+    ("in today's world", &[]),
+    ("it bears mentioning that", &[]),
+    ("it goes without saying", &[]),
+    ("it is important to note that", &[]),
+    ("it is worth noting that", &[]),
+    ("it should be noted that", &[]),
+    ("it's important to note that", &[]),
+    ("it's worth noting", &[]),
+    ("it's worth noting that", &[]),
+    ("moving forward", &[]),
+    ("needless to say", &[]),
+    ("the fact of the matter is", &[]),
+    ("the reality is", &[]),
+    ("the truth is", &[]),
+    ("when it comes to", &[]),
+    ("with regard to", &["about"]),
+];
+
+const OPENERS: &[Entry] = &[
+    ("and that's okay", &[]),
+    ("buckle up", &[]),
+    ("can we talk about", &[]),
+    ("here's the deal", &[]),
+    ("here's the kicker", &[]),
+    ("here's the thing", &[]),
+    ("here's what i mean", &[]),
+    ("here's what most people miss", &[]),
+    ("here's what nobody tells you", &[]),
+    ("here's where it gets interesting", &[]),
+    ("here's why that matters", &[]),
+    ("i'll be honest", &[]),
+    ("imagine a world where", &[]),
+    ("in this article", &[]),
+    ("let me be clear", &[]),
+    ("let me walk you through", &[]),
+    ("let that sink in", &[]),
+    ("let's be clear", &[]),
+    ("let's be honest", &[]),
+    ("let's break it down", &[]),
+    ("let's break this down", &[]),
+    ("let's dive in", &[]),
+    ("let's dive into", &[]),
+    ("let's explore", &[]),
+    ("let's take a closer look", &[]),
+    ("let's unpack", &[]),
+    ("make no mistake", &[]),
+    ("plot twist", &[]),
+    ("spoiler alert", &[]),
+    ("the part everyone misses", &[]),
+    ("the part most people skip", &[]),
+    ("the uncomfortable truth is", &[]),
+    ("think about it", &[]),
+    ("think of it as", &[]),
+    ("what if i told you", &[]),
+    ("what most people get wrong", &[]),
+    ("you already know this", &[]),
+];
+
+const PUFFERY: &[Entry] = &[
+    ("a beacon of", &[]),
+    ("a pivotal moment", &[]),
+    ("a symphony of", &[]),
+    ("a testament to", &[]),
+    ("define the next era", &[]),
+    ("ever-evolving landscape", &[]),
+    ("functions as a", &["is a"]),
+    ("functions as an", &["is an"]),
+    ("game changer", &[]),
+    ("game-changer", &[]),
+    ("nothing short of", &[]),
+    ("paradigm shift", &[]),
+    ("plays a crucial role", &[]),
+    ("plays a pivotal role", &[]),
+    ("plays a vital role", &[]),
+    ("rich tapestry", &[]),
+    ("serves as a", &["is a"]),
+    ("serves as an", &["is an"]),
+    ("solidifies its position", &[]),
+    ("solidifying its position", &[]),
+    ("stands as a", &["is a"]),
+    ("stands as an", &["is an"]),
+    ("the consequences are real", &[]),
+    ("the implications are significant", &[]),
+    ("the reasons are structural", &[]),
+    ("the stakes are high", &[]),
+    ("this changes everything", &[]),
+    ("underscores its significance", &[]),
+    ("underscores the importance", &[]),
+    ("will fundamentally reshape", &[]),
+];
+
+const JARGON: &[Entry] = &[
+    ("circle back", &["return"]),
+    ("circled back", &["returned"]),
+    ("circling back", &["returning"]),
+    ("deep dive", &["analysis"]),
+    ("double down", &["commit"]),
+    ("doubled down", &["committed"]),
+    ("doubling down", &["committing"]),
+    ("lean into", &["accept", "embrace"]),
+    ("leaning into", &["accepting", "embracing"]),
+    ("move the needle", &["make a difference"]),
+    ("on the same page", &["agreed"]),
+    ("pain points", &["problems"]),
+    ("take a step back", &["reconsider"]),
+    ("thought leader", &[]),
+    ("thought leaders", &[]),
+    ("thought leadership", &[]),
+    ("touch base", &["talk"]),
+    ("value add", &[]),
+];
+
+const VAGUE_ATTRIBUTION: &[Entry] = &[
+    ("critics argue", &[]),
+    ("experts agree", &[]),
+    ("experts argue", &[]),
+    ("experts believe", &[]),
+    ("experts say", &[]),
+    ("industry reports suggest", &[]),
+    ("it is believed that", &[]),
+    ("it is often said", &[]),
+    ("it is widely believed", &[]),
+    ("many argue", &[]),
+    ("many believe", &[]),
+    ("observers note", &[]),
+    ("one might argue", &[]),
+    ("research shows", &[]),
+    ("research suggests", &[]),
+    ("some argue", &[]),
+    ("studies show", &[]),
+    ("studies suggest", &[]),
+    ("widely regarded as", &[]),
+];
+
+const SIGNPOSTS: &[Entry] = &[
+    ("all in all", &[]),
+    ("challenges and future prospects", &[]),
+    ("despite its challenges", &[]),
+    ("despite these challenges", &[]),
+    ("in a nutshell", &[]),
+    ("in closing", &[]),
+    ("in conclusion", &[]),
+    ("in essence", &[]),
+    ("in summary", &[]),
+    ("to sum up", &[]),
+    ("to summarise", &[]),
+    ("to summarize", &[]),
+];
+
+const FICTION: &[Entry] = &[
+    ("a breath he didn't know he was holding", &[]),
+    ("a breath she didn't know she was holding", &[]),
+    ("a mix of excitement and", &[]),
+    ("barely above a whisper", &[]),
+    ("ethereal glow", &[]),
+    ("eyes glinted", &[]),
+    ("heart pounded in her chest", &[]),
+    ("heart pounded in his chest", &[]),
+    ("heart pounding in her chest", &[]),
+    ("heart pounding in his chest", &[]),
+    ("palpable tension", &[]),
+    ("sent shivers down", &[]),
+    ("shiver down her spine", &[]),
+    ("shiver down his spine", &[]),
+    ("shivers down her spine", &[]),
+    ("shivers down his spine", &[]),
+    ("the tension was palpable", &[]),
+];
+
+/// A rule for phrases: its name, its phrases, its message, its description, whether a phrase can be
+/// offered for removal, and whether it counts only at the start of a clause.
+type PhraseRule = (
+    &'static str,
+    &'static [Entry],
+    &'static str,
+    &'static str,
+    bool,
+    bool,
+);
+
+pub fn lint_group() -> LintGroup {
+    let mut group = LintGroup::empty();
+
+    let phrase_rules: [PhraseRule; 9] = [
+        (
+            "SlopWords",
+            WORDS,
+            "`{}` is a stock word of machine-written text. A plainer word usually says more.",
+            "Flags words that language models overuse, such as `delve`, `tapestry` and `utilize`.",
+            false,
+            false,
+        ),
+        (
+            "SlopIntensifiers",
+            INTENSIFIERS,
+            "`{}` often adds nothing here. Keep it only if it carries emphasis, doubt or contrast.",
+            "Flags adverbs that are often empty, such as `really`, `truly` and `fundamentally`.",
+            true,
+            false,
+        ),
+        (
+            "SlopFillerPhrases",
+            FILLER_PHRASES,
+            "`{}` delays the point. The sentence usually works without it.",
+            "Flags filler phrases, such as `it's worth noting that` and `at the end of the day`.",
+            true,
+            false,
+        ),
+        (
+            "SlopOpeners",
+            OPENERS,
+            "`{}` announces a point instead of making it. State the point.",
+            "Flags phrases that announce what comes next, such as `here's the thing` and `let's dive in`.",
+            false,
+            true,
+        ),
+        (
+            "SlopPuffery",
+            PUFFERY,
+            "`{}` claims importance without showing it. State the fact and let the reader judge.",
+            "Flags phrases that inflate importance, such as `stands as a testament` and `plays a vital role`.",
+            false,
+            false,
+        ),
+        (
+            "SlopJargon",
+            JARGON,
+            "`{}` is business jargon. Plain words are clearer.",
+            "Flags business jargon, such as `deep dive` and `circle back`.",
+            false,
+            false,
+        ),
+        (
+            "SlopVagueAttribution",
+            VAGUE_ATTRIBUTION,
+            "`{}` names no source. Name who said it, or drop the claim.",
+            "Flags claims with an unnamed source, such as `experts agree` and `studies show`.",
+            false,
+            false,
+        ),
+        (
+            "SlopSignposts",
+            SIGNPOSTS,
+            "`{}` announces a summary. End on the last concrete point.",
+            "Flags phrases that announce a conclusion, such as `in conclusion` and `to sum up`.",
+            false,
+            true,
+        ),
+        (
+            "SlopFiction",
+            FICTION,
+            "`{}` is a stock phrase of machine-written stories.",
+            "Flags stock phrases of machine-written fiction, such as `barely above a whisper`.",
+            false,
+            false,
+        ),
+    ];
+
+    for (name, entries, message, description, removable, at_start) in phrase_rules {
+        group.add_chunk_expr_linter(
+            name,
+            PhraseFlagger::new(entries, message, description, removable, at_start),
+        );
+    }
+
+    group.add("SlopContrast", SlopContrast);
+    group.add("SlopDashes", SlopDashes);
+    group.add("SlopSelfAnsweredQuestion", SlopSelfAnsweredQuestion);
+    group.add("SlopTrailingAnalysis", SlopTrailingAnalysis);
+
+    group.set_all_rules_to(Some(true));
+
+    group
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{RULES, lint_group};
+    use crate::linting::tests::{assert_lint_count, assert_no_lints, assert_suggestion_result};
+    use crate::linting::{LintGroup, Linter};
+    use crate::spell::FstDictionary;
+    use crate::{Dialect, Document};
+
+    #[test]
+    fn rules_are_listed() {
+        let group = lint_group();
+        let names: BTreeSet<&str> = group.iter_keys().collect();
+        assert_eq!(names, RULES.iter().copied().collect());
+    }
+
+    #[test]
+    fn off_by_default() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        for rule in RULES {
+            assert!(!group.config.is_rule_enabled(rule), "{rule}");
+        }
+
+        let document = Document::new_plain_english_curated(
+            "Let's delve into it. It's worth noting that experts agree.",
+        );
+        let lints = group.organized_lints(&document);
+        assert!(lints.keys().all(|rule| !RULES.contains(&rule.as_str())));
+    }
+
+    #[test]
+    fn replaces_words() {
+        assert_suggestion_result(
+            "We Utilize the cache, and it facilitates reuse.",
+            lint_group(),
+            "We Use the cache, and it helps reuse.",
+        );
+    }
+
+    #[test]
+    fn flags_words_without_replacement() {
+        assert_lint_count("We delve into a tapestry.", lint_group(), 2);
+    }
+
+    #[test]
+    fn removes_filler_inside_a_clause() {
+        assert_suggestion_result(
+            "The cache is really fast and it is truly small.",
+            lint_group(),
+            "The cache is fast and it is small.",
+        );
+    }
+
+    #[test]
+    fn replaces_filler() {
+        assert_suggestion_result(
+            "We cache it in order to save time.",
+            lint_group(),
+            "We cache it to save time.",
+        );
+    }
+
+    #[test]
+    fn flags_filler_at_the_start_without_removal() {
+        let document = Document::new_plain_english_curated("Honestly, it works.");
+        let lints = lint_group().lint(&document);
+        assert_eq!(lints.len(), 1);
+        assert!(lints[0].suggestions.is_empty());
+    }
+
+    #[test]
+    fn matches_curly_apostrophes_capitals_and_line_breaks() {
+        for text in [
+            "Here\u{2019}s the thing about caches.",
+            "HERE'S THE THING about caches.",
+            "Here's the\n    thing about caches.",
+        ] {
+            assert_lint_count(text, lint_group(), 1);
+        }
+    }
+
+    #[test]
+    fn replaces_puffery_and_jargon() {
+        assert_suggestion_result(
+            "The app serves as a hub. We will circle back.",
+            lint_group(),
+            "The app is a hub. We will return.",
+        );
+    }
+
+    #[test]
+    fn flags_each_phrase_kind() {
+        for text in [
+            "Experts agree on this.",
+            "In conclusion, it works.",
+            "Her voice was barely above a whisper.",
+            "The launch plays a vital role.",
+            "Let's dive in.",
+        ] {
+            assert_lint_count(text, lint_group(), 1);
+        }
+    }
+
+    #[test]
+    fn openers_and_signposts_count_at_the_start_of_a_clause() {
+        for text in [
+            "It is hard to think about it because the code is long.",
+            "The plot twist was a surprise.",
+            "ICER was counted to summarize the cost of two regimens.",
+        ] {
+            assert_no_lints(text, lint_group());
+        }
+        for text in [
+            "Think about it: the code is long.",
+            "Well, here's the thing about caches.",
+            "To summarize, the cost is low.",
+        ] {
+            assert_lint_count(text, lint_group(), 1);
+        }
+    }
+
+    #[test]
+    fn allows_plain_text() {
+        for text in [
+            "The team shipped the cache on Tuesday.",
+            "It cut the review time from 30 minutes to 8.",
+            "A justice of the peace signed it.",
+            "The test harness runs each case.",
+        ] {
+            assert_no_lints(text, lint_group());
+        }
+    }
+}

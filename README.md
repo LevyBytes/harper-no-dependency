@@ -51,6 +51,12 @@ List every rule with its description:
 harper-cli config
 ```
 
+Turn on rules that are off by default, by name or by group:
+
+```sh
+harper-cli lint --enable Slop,MarkCleanup README.md
+```
+
 To check as you type, connect `harper-ls` to your editor with the pages linked under Contents.
 
 ## Differences from Upstream
@@ -92,6 +98,37 @@ To check as you type, connect `harper-ls` to your editor with the pages linked u
 - In HTML, text such as `AT&T` is read as one piece.
 - In AsciiDoc, code, anchors and macros are left out.
 - In commit messages, `fixup!`, `squash!` and `amend!` are left out, and a line such as `Note: ...` is checked unless it is one of the trailers at the end.
+
+### Rules That Are Off by Default
+
+Two groups of rules run only when you turn them on. In `harper-cli`, use `--enable` with rule names or with `Slop` and `MarkCleanup`. In `harper-ls`, set a rule to `true` under `linters`.
+
+- **AI writing patterns** (`Slop`): 13 rules for the habits of text that a language model wrote and nobody edited. `SlopWords`, `SlopIntensifiers`, `SlopFillerPhrases`, `SlopOpeners`, `SlopPuffery`, `SlopJargon`, `SlopVagueAttribution`, `SlopSignposts` and `SlopFiction` flag words and phrases. `SlopContrast` flags "It's not X, it's Y", `SlopTrailingAnalysis` flags ", highlighting its importance", `SlopSelfAnsweredQuestion` flags "The result? Chaos.", and `SlopDashes` flags em dashes beyond a few. One such habit proves nothing about who wrote a text.
+- **Mark cleanup** (`MarkCleanup`): `MarkInvisibleCharacters` flags characters without a visible form, such as a zero width space. `MarkOddSpaces` flags spaces that are not the ordinary one. `MarkLookalikeLetters` flags a word that mixes Latin letters with look-alike letters of another script. `MarkChatbotResidue` flags leftovers of a chatbot, such as `[cite: 1]` and `utm_source=chatgpt.com`.
+
+`MarkWordChoice` is for a mark that a reader cannot see at all. A text generator can prefer, at each place, the words that a key picks from the few words before, and a program with the key finds the text again by counting. The rule offers another wording with the same meaning, such as "to" for "in order to", "isn't" for "is not" or "everybody" for "everyone", from a table of over 300 lines and patterns for short forms and for "that". Each change counts for the word itself and the few words after it, so the rule spaces its changes to reach as much of the text as it can. It leaves names, quotations, code and set phrases alone.
+
+`harper-cli lint --only MarkCleanup --fix notes.md` applies the fixes of the named rules and writes the file back. Text that has no file is printed. `--fix` needs `--only`. With `MarkWordChoice`, it then says how many words the changes reach and names the longest stretches that they do not reach:
+
+```text
+notes.md: 38 fixes applied: MarkWordChoice 38
+notes.md: the changes reach 171 of 256 words (66%), counting the four tokens after each change. This is an estimate.
+notes.md:9:290: 14 words in a row without a change
+```
+
+How much a text gives the rule to work with depends on how it is written. An essay with many connecting words came to 66%, and a terse technical README to 3%. A stretch that the rule does not reach keeps its mark until somebody rewords it, and only the holder of the key can count what is left.
+
+### Unhaper
+
+`harper-cli lint --unhaper notes.md` is the reverse of Harper: it puts a few small mistakes into a text. The name has a typo on purpose.
+
+- **Typos**: "teh", "seperate", two letters that change places, a lost or doubled letter, the key next to the right one. A typo is never another word, and it keeps the first and the last letter of a word that has no well-known misspelling.
+- **Slips**: "there" for "their", "its" for "it's", "dont", "the the", a lost comma.
+- **Letters of another script that look the same**: by far the rarest, at most about one edit in 25.
+
+About 3 words of a hundred get an edit. `--unhaper-rate` sets another number from 1 to 50, and `--seed` gives other edits for the same text. Names, quotations, code, headings and words joined by a hyphen or a period stay as they are. A file is written back in place, and text that has no file is printed.
+
+With `--fix`, the edits go where the fixes do not reach: `harper-cli lint --only MarkCleanup --fix --unhaper notes.md`. On the essay above, the fixes and 3 edits at a rate of 10 reach 71% of the words, and 23 edits at a rate of 25 reach 91%. Harper finds most of these edits again, which is the joke.
 
 ### Command Line
 

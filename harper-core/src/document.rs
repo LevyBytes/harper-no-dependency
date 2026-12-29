@@ -156,6 +156,7 @@ impl Document {
     fn apply_fixups(&mut self) {
         self.condense_spaces();
         self.condense_newlines();
+        self.condense_line_breaks();
         self.newlines_to_breaks();
         self.condense_dotted_initialisms();
         self.condense_number_suffixes();
@@ -217,6 +218,34 @@ impl Document {
                 }
             }
         }
+    }
+
+    /// Makes one token of a line break and the spaces next to it, such as the indentation of the
+    /// next line. Then one token of whitespace is between two words, whether or not a line ends there.
+    /// A line that holds only spaces counts as an empty one.
+    fn condense_line_breaks(&mut self) {
+        let lines = |kind: &TokenKind| match kind {
+            TokenKind::Newline(count) => *count,
+            _ => 0,
+        };
+
+        let mut condensed: Vec<Token> = Vec::with_capacity(self.tokens.len());
+
+        for token in std::mem::take(&mut self.tokens) {
+            if let Some(last) = condensed.last_mut()
+                && last.kind.is_whitespace()
+                && token.kind.is_whitespace()
+                && last.span.end == token.span.start
+                && lines(&last.kind) + lines(&token.kind) > 0
+            {
+                last.kind = TokenKind::Newline(lines(&last.kind) + lines(&token.kind));
+                last.span.end = token.span.end;
+            } else {
+                condensed.push(token);
+            }
+        }
+
+        self.tokens = condensed;
     }
 
     /// Convert all sets of newlines greater than 2 to paragraph breaks.
