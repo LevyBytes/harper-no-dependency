@@ -183,6 +183,18 @@ const FILLER_PHRASES: &[Entry] = &[
     ("with regard to", &["about"]),
 ];
 
+/// Filler phrases that carry what comes after them, as "in a world where" carries a clause. The
+/// sentence does not work without them, so they are flagged and not offered for removal.
+const FILLERS_THAT_STAY: &[&str] = &[
+    "in a world where",
+    "in terms of",
+    "in the age of",
+    "in the world of",
+    "it goes without saying",
+    "it's worth noting",
+    "when it comes to",
+];
+
 const OPENERS: &[Entry] = &[
     ("and that's okay", &[]),
     ("buckle up", &[]),
@@ -262,14 +274,18 @@ const JARGON: &[Entry] = &[
     ("circling back", &["returning"]),
     ("deep dive", &["analysis"]),
     ("double down", &["commit"]),
+    ("double down on", &["commit to"]),
     ("doubled down", &["committed"]),
+    ("doubled down on", &["committed to"]),
     ("doubling down", &["committing"]),
+    ("doubling down on", &["committing to"]),
     ("lean into", &["accept", "embrace"]),
     ("leaning into", &["accepting", "embracing"]),
     ("move the needle", &["make a difference"]),
     ("on the same page", &["agreed"]),
     ("pain points", &["problems"]),
     ("take a step back", &["reconsider"]),
+    ("take a step back from", &["reconsider"]),
     ("thought leader", &[]),
     ("thought leaders", &[]),
     ("thought leadership", &[]),
@@ -341,7 +357,7 @@ type PhraseRule = (
     &'static [Entry],
     &'static str,
     &'static str,
-    bool,
+    Option<&'static [&'static str]>,
     bool,
 );
 
@@ -354,7 +370,7 @@ pub fn lint_group() -> LintGroup {
             WORDS,
             "`{}` is a stock word of machine-written text. A plainer word usually says more.",
             "Flags words that language models overuse, such as `delve`, `tapestry` and `utilize`.",
-            false,
+            None,
             false,
         ),
         (
@@ -362,7 +378,7 @@ pub fn lint_group() -> LintGroup {
             INTENSIFIERS,
             "`{}` often adds nothing here. Keep it only if it carries emphasis, doubt or contrast.",
             "Flags adverbs that are often empty, such as `really`, `truly` and `fundamentally`.",
-            true,
+            Some(&[]),
             false,
         ),
         (
@@ -370,7 +386,7 @@ pub fn lint_group() -> LintGroup {
             FILLER_PHRASES,
             "`{}` delays the point. The sentence usually works without it.",
             "Flags filler phrases, such as `it's worth noting that` and `at the end of the day`.",
-            true,
+            Some(FILLERS_THAT_STAY),
             false,
         ),
         (
@@ -378,7 +394,7 @@ pub fn lint_group() -> LintGroup {
             OPENERS,
             "`{}` announces a point instead of making it. State the point.",
             "Flags phrases that announce what comes next, such as `here's the thing` and `let's dive in`.",
-            false,
+            None,
             true,
         ),
         (
@@ -386,7 +402,7 @@ pub fn lint_group() -> LintGroup {
             PUFFERY,
             "`{}` claims importance without showing it. State the fact and let the reader judge.",
             "Flags phrases that inflate importance, such as `stands as a testament` and `plays a vital role`.",
-            false,
+            None,
             false,
         ),
         (
@@ -394,7 +410,7 @@ pub fn lint_group() -> LintGroup {
             JARGON,
             "`{}` is business jargon. Plain words are clearer.",
             "Flags business jargon, such as `deep dive` and `circle back`.",
-            false,
+            None,
             false,
         ),
         (
@@ -402,7 +418,7 @@ pub fn lint_group() -> LintGroup {
             VAGUE_ATTRIBUTION,
             "`{}` names no source. Name who said it, or drop the claim.",
             "Flags claims with an unnamed source, such as `experts agree` and `studies show`.",
-            false,
+            None,
             false,
         ),
         (
@@ -410,7 +426,7 @@ pub fn lint_group() -> LintGroup {
             SIGNPOSTS,
             "`{}` announces a summary. End on the last concrete point.",
             "Flags phrases that announce a conclusion, such as `in conclusion` and `to sum up`.",
-            false,
+            None,
             true,
         ),
         (
@@ -418,7 +434,7 @@ pub fn lint_group() -> LintGroup {
             FICTION,
             "`{}` is a stock phrase of machine-written stories.",
             "Flags stock phrases of machine-written fiction, such as `barely above a whisper`.",
-            false,
+            None,
             false,
         ),
     ];
@@ -566,6 +582,68 @@ mod tests {
             lint_group(),
             "We Did The Analysis Today.",
         );
+    }
+
+    #[test]
+    fn takes_the_preposition_with_the_phrase() {
+        for (text, fixed) in [
+            ("We double down on testing.", "We commit to testing."),
+            ("We doubled down on testing.", "We committed to testing."),
+            (
+                "We are doubling down on testing.",
+                "We are committing to testing.",
+            ),
+            ("We double down.", "We commit."),
+            (
+                "We take a step back from the problem.",
+                "We reconsider the problem.",
+            ),
+            ("We take a step back.", "We reconsider."),
+        ] {
+            assert_suggestion_result(text, lint_group(), fixed);
+        }
+    }
+
+    #[test]
+    fn keeps_filler_that_carries_the_sentence() {
+        for phrase in super::FILLERS_THAT_STAY {
+            assert!(
+                super::FILLER_PHRASES
+                    .iter()
+                    .any(|(filler, _)| filler == phrase),
+                "{phrase}"
+            );
+        }
+
+        for text in [
+            "We live in a world where bugs exist.",
+            "We work in the world of software.",
+            "It is fast in terms of speed.",
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let lints = lint_group().lint(&document);
+            assert_eq!(lints.len(), 1, "{text}");
+            assert!(lints[0].suggestions.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn two_removals_in_a_row_keep_the_article() {
+        // All first suggestions at once, as `harper-cli lint --fix` applies them.
+        let fixed = |text: &str| {
+            let document = Document::new_plain_english_curated(text);
+            let mut fixed: Vec<char> = text.chars().collect();
+            for lint in lint_group().lint(&document).iter().rev() {
+                if let Some(suggestion) = lint.suggestions.first() {
+                    suggestion.apply(lint.span, &mut fixed);
+                }
+            }
+            fixed.iter().collect::<String>()
+        };
+
+        let once = fixed("It is a really deeply old house.");
+        assert_eq!(once, "It is a really old house.");
+        assert_eq!(fixed(&once), "It is an old house.");
     }
 
     #[test]

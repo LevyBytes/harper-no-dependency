@@ -14,7 +14,7 @@ use characters::{MarkInvisibleCharacters, MarkOddSpaces};
 use lookalike_letters::MarkLookalikeLetters;
 use residue::MarkChatbotResidue;
 use word_choice::MarkWordChoice;
-pub use word_choice::{WordReach, word_reach};
+pub use word_choice::{WordReach, reached_tokens, word_reach};
 
 /// The names of the rules of this module. All of them are off by default.
 pub const RULES: &[&str] = &[

@@ -128,9 +128,9 @@ How much a text gives the rule to work with depends on how it is written. An ess
 - **Fillers**: "Well," or "Look," before a sentence, "actually" or "sort of" after "is", "are", "was" and "were", and ", honestly" or ", you know" before the period of a longer sentence. About one edit in four waits for a place that takes one.
 - **Letters of another script that look the same**: by far the rarest, at most about one edit in 25.
 
-About 3 words of a hundred get an edit. `--unhaper-rate` sets another number from 1 to 50, and `--seed` gives other edits for the same text. Names, quotations, code, headings and words joined by a hyphen or a period stay as they are. A file is written back in place, and text that has no file is printed, as with `--fix`.
+About 3 words of a hundred get an edit. `--unhaper-rate` sets another number from 1 to 50, and `--seed` gives other edits for the same text. Names, quotations, code, headings and words joined by a hyphen or a period stay as they are. A file is written back in place, and text that has no file is printed, as with `--fix`. Such text is read as Markdown for the edits, so its code and headings stay as well.
 
-With `--fix`, the edits go where the fixes do not reach: `harper-cli lint --only MarkCleanup --fix --unhaper notes.md`. On the essay above, the fixes and 3 edits at a rate of 10 reach 70% of the words, and 15 edits at a rate of 25 reach 83%. Harper finds most of these edits again, which is the joke.
+With `--fix`, the edits go where the fixes do not reach: `harper-cli lint --only MarkCleanup --fix --unhaper notes.md`. A fix reaches the four tokens after it, and no edit is made there. On the essay above, the fixes and 3 edits at a rate of 10 reach 71% of the words, and 11 edits at a rate of 25 reach 76%. Harper finds most of these edits again, which is the joke.
 
 ### Command Line
 

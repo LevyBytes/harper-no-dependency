@@ -27,6 +27,9 @@ pub struct FixOptions<'a> {
     pub word_choice: bool,
     /// Make the edits of `--unhaper`.
     pub unhaper: Option<&'a Unhaper>,
+    /// The same text read as Markdown, for a text without a file. `--unhaper` goes by it, so
+    /// that code and headings stay as they are.
+    pub as_markdown: Option<&'a Document>,
 }
 
 /// Puts what `write` writes in place of the content of a file.
@@ -47,7 +50,15 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
         return Err(io::Error::other("the path names no file in a folder"));
     };
 
-    // A name that no file has yet. `create_new` never opens a file that is there.
+    // A name that no file has yet. `create_new` never opens a file that is there. Until the new
+    // file has the permissions of the old one, only its owner can read it.
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
     let mut number = 0;
     let (temporary, mut file) = loop {
         let mut temporary_name = OsString::from(".");
@@ -55,11 +66,7 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
         temporary_name.push(format!(".{}.{number}.tmp", std::process::id()));
         let temporary = folder.join(temporary_name);
 
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
+        match options.open(&temporary) {
             Ok(file) => break (temporary, file),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number < 100 => {
                 number += 1
@@ -111,10 +118,11 @@ pub fn fix_one_input(
     }
 
     // The edits of `--unhaper` keep away from the fixes, so no two changes overlap.
+    let read_for_edits = options.as_markdown.unwrap_or(document);
     let mut spans: Vec<Span<char>> = applied.iter().map(|(_, lint)| lint.span).collect();
     let edits = options
         .unhaper
-        .map(|unhaper| edits(document, &spans, unhaper))
+        .map(|unhaper| edits(read_for_edits, &spans, unhaper))
         .unwrap_or_default();
     spans.extend(edits.iter().map(|edit| edit.span));
 
@@ -125,7 +133,9 @@ pub fn fix_one_input(
         .map(|(_, lint)| (lint.span, Some(*lint), None))
         .chain(edits.iter().map(|edit| (edit.span, None, Some(edit))))
         .collect();
-    changes.sort_by_key(|(span, ..)| std::cmp::Reverse(span.start));
+    // From the end of the text to its start. Of two changes that start at one place, the one
+    // that inserts there comes last, so the places of the other still hold.
+    changes.sort_by_key(|(span, ..)| std::cmp::Reverse((span.start, span.end)));
     for (span, lint, edit) in changes {
         if let Some(lint) = lint {
             lint.suggestions[0].apply(span, &mut fixed);
@@ -176,7 +186,7 @@ pub fn fix_one_input(
     }
 
     if options.word_choice || options.unhaper.is_some() {
-        let reach = word_reach(document, &spans);
+        let reach = word_reach(read_for_edits, &spans);
         let percent = (reach.reached * 100).checked_div(reach.words).unwrap_or(0);
         eprintln!(
             "{shown_path}: the changes reach {} of {} words ({percent}%), counting the four tokens after each change. This is an estimate.",
@@ -253,6 +263,30 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the old text");
         assert_eq!(names_in(root.path()), ["note.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_new_file_is_private_while_it_is_written() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = harper_tempdir::tempdir().unwrap();
+        let file = root.path().join("note.md");
+        std::fs::write(&file, "the old text").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let mut mode_while_written = 0;
+        replace_file(&file, |out| {
+            mode_while_written = out.metadata()?.permissions().mode() & 0o777;
+            out.write_all(b"the new text")
+        })
+        .unwrap();
+
+        assert_eq!(mode_while_written, 0o600);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
     }
 
     #[cfg(unix)]

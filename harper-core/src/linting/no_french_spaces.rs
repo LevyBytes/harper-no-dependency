@@ -1,3 +1,4 @@
+use super::spaces::spaces_before_line_break;
 use super::{Lint, LintKind, Linter, Suggestion};
 use crate::TokenStringExt;
 use crate::{Document, Span, TokenKind};
@@ -17,12 +18,7 @@ impl Linter for NoFrenchSpaces {
                     TokenKind::Newline(_) | TokenKind::ParagraphBreak
                 )
             {
-                let count = first
-                    .span
-                    .get_content(document.get_source())
-                    .iter()
-                    .take_while(|c| **c == ' ')
-                    .count();
+                let (count, _) = spaces_before_line_break(first, document.get_source());
 
                 if count > 1 {
                     output.push(Lint {
@@ -81,6 +77,15 @@ mod tests {
     fn fixes_spaces_before_a_line_break() {
         assert_suggestion_result(
             "This is a short sentence.   \nThis is another short sentence.",
+            NoFrenchSpaces,
+            "This is a short sentence. \nThis is another short sentence.",
+        );
+    }
+
+    #[test]
+    fn detects_spaces_after_a_tab_before_a_line_break() {
+        assert_suggestion_result(
+            "This is a short sentence.\t  \nThis is another short sentence.",
             NoFrenchSpaces,
             "This is a short sentence. \nThis is another short sentence.",
         );

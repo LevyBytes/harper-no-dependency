@@ -6,6 +6,7 @@
 //!
 //! The name is "unharper" with a typo, on purpose.
 
+use harper_core::linting::mark_cleanup::reached_tokens;
 use harper_core::spell::{Dictionary, FstDictionary};
 use harper_core::{Document, Punctuation, Span, Token, TokenKind};
 
@@ -434,17 +435,15 @@ fn stands_alone(tokens: &[Token], source: &[char], at: usize) -> bool {
 /// The edits for a text, apart from the places that are taken by other changes.
 ///
 /// About `percent` of a hundred words get one, at places that the seed and the text decide. A
-/// place that is taken starts the count to the next edit again, so that the edits fall where the
-/// other changes do not reach.
+/// place that another change reaches, which is the change and the few tokens after it, gets none
+/// and starts the count to the next edit again.
 pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Vec<Edit> {
     let tokens = document.get_tokens();
     let source = document.get_source();
     let dictionary = FstDictionary::curated();
     let kept = kept_as_written(tokens);
 
-    let mut taken = taken.to_vec();
-    taken.sort_by_key(|span| span.start);
-    let mut next_taken = 0;
+    let reached = reached_tokens(document, taken);
 
     let gap = (100 / options.percent.clamp(MIN_PERCENT, MAX_PERCENT)).max(2);
     let mut random = Random::new(options.seed, source);
@@ -486,16 +485,7 @@ pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Ve
             sentence_words += usize::from(token.kind.is_word());
         }
 
-        while taken
-            .get(next_taken)
-            .is_some_and(|span| span.end <= token.span.start)
-        {
-            next_taken += 1;
-        }
-        if taken
-            .get(next_taken)
-            .is_some_and(|span| span.start < token.span.end)
-        {
+        if reached[i] {
             (wait, waits_for_filler) = wait_for(&mut random);
             continue;
         }
@@ -650,6 +640,7 @@ pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Ve
 
 #[cfg(test)]
 mod tests {
+    use harper_core::linting::mark_cleanup::reached_tokens;
     use harper_core::spell::{Dictionary, FstDictionary};
     use harper_core::{Document, Span};
 
@@ -848,6 +839,44 @@ mod tests {
         let rest = edits(&document, &[half], &options);
         assert!(!rest.is_empty());
         assert!(rest.iter().all(|edit| edit.span.start >= half.end));
+    }
+
+    #[test]
+    fn keeps_out_of_the_reach_of_a_fix() {
+        let text = text();
+        let document = Document::new_markdown_default_curated(&text);
+        let words: Vec<Span<char>> = document
+            .get_tokens()
+            .iter()
+            .filter(|token| token.kind.is_word())
+            .map(|token| token.span)
+            .collect();
+        // Every tenth word is changed, and so is the start of a word, where a fix inserts.
+        let mut taken: Vec<Span<char>> = words.iter().step_by(10).copied().collect();
+        taken.extend(
+            words
+                .iter()
+                .skip(5)
+                .step_by(10)
+                .map(|word| Span::new(word.start, word.start)),
+        );
+        let reached = reached_tokens(&document, &taken);
+
+        for seed in 0..20 {
+            let options = Unhaper { percent: 50, seed };
+            let found = edits(&document, &taken, &options);
+            assert!(!found.is_empty());
+
+            // Each edit is the span of one token.
+            for edit in found {
+                let at = document
+                    .get_tokens()
+                    .iter()
+                    .position(|token| token.span == edit.span)
+                    .unwrap();
+                assert!(!reached[at], "{edit:?}");
+            }
+        }
     }
 
     #[test]

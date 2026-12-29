@@ -420,13 +420,12 @@ impl Document {
             if let Some(until) = covered_until
                 && until < start
             {
-                let line_start = self.source[..until]
+                // Only white space is between the start of the line and the stretch.
+                let mut starts_line = self.source[..until]
                     .iter()
-                    .rposition(|c| *c == '\n')
-                    .map_or(0, |i| i + 1);
-                let mut starts_line = self.source[line_start..until]
-                    .iter()
-                    .all(|c| c.is_whitespace());
+                    .rev()
+                    .find(|c| **c == '\n' || !c.is_whitespace())
+                    .is_none_or(|c| *c == '\n');
 
                 let mut at = until;
                 while at < start {

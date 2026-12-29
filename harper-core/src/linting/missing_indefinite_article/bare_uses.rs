@@ -344,6 +344,13 @@ fn is_quantified_of_phrase(tokens: &[Token], phrase: &ArticlePhrase<'_>, source:
         })
 }
 
+/// Whether the phrase that starts at the token has a determiner, as `read_phrase` tells it.
+fn starts_determined(tokens: &[Token], index: usize) -> bool {
+    tokens
+        .get(index)
+        .is_some_and(|token| token.kind.is_determiner() || token.kind.is_possessive_nominal())
+}
+
 /// Coordinated role names can share a bare access/permission head:
 /// "administrator or editor access". Other alternatives remain independent
 /// noun phrases, so "an administrator or a consultant" is still checked.
@@ -358,8 +365,9 @@ fn is_access_modifier(tokens: &[Token], phrase: &ArticlePhrase<'_>, source: &[ch
     }
     let tail = match read_phrase(tokens, phrase.end + 4) {
         Reading::Phrase(tail) => tail,
-        // The head of a tail this long is not known, so no article is asked for.
-        Reading::PastTheLimit => return true,
+        // The head of a tail this long is not known, so no article is asked for, unless the
+        // tail has a determiner of its own and so shares no head.
+        Reading::PastTheLimit => return !starts_determined(tokens, phrase.end + 4),
         Reading::NoPhrase => return false,
     };
     tail.first.span != tail.head.span
@@ -424,8 +432,9 @@ fn has_shared_nominal_head(tokens: &[Token], phrase: &ArticlePhrase<'_>) -> bool
     }
     let tail = match read_phrase(tokens, phrase.end + 4) {
         Reading::Phrase(tail) => tail,
-        // The head of a tail this long is not known, so no article is asked for.
-        Reading::PastTheLimit => return true,
+        // The head of a tail this long is not known, so no article is asked for, unless the
+        // tail has a determiner of its own and so shares no head.
+        Reading::PastTheLimit => return !starts_determined(tokens, phrase.end + 4),
         Reading::NoPhrase => return false,
     };
     !tail.determined

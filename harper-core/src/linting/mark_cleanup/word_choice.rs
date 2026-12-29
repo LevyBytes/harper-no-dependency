@@ -177,6 +177,10 @@ struct Guard {
     after: Vec<String>,
     not_after: Vec<String>,
     not_before: Vec<String>,
+    /// Not in a sentence that ends with a question mark.
+    not_in_question: bool,
+    /// Not before a word that can be a past participle.
+    not_before_participle: bool,
 }
 
 /// A wording and the wordings that can take its place. A set phrase has none.
@@ -385,9 +389,11 @@ impl Table {
         let all_subjects = || SUBJECTS.iter().chain(SUBJECTS_OR_OBJECTS);
 
         for (long, short) in NEGATIONS {
-            // "Don't you agree?" and "Isn't it?" have no long form with the same order of words.
+            // "Don't you agree?", "Isn't it?" and "Why don't birds fly?" have no long form with
+            // the same order of words. A subject can be any noun, so no question is reworded.
             let short_guard = Guard {
                 not_at_start: *short != "don't",
+                not_in_question: true,
                 not_before: all_subjects()
                     .chain(&["this", "that", "these", "those"])
                     .map(|w| w.to_string())
@@ -399,11 +405,16 @@ impl Table {
 
         for (long, short, negated) in SUBJECT_VERBS {
             let verb = long.split(' ').nth(1).unwrap_or_default();
-            // "it is not", "it isn't" and "it's not".
+            // "it is not", "it isn't" and "it's not". In "he's not been here", the short form
+            // stands for "has", which a participle after it can show.
+            let short_guard = Guard {
+                not_before_participle: verb == "is",
+                ..Guard::default()
+            };
             self.add_ring(&[
                 (&format!("{long} not"), Guard::default()),
                 (negated, Guard::default()),
-                (&format!("{short} not"), Guard::default()),
+                (&format!("{short} not"), short_guard),
             ])?;
 
             // A short form of "is" can also stand for "has", so only those of "are" get longer.
@@ -528,6 +539,8 @@ struct Text<'a> {
     tokens: &'a [Token],
     source: &'a [char],
     quoted: Vec<bool>,
+    /// For each token, whether its sentence ends with a question mark.
+    in_question: Vec<bool>,
 }
 
 impl<'a> Text<'a> {
@@ -545,10 +558,25 @@ impl<'a> Text<'a> {
             }
         }
 
+        let mut in_question = vec![false; tokens.len()];
+        let mut asks = false;
+        for (i, token) in tokens.iter().enumerate().rev() {
+            if token.kind.is_sentence_terminator() {
+                asks = token.kind.as_punctuation() == Some(&Punctuation::Question);
+            } else if matches!(
+                token.kind,
+                TokenKind::ParagraphBreak | TokenKind::HeadingStart
+            ) {
+                asks = false;
+            }
+            in_question[i] = asks;
+        }
+
         Self {
             tokens,
             source: document.get_source(),
             quoted,
+            in_question,
         }
     }
 
@@ -690,6 +718,12 @@ impl<'a> Text<'a> {
             && (guard.after.is_empty() || has(&guard.after, &previous))
             && !has(&guard.not_after, &previous)
             && !has(&guard.not_before, &next)
+            && !(guard.not_in_question && self.in_question[first])
+            && !(guard.not_before_participle
+                && self.word_after(last).is_some_and(|next| {
+                    let kind = &self.tokens[next].kind;
+                    kind.is_verb_past_participle_form() || kind.is_verb_past_form()
+                }))
     }
 
     /// The last token of the entry's words, if they start at this token.
@@ -896,42 +930,58 @@ pub struct WordReach {
     pub untouched: Vec<(Span<char>, usize)>,
 }
 
+/// For each token of a text, whether a change at one of the given places reaches it: the token is
+/// changed, or it is one of the few tokens after a change.
+///
+/// A place without length is an insertion. It changes the token that starts there and the one
+/// that ends there.
+pub fn reached_tokens(document: &Document, changed: &[Span<char>]) -> Vec<bool> {
+    let mut changed = changed.to_vec();
+    changed.sort_by_key(|span| (span.start, span.end));
+
+    let mut next_change = 0;
+    let mut left = 0;
+
+    document
+        .get_tokens()
+        .iter()
+        .map(|token| {
+            while changed.get(next_change).is_some_and(|span| {
+                span.end < token.span.start || (span.end == token.span.start && !span.is_empty())
+            }) {
+                next_change += 1;
+            }
+            let is_changed = changed.get(next_change).is_some_and(|span| {
+                span.start < token.span.end || (span.is_empty() && span.start == token.span.end)
+            });
+            let is_reached = is_changed || (left > 0 && units(token) > 0);
+
+            if is_changed {
+                left = REACH;
+            } else if is_reached {
+                left = left.saturating_sub(units(token));
+            }
+            is_reached
+        })
+        .collect()
+}
+
 /// Counts the words that changes at the given places of a text reach.
 ///
 /// A mark in the choice of words is counted from each token and the few tokens before it, so a
 /// change also counts for the tokens that follow it. This is an estimate: the tokens of a text
 /// generator are not the tokens of this parser, and only the holder of the key can count the mark.
 pub fn word_reach(document: &Document, changed: &[Span<char>]) -> WordReach {
-    let mut changed = changed.to_vec();
-    changed.sort_by_key(|span| span.start);
+    let reached = reached_tokens(document, changed);
 
     let mut reach = WordReach {
         words: 0,
         reached: 0,
         untouched: Vec::new(),
     };
-    let mut next_change = 0;
-    let mut left = 0;
     let mut stretch: Option<(Span<char>, usize)> = None;
 
-    for token in document.get_tokens() {
-        while changed
-            .get(next_change)
-            .is_some_and(|span| span.end <= token.span.start)
-        {
-            next_change += 1;
-        }
-        let is_changed = changed
-            .get(next_change)
-            .is_some_and(|span| span.start < token.span.end);
-        let is_reached = is_changed || (left > 0 && units(token) > 0);
-
-        if is_changed {
-            left = REACH;
-        } else if is_reached {
-            left = left.saturating_sub(units(token));
-        }
-
+    for (token, is_reached) in document.get_tokens().iter().zip(reached) {
         if token.kind.is_word() {
             reach.words += 1;
             reach.reached += usize::from(is_reached);
@@ -1085,6 +1135,37 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_contraction_in_a_question() {
+        for text in [
+            "Why don't birds fly?",
+            "Why doesn't the plan work?",
+            "So the tests didn't run?",
+        ] {
+            assert_lint_count(text, MarkWordChoice, 0);
+        }
+        assert_eq!(
+            reworded("Why not? The plan doesn't work."),
+            "Why not? The plan does not work."
+        );
+    }
+
+    #[test]
+    fn keeps_a_contraction_that_means_has() {
+        for text in ["He's not been here.", "It's not worked since Monday."] {
+            assert_lint_count(text, MarkWordChoice, 0);
+        }
+        assert_eq!(reworded("He isn't here."), "He is not here.");
+        assert_eq!(reworded("She's not here."), "She is not here.");
+        assert_eq!(reworded("They're not done."), "They are not done.");
+    }
+
+    #[test]
+    fn keeps_quantity_apart_from_distance() {
+        assert_lint_count("Eat as much as possible.", MarkWordChoice, 0);
+        assert_lint_count("Go as far as possible.", MarkWordChoice, 0);
+    }
+
+    #[test]
     fn follows_the_notes() {
         // "however" as "in whatever way" has no comma.
         assert_lint_count("Do it however you like.", MarkWordChoice, 0);
@@ -1097,6 +1178,9 @@ mod tests {
         // A question has no long form with the same order.
         assert_lint_count("Why don't you try?", MarkWordChoice, 0);
         assert_lint_count("Isn't the plan good?", MarkWordChoice, 0);
+        assert_lint_count("Why don't birds fly?", MarkWordChoice, 0);
+        assert_lint_count("Why doesn't the plan work?", MarkWordChoice, 0);
+        assert_eq!(reworded("Birds don't fly here."), "Birds do not fly here.");
         // A set phrase stays.
         assert_lint_count("The plan as a whole works.", MarkWordChoice, 0);
         assert_lint_count("It works as well as the old one.", MarkWordChoice, 0);

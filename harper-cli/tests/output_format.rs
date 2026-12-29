@@ -524,6 +524,100 @@ fn a_file_that_cannot_be_read_fails_a_run_that_changes_files() {
     );
 }
 
+/// What `lint` prints for a text with the options.
+fn changed(options: &[&str], text: &str) -> String {
+    let output = harper_cli()
+        .args(["--no-color", "lint"])
+        .args(options)
+        .arg(text)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn fix_keeps_a_fix_under_a_lint_without_one() {
+    // `SlopPuffery` flags "plays a vital role" and has no fix for it.
+    assert_eq!(
+        changed(
+            &["--only", "MarkWordChoice,SlopPuffery", "--fix"],
+            "It plays a vital role in the system."
+        ),
+        "It plays a crucial role in the system."
+    );
+}
+
+#[test]
+fn an_insertion_and_a_replacement_at_one_place() {
+    for seed in ["1", "2", "3", "4", "5", "6"] {
+        let text = changed(
+            &[
+                "--only",
+                "MissingIndefiniteArticle",
+                "--fix",
+                "--unhaper",
+                "--unhaper-rate",
+                "50",
+                "--seed",
+                seed,
+            ],
+            "This is problem.",
+        );
+        assert!(text.ends_with(" a problem."), "{text}");
+    }
+}
+
+#[test]
+fn unhaper_stays_out_of_the_reach_of_a_fix() {
+    let text = changed(
+        &[
+            "--only",
+            "MarkWordChoice",
+            "--fix",
+            "--unhaper",
+            "--unhaper-rate",
+            "50",
+        ],
+        "Maybe the people write their simple report about their work before the meeting.",
+    );
+    assert!(text.starts_with("Perhaps the people write "), "{text}");
+}
+
+#[test]
+fn unhaper_leaves_code_and_headings_of_text_inputs() {
+    let code = "`their people believe that their people believe that their people believe that`";
+    let heading = "# the report about their people and their simple work";
+
+    for seed in ["1", "2", "3", "4"] {
+        let options = ["--unhaper", "--unhaper-rate", "50", "--seed", seed];
+        assert_eq!(changed(&options, code), code);
+        assert_eq!(changed(&options, heading), heading);
+    }
+
+    // The same from standard input.
+    let mut child = harper_cli()
+        .args(["--no-color", "lint", "--unhaper", "--unhaper-rate", "50"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let text = format!("{heading}\n\nUse {code} here.\n");
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), text.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success());
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.starts_with(&format!("{heading}\n\n")), "{printed}");
+    assert!(printed.contains(code), "{printed}");
+}
+
 const PLAIN: &str = "the team wanted a simple report, and their manager asked for it before the meeting. it doesn't take long to write something useful when people believe that the numbers are right. then the whole group agreed that a different approach would probably work better than the first one.";
 
 fn unhaper(options: &[&str]) -> (String, String) {

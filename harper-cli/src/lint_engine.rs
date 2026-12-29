@@ -2,8 +2,9 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use harper_collections::HashMap;
 use harper_core::{
+    Document,
     linting::{Lint, LintGroup, LintKind},
-    parsers::MarkdownOptions,
+    parsers::{Markdown, MarkdownOptions},
     remove_overlaps_map,
     spell::MergedDictionary,
     weirpack::Weirpack,
@@ -88,6 +89,17 @@ pub fn lint_one_input(
                 }
             }
             Ok((doc, source)) => {
+                // A text without a file is read as plain English. `--unhaper` reads it as
+                // Markdown as well, so that it leaves code and headings alone.
+                let as_markdown =
+                    (unhaper.is_some() && single_input.as_file().is_none()).then(|| {
+                        Document::new(
+                            &source,
+                            &Markdown::new(markdown_options),
+                            &merged_dictionary,
+                        )
+                    });
+
                 // Create the Lint Group from which we will lint this input, using the combined dictionary and the specified dialect
                 let mut lint_group = LintGroup::new_curated(merged_dictionary.into(), *dialect);
 
@@ -101,6 +113,14 @@ pub fn lint_one_input(
 
                 // Run the linter, getting back a map of rule name -> lints
                 let mut named_lints = lint_group.organized_lints(&doc);
+
+                // A lint without a suggestion fixes nothing, so it must not take the place of one
+                // that it overlaps.
+                if *fix {
+                    for lints in named_lints.values_mut() {
+                        lints.retain(|lint| !lint.suggestions.is_empty());
+                    }
+                }
 
                 // Lint counts, for brief reporting
                 let lint_count_before = named_lints.values().map(|v| v.len()).sum::<usize>();
@@ -124,6 +144,7 @@ pub fn lint_one_input(
                             fix: *fix,
                             word_choice: lint_group.config.is_rule_enabled("MarkWordChoice"),
                             unhaper: unhaper.as_ref(),
+                            as_markdown: as_markdown.as_ref(),
                         },
                     )?;
 

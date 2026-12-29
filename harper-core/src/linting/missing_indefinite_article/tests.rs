@@ -1452,6 +1452,15 @@ fn checks_a_long_run_of_one_modifier() {
 }
 
 #[test]
+fn flags_before_a_long_tail_with_its_own_article() {
+    let text = format!(
+        "The cyclist has bright yellow bicycle and a {}helmet.",
+        "bright ".repeat(21)
+    );
+    assert_lint_count(&text, MissingIndefiniteArticle::new(Dialect::American), 1);
+}
+
+#[test]
 fn allows_a_shared_head_after_a_long_tail() {
     for text in [
         format!(

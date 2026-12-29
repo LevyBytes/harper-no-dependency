@@ -132,14 +132,17 @@ fn match_pieces(pieces: &[Piece], tokens: &[Token], source: &[char]) -> Option<u
 
 /// Flags the phrases of a list. Each phrase may have replacements, and a phrase without any can be
 /// offered for removal.
+///
+/// `removable` is `None` for a list without removals. Otherwise it holds the phrases of the list
+/// that stay.
 pub(super) struct PhraseFlagger {
     matcher: PhraseMatcher,
     replacements: Vec<&'static [&'static str]>,
     /// The message. `{}` stands for the phrase that was found.
     message: &'static str,
     description: &'static str,
-    /// Whether to offer the removal of a phrase that has no replacement.
-    removable: bool,
+    /// For each phrase, whether to offer its removal when it has no replacement.
+    removable: Vec<bool>,
     /// Whether a phrase counts only where no word of its clause is before it.
     at_start: bool,
 }
@@ -149,7 +152,7 @@ impl PhraseFlagger {
         entries: &'static [Entry],
         message: &'static str,
         description: &'static str,
-        removable: bool,
+        removable: Option<&'static [&'static str]>,
         at_start: bool,
     ) -> Self {
         Self {
@@ -157,7 +160,10 @@ impl PhraseFlagger {
             replacements: entries.iter().map(|(_, with)| *with).collect(),
             message,
             description,
-            removable,
+            removable: entries
+                .iter()
+                .map(|(phrase, _)| removable.is_some_and(|stay| !stay.contains(phrase)))
+                .collect(),
             at_start,
         }
     }
@@ -257,8 +263,11 @@ impl ExprLinter for PhraseFlagger {
         // Inside a clause, the phrase can go together with the space after it. Where it starts a
         // sentence, the next word would need its capital letter, so that is left to the writer.
         if suggestions.is_empty()
-            && self.removable
-            && let Some((before, [space, next, ..])) = context
+            && self.removable[index]
+            && let Some((before, after @ [space, next, ..])) = context
+            // Of phrases in a row, only the last one goes, so that the article before them is
+            // fitted once: "a really deeply old house" is not left as "a old house".
+            && self.matcher.find(after, 1, source).is_none()
             && before.last().is_some_and(|t| t.kind.is_whitespace())
             && (before.iter().any(|t| t.kind.is_word())
                 || found.first().is_some_and(|c| c.is_lowercase()))

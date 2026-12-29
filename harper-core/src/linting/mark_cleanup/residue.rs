@@ -146,37 +146,88 @@ fn link_parameter(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
     None
 }
 
-/// Whether `at` is in the address of a Markdown link, which no token holds. `from` is where the
-/// text without a token starts. In a file of code, such text is the code around the comments, so
-/// only these two forms count: "[text](address" and "[name]: address".
-fn in_markdown_address(source: &[char], from: usize, at: usize) -> bool {
-    // An address has no spaces, so it starts after the last one before `at`.
-    let start = source[from..at]
-        .iter()
-        .rposition(|c| c.is_whitespace())
-        .map_or(from, |i| from + i + 1);
-    let address = &source[start..at];
-    if address.iter().any(|c| matches!(c, '"' | '\'')) {
-        return false;
+/// The addresses of Markdown links in a stretch of text that no token holds, each as where it
+/// starts and ends. In a file of code, such text is the code around the comments, so only these
+/// forms count: "[text](address", where the stretch starts at the end of the text or holds the
+/// whole of an image, and "[name]: address" on a line of its own.
+///
+/// The stretch is read once, however many parameters its addresses have.
+fn markdown_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut addresses = Vec::new();
+    // An address has no spaces, and a quotation mark starts its title.
+    let address_end = |start: usize| {
+        source[start..to]
+            .iter()
+            .position(|c| c.is_whitespace() || matches!(c, '"' | '\''))
+            .map_or(to, |i| start + i)
+    };
+
+    // Only the marks of emphasis are before this place, as after the text of a link.
+    let mut after_text = true;
+    // An image has started with "![" and its text has not ended.
+    let mut in_image = false;
+    let mut starts_line = true;
+    let mut at = from;
+
+    while at < to {
+        let c = source[at];
+
+        if starts_line && let Some(start) = reference_address(source, at, to) {
+            let end = address_end(start);
+            addresses.push((start, end));
+            (at, after_text, in_image, starts_line) = (end, false, false, false);
+            continue;
+        }
+        starts_line = c == '\n' || (starts_line && matches!(c, ' ' | '\t'));
+
+        if c == ']' && source.get(at + 1) == Some(&'(') && at + 1 < to {
+            if after_text || in_image {
+                let end = address_end(at + 2);
+                addresses.push((at + 2, end));
+                at = end;
+            } else {
+                at += 2;
+            }
+            (after_text, in_image) = (false, false);
+            continue;
+        }
+
+        if c == '!' && source.get(at + 1) == Some(&'[') && at + 1 < to {
+            in_image = true;
+            after_text = false;
+            at += 2;
+            continue;
+        }
+        if matches!(c, ']' | '\n') {
+            in_image = false;
+        }
+        after_text &= matches!(c, '*' | '_' | '~');
+        at += 1;
     }
 
-    // "[text](address" comes right after the text, which can end with the marks of emphasis.
-    if start == from
-        && let Some(open) = address.windows(2).position(|pair| pair == [']', '('])
-        && address[..open].iter().all(|c| matches!(c, '*' | '_' | '~'))
-    {
-        return true;
-    }
+    addresses
+}
 
-    // "[name]: address" is a line of its own.
-    let line = source[from..start]
+/// Where the address of "[name]: address" starts, if that form starts at `at`, which starts a
+/// line.
+fn reference_address(source: &[char], at: usize, to: usize) -> Option<usize> {
+    if source[at] != '[' {
+        return None;
+    }
+    let line_end = source[at..to]
         .iter()
-        .rposition(|c| *c == '\n')
-        .map_or(from, |i| from + i + 1);
-    let mut name = source[line..start]
+        .position(|c| *c == '\n')
+        .map_or(to, |i| at + i);
+    let name_end = source[at..line_end]
+        .windows(2)
+        .position(|pair| pair == [']', ':'])?;
+    let after_name = at + name_end + 2;
+    let blanks = source[after_name..line_end]
         .iter()
-        .filter(|c| **c != ' ' && **c != '\t');
-    name.next() == Some(&'[') && name.next_back() == Some(&':') && name.next_back() == Some(&']')
+        .take_while(|c| matches!(c, ' ' | '\t'))
+        .count();
+
+    (after_name + blanks < line_end).then_some(after_name + blanks)
 }
 
 /// Flags text that a chatbot leaves behind when its answer is copied: citation markers, placeholder
@@ -216,13 +267,16 @@ impl Linter for MarkChatbotResidue {
             let (span, is_unlintable) = span;
 
             // No token holds the address of a Markdown link, which is where its parameters are.
-            for at in read_until.max(covered_until)..span.start {
-                if at >= covered_until
-                    && let Some(leftover) = link_parameter(source, at)
-                    && in_markdown_address(source, read_until, at)
-                {
-                    covered_until = leftover.1;
-                    found(leftover);
+            if read_until < span.start {
+                for (start, end) in markdown_addresses(source, read_until, span.start) {
+                    for at in start..end {
+                        if at >= covered_until
+                            && let Some(leftover) = link_parameter(source, at)
+                        {
+                            covered_until = leftover.1;
+                            found(leftover);
+                        }
+                    }
                 }
             }
             read_until = read_until.max(span.end);
@@ -253,6 +307,8 @@ impl Linter for MarkChatbotResidue {
 #[cfg(test)]
 mod tests {
     use super::MarkChatbotResidue;
+    use crate::Document;
+    use crate::linting::Linter;
     use crate::linting::tests::{assert_lint_count, assert_no_lints, assert_suggestion_result};
 
     #[test]
@@ -334,6 +390,55 @@ mod tests {
         }
     }
 
+    /// The text read as Markdown, with every lint removed.
+    fn cleaned_markdown(text: &str) -> String {
+        let document = Document::new_markdown_default_curated(text);
+        let mut cleaned: Vec<char> = text.chars().collect();
+        let mut lints = MarkChatbotResidue.lint(&document);
+        lints.sort_by_key(|lint| std::cmp::Reverse(lint.span.start));
+        for lint in lints {
+            lint.suggestions[0].apply(lint.span, &mut cleaned);
+        }
+        cleaned.into_iter().collect()
+    }
+
+    #[test]
+    fn removes_the_parameter_of_an_image_with_spaces() {
+        for (text, clean) in [
+            (
+                "![A chart](https://example.com/chart.png?utm_source=openai)",
+                "![A chart](https://example.com/chart.png)",
+            ),
+            (
+                "See ![a big chart](https://example.com/c.png?utm_source=openai \"Chart\") here.",
+                "See ![a big chart](https://example.com/c.png \"Chart\") here.",
+            ),
+            (
+                "See [the **docs**](https://example.com/?id=4&utm_source=chatgpt.com) now.",
+                "See [the **docs**](https://example.com/?id=4) now.",
+            ),
+            (
+                "See [the docs][1].\n\n[1]: https://example.com/page?utm_source=chatgpt.com&id=4\n",
+                "See [the docs][1].\n\n[1]: https://example.com/page?id=4\n",
+            ),
+        ] {
+            assert_eq!(cleaned_markdown(text), clean);
+        }
+    }
+
+    #[test]
+    fn reads_many_parameters_of_one_address_once() {
+        let text = format!(
+            "See [x](https://example.com/?{}end=1) now.",
+            "a=0&utm_source=openai&".repeat(4_000)
+        );
+        let clean = format!(
+            "See [x](https://example.com/?{}end=1) now.",
+            "a=0&".repeat(4_000)
+        );
+        assert_eq!(cleaned_markdown(&text), clean);
+    }
+
     #[test]
     fn allows_a_longer_value_of_a_parameter() {
         for text in [
@@ -398,9 +503,6 @@ mod tests {
 
     #[test]
     fn leaves_markdown_code_alone() {
-        use crate::Document;
-        use crate::linting::Linter;
-
         for text in [
             "The marker `[cite: 1]` and the token `turn0search0` are leftovers.",
             "The link `https://example.com/?utm_source=chatgpt.com` is an example.",

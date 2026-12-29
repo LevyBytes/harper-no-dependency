@@ -34,6 +34,9 @@ impl Linter for SlopSelfAnsweredQuestion {
                     && first.get_ch(source).eq_str("the")
                     && words(question).count() <= MAX_QUESTION_WORDS
                     && (1..=MAX_ANSWER_WORDS).contains(&words(answer).count())
+                    // Another question is no answer.
+                    && answer.last().and_then(|token| token.kind.as_punctuation())
+                        != Some(&Punctuation::Question)
                 {
                     lints.push(Lint {
                         span: Span::new(first.span.start, mark.span.end),
@@ -67,6 +70,12 @@ mod tests {
         ] {
             assert_lint_count(text, SlopSelfAnsweredQuestion, 1);
         }
+    }
+
+    #[test]
+    fn allows_two_questions_in_a_row() {
+        assert_no_lints("The date? The time?", SlopSelfAnsweredQuestion);
+        assert_lint_count("The date? The time? Unknown.", SlopSelfAnsweredQuestion, 1);
     }
 
     #[test]

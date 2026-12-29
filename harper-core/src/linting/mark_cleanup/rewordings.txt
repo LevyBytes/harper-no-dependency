@@ -111,7 +111,6 @@
 = shortly | soon {na:how,too,so,as,that,this,quite,pretty} {nb:enough,as,to}
 > as soon as | once | the moment
 = as soon as possible | as quickly as possible | as fast as possible
-= as much as possible | as far as possible
 = if possible | where possible | when possible
 = whenever possible | wherever possible
 = if necessary | if needed | if required

@@ -2,6 +2,20 @@ use super::{Lint, LintKind, Linter, Suggestion};
 use crate::TokenStringExt;
 use crate::{Document, Span, Token, TokenKind};
 
+/// The spaces and tabs at the start of a line break token, which are the ones before the line
+/// break: how many characters they are, and how many spaces they count as. A tab counts as two
+/// spaces, as it does for the lexer.
+pub(super) fn spaces_before_line_break(line_break: &Token, source: &[char]) -> (usize, usize) {
+    line_break
+        .span
+        .get_content(source)
+        .iter()
+        .take_while(|c| matches!(c, ' ' | '\t'))
+        .fold((0, 0), |(length, count), c| {
+            (length + 1, count + if *c == '\t' { 2 } else { 1 })
+        })
+}
+
 #[derive(Debug, Default)]
 pub struct Spaces;
 
@@ -41,16 +55,11 @@ impl Linter for Spaces {
                     TokenKind::Newline(_) | TokenKind::ParagraphBreak
                 )
             }) {
-                let count = line_break
-                    .span
-                    .get_content(document.get_source())
-                    .iter()
-                    .take_while(|c| **c == ' ')
-                    .count();
+                let (length, count) = spaces_before_line_break(line_break, document.get_source());
 
                 if count > 1 {
                     output.push(Lint {
-                        span: Span::new(line_break.span.start, line_break.span.start + count),
+                        span: Span::new(line_break.span.start, line_break.span.start + length),
                         lint_kind: LintKind::Formatting,
                         suggestions: vec![Suggestion::ReplaceWith(vec![' '])],
                         message: format!(
@@ -125,6 +134,17 @@ mod tests {
             "We saw the foo \nbar today.",
         );
         assert_lint_count("We saw the foo   \n\nBar came today.", Spaces, 1);
+    }
+
+    #[test]
+    fn detects_spaces_after_a_tab_before_a_line_break() {
+        assert_suggestion_result(
+            "We saw the foo\t  \nbar today.",
+            Spaces,
+            "We saw the foo \nbar today.",
+        );
+        assert_lint_count("We saw the foo \t\n\nBar came today.", Spaces, 1);
+        assert_no_lints("We saw the foo\n\tbar today.", Spaces);
     }
 
     #[test]
