@@ -76,6 +76,16 @@ mod tests {
     }
 
     #[test]
+    fn dont_flag_most_comfortable_of_across_lines() {
+        for space in [" ", "\n", "\n ", " \n    "] {
+            assert_no_lints(
+                &format!("It is the most{space}comfortable of the three."),
+                ComfortableWith::default(),
+            );
+        }
+    }
+
+    #[test]
     fn fix_im_comfortable_of_declaring() {
         assert_suggestion_result(
             "identify any bugs and pain points before I'm comfortable of declaring this ready for production use",

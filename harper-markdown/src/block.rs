@@ -213,6 +213,27 @@ impl Cursor {
         (cols, i)
     }
 
+    /// Whether `n` columns of whitespace are ahead, reading no more than those.
+    fn has_indent(&self, line: &[u8], n: usize) -> bool {
+        let mut ahead = Self { ..*self };
+        let mut cols = 0;
+        while cols < n {
+            match line.get(ahead.pos) {
+                Some(b' ') => cols += 1,
+                Some(b'\t') => cols += tab_width(ahead.col) - ahead.partial,
+                _ => return false,
+            }
+            ahead.col += if line[ahead.pos] == b'\t' {
+                tab_width(ahead.col)
+            } else {
+                1
+            };
+            ahead.partial = 0;
+            ahead.pos += 1;
+        }
+        true
+    }
+
     /// Consumes `n` columns of whitespace, stopping early at other bytes.
     fn advance_cols(&mut self, line: &[u8], mut n: usize) {
         while n > 0 {
@@ -371,7 +392,7 @@ fn metadata_closing(bytes: &[u8], pos: usize, c: u8) -> bool {
 /// with any list item and only the HTML blocks that may interrupt a paragraph.
 fn table_interrupt(rest: &[u8]) -> bool {
     is_blank(rest)
-        || thematic_break(rest)
+        || thematic_break(rest).is_ok()
         || scan::atx_heading(rest).is_some()
         || code_fence(rest).is_some()
         || rest[0] == b'>'
@@ -399,6 +420,8 @@ struct Parser<'a> {
     bytes: &'a [u8],
     blocks: Vec<Block>,
     open: Vec<usize>,
+    /// Where in `open` the block quotes are.
+    open_quotes: Vec<usize>,
     refs: HashMap<String, LinkDef>,
     line_number: usize,
     /// Lines already consumed by a lookahead, such as a table's delimiter row.
@@ -428,6 +451,7 @@ pub fn parse(text: &str) -> Tree {
             removed: false,
         }],
         open: vec![0],
+        open_quotes: Vec::new(),
         refs: HashMap::new(),
         line_number: 0,
         skip_until: 0,
@@ -509,6 +533,9 @@ impl Parser<'_> {
         let parent = self.top();
         let block = self.new_block(kind, start, end);
         self.blocks[parent].children.push(block);
+        if matches!(self.blocks[block].kind, Kind::BlockQuote) {
+            self.open_quotes.push(self.open.len());
+        }
         self.open.push(block);
         block
     }
@@ -522,6 +549,9 @@ impl Parser<'_> {
 
     fn close_top(&mut self) {
         let block = self.open.pop().expect("a block to close");
+        if self.open_quotes.last() == Some(&self.open.len()) {
+            self.open_quotes.pop();
+        }
         if let Some(last) = self.last_child(block) {
             self.blocks[block].end = self.blocks[block].end.max(self.blocks[last].end);
         }
@@ -716,6 +746,8 @@ impl Parser<'_> {
         let line = &self.bytes[..end];
         let mut cur = Cursor::new(start);
         let mut matched = 0;
+        // Where the text after the markers and their whitespace starts, once it is known.
+        let mut text_start = None;
         for i in 1..self.open.len() {
             let b = self.open[i];
             let ok = match &self.blocks[b].kind {
@@ -725,6 +757,7 @@ impl Parser<'_> {
                         cur.skip_ws(line);
                         cur.advance_bytes(1);
                         cur.optional_space(line);
+                        text_start = None;
                         true
                     } else {
                         false
@@ -733,20 +766,11 @@ impl Parser<'_> {
                 Kind::List { .. }
                 | Kind::DefinitionList { .. }
                 | Kind::FootnoteDefinition { .. } => true,
-                Kind::Item {
-                    indent,
-                    blank_start,
-                    ..
-                }
-                | Kind::Definition {
-                    indent,
-                    blank_start,
-                    ..
-                } => {
-                    let (ind, p) = cur.indent(line);
-                    if p >= end {
-                        !(*blank_start && self.blocks[b].children.is_empty())
-                    } else if ind >= *indent {
+                Kind::Item { indent, .. } | Kind::Definition { indent, .. } => {
+                    if *text_start.get_or_insert_with(|| cur.indent(line).1) >= end {
+                        return (cur, self.last_continued_by_blank(i));
+                    }
+                    if cur.has_indent(line, *indent) {
                         cur.advance_cols(line, *indent);
                         true
                     } else {
@@ -761,6 +785,25 @@ impl Parser<'_> {
             matched = i;
         }
         (cur, matched)
+    }
+
+    /// The index in `open` of the last container that the blank rest of a line continues, when
+    /// the ones before `from` match. It continues all but block quotes, so that a run of blank
+    /// lines does not visit every open container again for each of them.
+    fn last_continued_by_blank(&self, from: usize) -> usize {
+        let next_quote = self.open_quotes.partition_point(|&quote| quote < from);
+        if let Some(quote) = self.open_quotes.get(next_quote) {
+            return quote - 1;
+        }
+        // Only the innermost block can be a leaf, or have nothing in it yet.
+        let innermost = &self.blocks[self.top()];
+        let continued = match innermost.kind {
+            Kind::Item { blank_start, .. } | Kind::Definition { blank_start, .. } => {
+                !(blank_start && innermost.children.is_empty())
+            }
+            ref kind => kind.is_container(),
+        };
+        self.open.len() - 1 - usize::from(!continued)
     }
 
     /// Counts the cells of a possible table header line.
@@ -1089,6 +1132,9 @@ impl Parser<'_> {
         let mut new_container = false;
         let mut tip = self.top();
         let mut after_refs = false;
+        // Where a thematic break can start at the earliest, so that the markers of lists inside
+        // each other do not read the rest of the line again.
+        let mut break_from = 0;
         let tip_is_text = |blocks: &Vec<Block>, tip: usize| {
             matches!(
                 blocks[tip].kind,
@@ -1283,12 +1329,17 @@ impl Parser<'_> {
                 after_refs = true;
                 continue;
             }
-            if thematic_break(rest) {
-                self.close_to(container);
-                self.open_block(Kind::Rule, block_start, eol_end);
-                self.close_top();
-                self.set_blank(container, false);
-                return;
+            if p >= break_from {
+                match thematic_break(rest) {
+                    Ok(()) => {
+                        self.close_to(container);
+                        self.open_block(Kind::Rule, block_start, eol_end);
+                        self.close_top();
+                        self.set_blank(container, false);
+                        return;
+                    }
+                    Err(next) => break_from = p + next,
+                }
             }
             if let Some((number, delim, width)) = list_marker(rest) {
                 let blank_after = is_blank(&line[p + width..end]);

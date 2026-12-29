@@ -1,7 +1,100 @@
 use super::{Lint, LintKind, Linter, Suggestion};
 use crate::char_string::CharStringExt;
+use crate::linting::expr_linter::before_whitespace;
 use crate::spell::Dictionary;
-use crate::{Document, Span, TokenStringExt};
+use crate::{Document, Span, Token, TokenStringExt};
+
+/// Verbs that take an object and an infinitive, as in "I want you to organize the files".
+/// Verbs that also take an object and a place or a receiver are not here: "invite them to organized events".
+const VERBS_WITH_OBJECT_AND_INFINITIVE: &[&str] = &[
+    "advise",
+    "advised",
+    "advises",
+    "advising",
+    "allow",
+    "allowed",
+    "allowing",
+    "allows",
+    "ask",
+    "asked",
+    "asking",
+    "asks",
+    "beg",
+    "begged",
+    "begging",
+    "begs",
+    "convince",
+    "convinced",
+    "convinces",
+    "convincing",
+    "enable",
+    "enabled",
+    "enables",
+    "enabling",
+    "encourage",
+    "encouraged",
+    "encourages",
+    "encouraging",
+    "expect",
+    "expected",
+    "expecting",
+    "expects",
+    "force",
+    "forced",
+    "forces",
+    "forcing",
+    "help",
+    "helped",
+    "helping",
+    "helps",
+    "instruct",
+    "instructed",
+    "instructing",
+    "instructs",
+    "like",
+    "need",
+    "needed",
+    "needing",
+    "needs",
+    "permit",
+    "permits",
+    "permitted",
+    "permitting",
+    "persuade",
+    "persuaded",
+    "persuades",
+    "persuading",
+    "remind",
+    "reminded",
+    "reminding",
+    "reminds",
+    "require",
+    "required",
+    "requires",
+    "requiring",
+    "tell",
+    "telling",
+    "tells",
+    "told",
+    "urge",
+    "urged",
+    "urges",
+    "urging",
+    "want",
+    "wanted",
+    "wanting",
+    "wants",
+    "warn",
+    "warned",
+    "warning",
+    "warns",
+];
+
+/// The word before the whitespace that `tokens` ends with, and the tokens before that word.
+fn word_before(tokens: &[Token]) -> Option<(&[Token], &Token)> {
+    let (word, before) = before_whitespace(tokens)?.split_last()?;
+    word.kind.is_word().then_some((before, word))
+}
 
 pub struct InflectedVerbAfterTo<T>
 where
@@ -76,8 +169,27 @@ impl<T: Dictionary> Linter for InflectedVerbAfterTo<T> {
 
             use ToVerbExpects::*;
 
+            // "want you to": the pronoun is the object of a verb that an infinitive follows.
+            let is_object_before_infinitive = |before: &[Token], object: &Token| {
+                object.kind.is_pronoun()
+                    && word_before(before).is_some_and(|(_, verb)| {
+                        let verb = document.get_span_content(&verb.span);
+                        let object = document.get_span_content(&object.span);
+                        // A story is told to someone: "told it to organized groups".
+                        let is_story = object.eq_any_ignore_ascii_case_str(&["it", "that", "this"])
+                            && verb.eq_any_ignore_ascii_case_str(&[
+                                "tell", "telling", "tells", "told",
+                            ]);
+                        !is_story
+                            && verb.eq_any_ignore_ascii_case_str(VERBS_WITH_OBJECT_AND_INFINITIVE)
+                    })
+            };
+
             let ed_specific_heuristics = || {
-                if let Some(prev) = document.get_next_word_from_offset(pi, -1) {
+                if let Some((before, prev)) = word_before(&document.get_tokens()[..pi]) {
+                    if is_object_before_infinitive(before, prev) {
+                        return ToVerbExpects::ExpectsInfinitive;
+                    }
                     let prev_chars = document.get_span_content(&prev.span);
                     if let Some(metadata) = self.dictionary.get_word_metadata(prev_chars) {
                         // adj: "able to" expects an infinitive verb
@@ -99,9 +211,10 @@ impl<T: Dictionary> Linter for InflectedVerbAfterTo<T> {
                 if ed && ed_specific_heuristics() == ExpectsInfinitive {
                     lint_from_stem(&chars[..chars.len() - 2]);
                 };
+                // "-d" past forms ("organized", "expired") are just as often participles
+                // used as adjectives, so they need the same check as "-ed" ones.
                 let d = check_stem(&chars[..chars.len() - 1]);
-                // Add -d specific heuristics when needed
-                if d {
+                if d && ed_specific_heuristics() == ExpectsInfinitive {
                     lint_from_stem(&chars[..chars.len() - 1]);
                 };
             }
@@ -299,6 +412,91 @@ mod tests {
             "Comparison to Expected Results",
             InflectedVerbAfterTo::new(FstDictionary::curated()),
             0,
+        );
+    }
+
+    #[test]
+    fn issue_5055_dont_flag_to_organized_crime() {
+        assert_lint_count(
+            "Al Capone had connections to organized crime.",
+            InflectedVerbAfterTo::new(FstDictionary::curated()),
+            0,
+        );
+    }
+
+    #[test]
+    fn dont_flag_d_participle_after_noun() {
+        assert_lint_count(
+            "The company has a commitment to localized content.",
+            InflectedVerbAfterTo::new(FstDictionary::curated()),
+            0,
+        );
+    }
+
+    #[test]
+    fn corrects_after_verb_and_pronoun() {
+        for (bad, good) in [
+            (
+                "I want you to organized the files.",
+                "I want you to organize the files.",
+            ),
+            (
+                "I want you to explained the files.",
+                "I want you to explain the files.",
+            ),
+            (
+                "She told them to organized the files.",
+                "She told them to organize the files.",
+            ),
+            (
+                "I'd like you\n    to organized the files.",
+                "I'd like you\n    to organize the files.",
+            ),
+            (
+                "We expect it to expired soon.",
+                "We expect it to expire soon.",
+            ),
+            (
+                "Ask everyone to organized the files.",
+                "Ask everyone to organize the files.",
+            ),
+        ] {
+            assert_suggestion_result(
+                bad,
+                InflectedVerbAfterTo::new(FstDictionary::curated()),
+                good,
+            );
+        }
+    }
+
+    #[test]
+    fn dont_flag_participle_after_pronoun() {
+        for text in [
+            "I sent it to organized crime.",
+            "They tied him to organized crime.",
+            "She told it to organized groups.",
+            "We invited them to organized events.",
+            "He compares this to organized crime.",
+        ] {
+            assert_lint_count(text, InflectedVerbAfterTo::new(FstDictionary::curated()), 0);
+        }
+    }
+
+    #[test]
+    fn dont_flag_participle_after_line_break() {
+        assert_lint_count(
+            "Al Capone had connections\n    to organized crime.",
+            InflectedVerbAfterTo::new(FstDictionary::curated()),
+            0,
+        );
+    }
+
+    #[test]
+    fn corrects_d_ending_after_verb() {
+        assert_suggestion_result(
+            "I had to organized the files.",
+            InflectedVerbAfterTo::new(FstDictionary::curated()),
+            "I had to organize the files.",
         );
     }
 }

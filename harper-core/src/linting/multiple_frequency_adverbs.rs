@@ -41,7 +41,7 @@ impl ExprLinter for MultipleFrequencyAdverbs {
         let (adv1span, adv2span) = (adv1tok.span, adv2tok.span);
         let (adv1ch, adv2ch) = (adv1span.get_content(src), adv2span.get_content(src));
 
-        if !adv1ch.eq_ch(adv2ch) {
+        if !adv1ch.eq_ch_lenient(adv2ch) {
             Some(Lint {
                 span: toks.span()?,
                 lint_kind: LintKind::Usage,
@@ -68,6 +68,12 @@ mod tests {
     fn often_never_without_comma() {
         assert_lint_count("People have often never even heard of nutrinos, but yeah, about 100 billion solar nutrinos are passing through your thumbnail every second.
 ", MultipleFrequencyAdverbs::default(), 1);
+    }
+
+    #[test]
+    fn title_case() {
+        assert_lint_count("Often, Never", MultipleFrequencyAdverbs::default(), 1);
+        assert_lint_count("Never, Never", MultipleFrequencyAdverbs::default(), 0);
     }
 
     #[test]

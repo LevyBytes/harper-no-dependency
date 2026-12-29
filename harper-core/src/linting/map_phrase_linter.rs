@@ -164,7 +164,7 @@ impl ExprLinter for MapPhraseLinter {
                 .correct_forms
                 .iter()
                 .map(|correct_form| {
-                    Suggestion::replace_with_match_case(
+                    Suggestion::replace_phrase_with_match_case(
                         correct_form.chars().collect(),
                         matched_text,
                     )

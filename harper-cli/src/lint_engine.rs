@@ -150,7 +150,6 @@ pub fn lint_one_input(
                 single_input_report(
                     &FullInputInfo {
                         input: InputInfo {
-                            parent_input_id: current.parent_input_id,
                             input: current.input,
                             color: current.color,
                         },

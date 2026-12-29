@@ -221,10 +221,9 @@ impl SingleInputTrait for FileInput {
     }
 }
 impl InputTrait for FileInput {
+    /// The path as it was given, so files with the same name in different folders can be told apart.
     fn get_identifier(&self) -> Cow<'_, str> {
-        self.path
-            .file_name()
-            .map_or(Cow::from("<file>"), |file_name| file_name.to_string_lossy())
+        self.path.to_string_lossy()
     }
 }
 

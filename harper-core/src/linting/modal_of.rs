@@ -1,5 +1,5 @@
 use crate::{
-    Lrc, Token, TokenStringExt,
+    Lrc, Span, Token, TokenStringExt,
     expr::{Expr, FirstMatchOf, LongestMatchOf, OwnedExprExt, SequenceExpr},
     linting::{ExprLinter, Lint, LintKind, Suggestion, expr_linter::Chunk},
     patterns::{ModalVerb, Word},
@@ -72,12 +72,15 @@ impl ExprLinter for ModalOf {
     }
 
     fn match_to_lint(&self, matched_toks: &[Token], source_chars: &[char]) -> Option<Lint> {
-        let modal_index = match matched_toks.len() {
+        // Between two words there can be several tokens of whitespace, as at a line break.
+        let words: Vec<_> = matched_toks.iter_words().collect();
+
+        let modal_index = match words.len() {
             // Without context, always an error from the start
-            3 => 0,
-            5 => {
+            2 => 0,
+            3 => {
                 // False positives: modal _ of _ course / adj. _ might _ of / art. _ might _ of
-                let w3_text = matched_toks
+                let w3_text = words
                     .last()
                     .unwrap()
                     .span
@@ -87,29 +90,27 @@ impl ExprLinter for ModalOf {
                 if w3_text.as_str() != "of" {
                     return None;
                 }
-                let w1_kind = &matched_toks.first().unwrap().kind;
+                let w1_kind = &words.first().unwrap().kind;
                 // the might of something, great might of something
                 if w1_kind.is_adjective() || w1_kind.is_determiner() {
                     return None;
                 }
                 // not a false positive, skip context before
-                2
+                1
             }
             // False positive: <word> _ might _ of _ course
-            7 => return None,
-            _ => unreachable!(),
+            _ => return None,
         };
 
-        let span_modal_of = matched_toks[modal_index..modal_index + 3].span().unwrap();
+        let (modal, of) = (words[modal_index].span, words[modal_index + 1].span);
+        let span_modal_of = Span::new(modal.start, of.end);
 
-        let modal_have = format!(
-            "{} have",
-            matched_toks[modal_index]
-                .span
-                .get_content_string(source_chars)
-        )
-        .chars()
-        .collect();
+        let modal_have = Span::new(modal.start, of.start)
+            .get_content(source_chars)
+            .iter()
+            .copied()
+            .chain("have".chars())
+            .collect();
 
         Some(Lint {
             span: span_modal_of,
@@ -133,6 +134,26 @@ mod tests {
     use super::ModalOf;
     use crate::linting::pooled_linter::for_tests::create_test_pool;
     use crate::linting::tests::{assert_lint_count, assert_no_lints, assert_suggestion_result};
+
+    #[test]
+    fn across_line_breaks() {
+        for (bad, good) in [
+            (
+                "I may\n    of made a mistake",
+                "I may\n    have made a mistake",
+            ),
+            ("It should \n of worked", "It should \n have worked"),
+            ("You might\n  of seen it", "You might\n  have seen it"),
+        ] {
+            assert_suggestion_result(bad, ModalOf::default(), good);
+        }
+
+        assert_no_lints("The great might\n    of the sea", ModalOf::default());
+        assert_no_lints(
+            "There\n    might\n    of\n    course be more",
+            ModalOf::default(),
+        );
+    }
 
     create_test_pool!(ModalOf, ModalOf, ModalOf::default());
 

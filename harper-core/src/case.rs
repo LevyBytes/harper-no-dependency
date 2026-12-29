@@ -33,6 +33,29 @@ pub fn copy_casing(
         .collect()
 }
 
+/// Apply the casing of `template`, a phrase, to `target`, the one word that takes its place.
+///
+/// A capital letter that starts a later word of `template` is not copied into the middle of `target`:
+/// "Jail Break" gives "Jailbreak". If `template` starts with a capital letter, `target` keeps the capital
+/// letters it has itself, as in "DevOps".
+#[must_use]
+pub fn copy_casing_to_one_word(template: &[char], target: &[char]) -> CharString {
+    let mut casing = template.get_casing();
+
+    match casing.next() {
+        Some(Case::Upper) if casing.all(|case| case == Case::Upper) => copy_casing(['A'], target),
+        Some(Case::Upper) => target
+            .iter()
+            .enumerate()
+            .flat_map(|(i, c)| {
+                let is_upper = i == 0 || c.is_uppercase();
+                if is_upper { Case::Upper } else { Case::Lower }.apply_to(*c)
+            })
+            .collect(),
+        _ => copy_casing(['a'], target),
+    }
+}
+
 /// Represents the casing of a character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case {

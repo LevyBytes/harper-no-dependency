@@ -96,6 +96,7 @@ To check as you type, connect `harper-ls` to your editor with the pages linked u
 ### Command Line
 
 - `harper-cli lint` reads HTML files, and knows the words in a Weirpack's dictionary and those that `harper-ls` saved for a file.
+- Reports name a file by the path you gave, so files with the same name in different folders can be told apart.
 - All lints of a text are in one report, in the order of the text.
 - When a Weirpack is refused, the text is still checked with the others.
 

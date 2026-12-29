@@ -143,7 +143,7 @@ fn match_to_lint<D: Dictionary>(
         first.last(),
     ) {
         (false, _) if second.eq_str("there") => handle_question(toks, src, ctx, dict),
-        (true, Some(&'s')) => handle_theres(toks, src, ctx, dict),
+        (true, Some('s' | 'S')) => handle_theres(toks, src, ctx, dict),
         (true, _) => handle_statement(toks, src, ctx, dict),
         _ => None, // unreachable
     }
@@ -521,6 +521,16 @@ mod tests {
             "there are person",
             test_linter(),
             &["there are people", "there is a person"],
+            &[],
+        );
+    }
+
+    #[test]
+    fn statement_present_theres_pl_all_caps() {
+        assert_good_and_bad_suggestions(
+            "THERE'S SECRETS",
+            test_linter(),
+            &["THERE ARE SECRETS", "THERE'S A SECRET"],
             &[],
         );
     }

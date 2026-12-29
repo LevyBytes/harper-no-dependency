@@ -55,11 +55,14 @@ impl<D: Dictionary> ExprLinter for RegularIrregulars<D> {
         let chars = span.get_content(src);
         let word = span.get_content_string(src);
 
-        let mut suggs: HashSet<String> = HashSet::default();
+        let mut suggs = Vec::new();
 
         handle_plural_nouns(&self.dict, &mut suggs, chars);
         handle_past_verbs(&self.dict, &mut suggs, chars);
         handle_adjectives(&mut suggs, chars);
+
+        let mut seen = HashSet::default();
+        suggs.retain(|s| seen.insert(s.clone()));
 
         let suggestions: Vec<_> = suggs
             .iter()
@@ -108,7 +111,7 @@ fn get_irreg_super(word: &str) -> Option<&'static [&'static str]> {
     }
 }
 
-fn handle_adjectives(suggs: &mut HashSet<String>, chars: &[char]) {
+fn handle_adjectives(suggs: &mut Vec<String>, chars: &[char]) {
     if chars.ends_with_ignore_ascii_case_str("er") {
         // Irregular comparatives: gooder -> better etc.
         let key = chars[..chars.len() - 2].iter().collect::<String>();
@@ -126,7 +129,7 @@ fn handle_adjectives(suggs: &mut HashSet<String>, chars: &[char]) {
     }
 }
 
-fn handle_plural_nouns(dict: &dyn Dictionary, suggs: &mut HashSet<String>, chars: &[char]) {
+fn handle_plural_nouns(dict: &dyn Dictionary, suggs: &mut Vec<String>, chars: &[char]) {
     let mut plurals = vec![];
     let mut sg_candidates = vec![];
 
@@ -201,13 +204,13 @@ fn handle_plural_nouns(dict: &dyn Dictionary, suggs: &mut HashSet<String>, chars
         });
 
         plurals.iter().for_each(|pl| {
-            suggs.insert(pl.iter().collect());
+            suggs.push(pl.iter().collect());
         });
     }
 }
 
-fn handle_past_verbs(dict: &dyn Dictionary, suggs: &mut HashSet<String>, chars: &[char]) {
-    let mut pasts: HashSet<Vec<char>> = HashSet::default();
+fn handle_past_verbs(dict: &dyn Dictionary, suggs: &mut Vec<String>, chars: &[char]) {
+    let mut pasts: Vec<Vec<char>> = vec![];
     let mut vp_candidates = vec![];
 
     if chars.ends_with_ignore_ascii_case_chars(&['e', 'd']) {
@@ -231,13 +234,13 @@ fn handle_past_verbs(dict: &dyn Dictionary, suggs: &mut HashSet<String>, chars: 
 
         // Irregular verbs
         if let Some((pt, pp)) = IrregularVerbs::curated().get_pasts_for_lemma(&lem_str) {
-            pasts.insert(pt.chars().collect());
-            pasts.insert(pp.chars().collect());
+            pasts.push(pt.chars().collect());
+            pasts.push(pp.chars().collect());
         }
     });
 
     pasts.iter().for_each(|p| {
-        suggs.insert(p.iter().collect());
+        suggs.push(p.iter().collect());
     });
 }
 
@@ -390,8 +393,22 @@ mod tests {
 
     mod adjectives {
         use super::super::RegularIrregulars;
+        use crate::Document;
         use crate::linting::tests::assert_good_and_bad_suggestions;
+        use crate::linting::{Linter, Suggestion};
         use crate::spell::FstDictionary;
+
+        #[test]
+        fn suggestions_keep_their_order() {
+            let document = Document::new_plain_english_curated("This way is farer.");
+            for _ in 0..10 {
+                let lints = RegularIrregulars::new(FstDictionary::curated()).lint(&document);
+                assert_eq!(
+                    lints[0].suggestions,
+                    ["farther", "further"].map(|s| Suggestion::ReplaceWith(s.chars().collect()))
+                );
+            }
+        }
 
         #[test]
         fn fix_adjectives() {

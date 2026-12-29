@@ -1,7 +1,10 @@
 use crate::{
     CharStringExt, Lint, Token,
     expr::{Expr, SequenceExpr},
-    linting::{ExprLinter, LintKind, Suggestion, expr_linter::Sentence},
+    linting::{
+        ExprLinter, LintKind, Suggestion,
+        expr_linter::{Sentence, after_whitespace, before_whitespace},
+    },
 };
 
 static KEYWORDS: &[&str] = &[
@@ -57,20 +60,18 @@ impl ExprLinter for Damages {
         }
 
         // If the word after "damages" is a noun or object pronoun, it's the object and "damages" is a verb.
-        let next_word_tok = match (postoks.first(), postoks.get(1)) {
-            (Some(sp), Some(w)) if sp.kind.is_whitespace() && w.kind.is_word() => Some(w),
-            _ => None,
-        };
+        let next_word_tok = after_whitespace(postoks)
+            .and_then(|toks| toks.first())
+            .filter(|w| w.kind.is_word());
 
         if next_word_tok.is_some_and(|nwt| nwt.kind.is_object_pronoun() || nwt.kind.is_noun()) {
             return None;
         }
 
         // The word before "damages" may help us narrow down whether it's a noun or verb.
-        let prev_word_tok = match (pretoks.get(pretoks.len() - 2), pretoks.last()) {
-            (Some(w), Some(sp)) if sp.kind.is_whitespace() && w.kind.is_word() => Some(w),
-            _ => None,
-        };
+        let prev_word_tok = before_whitespace(pretoks)
+            .and_then(|toks| toks.last())
+            .filter(|w| w.kind.is_word());
 
         #[derive(PartialEq)]
         enum CanPrecede {
@@ -165,7 +166,23 @@ impl ExprLinter for Damages {
 #[cfg(test)]
 mod tests {
     use super::Damages;
+    use crate::Document;
+    use crate::linting::Linter;
     use crate::linting::tests::{assert_no_lints, assert_suggestion_result};
+
+    #[test]
+    fn dont_crash_near_the_start() {
+        for text in [
+            "damages",
+            " damages",
+            "damages ",
+            "(damages) in",
+            "Such\n    damages in",
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            Damages::default().lint(&document);
+        }
+    }
 
     // Examples of the error from GitHub:
 

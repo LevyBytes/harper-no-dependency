@@ -58,6 +58,7 @@ mod call_them;
 mod cant;
 mod capitalize_personal_pronouns;
 mod catch_22;
+mod cats_out_of_the_bag;
 mod cautionary_tale;
 mod cease_to;
 mod change_tack;
