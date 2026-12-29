@@ -1,5 +1,7 @@
 # Harper No Dependency
 
+<p align="center"><img src=".github/readme-banner.svg" width="400" alt="The Harper logo: round glasses and two eyebrows"></p>
+
 A fork of [Harper](https://github.com/Automattic/harper), the offline, privacy-first English grammar checker by Automattic, with zero dependencies. Everything it is built from is Rust code in this repository, so there are no outside packages to patch for CVEs.
 
 For what Harper is and how it started, see the [upstream README](https://github.com/Automattic/harper#readme).
