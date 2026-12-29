@@ -173,6 +173,21 @@ pub fn run_on_chunk<'a>(
         })
 }
 
+/// The tokens before the whitespace that `tokens` ends with. A line break and the spaces around it are
+/// several tokens of whitespace.
+///
+/// Returns `None` if `tokens` does not end with whitespace, or is nothing else.
+pub fn before_whitespace(tokens: &[Token]) -> Option<&[Token]> {
+    let last = tokens.iter().rposition(|t| !t.kind.is_whitespace())?;
+    (last + 1 < tokens.len()).then_some(&tokens[..=last])
+}
+
+/// The tokens after the whitespace that `tokens` starts with, as [`before_whitespace`].
+pub fn after_whitespace(tokens: &[Token]) -> Option<&[Token]> {
+    let first = tokens.iter().position(|t| !t.kind.is_whitespace())?;
+    (first > 0).then_some(&tokens[first..])
+}
+
 /// Check for sentence continuation after a matched span.
 ///
 /// Validates that the "after" context starts with whitespace followed by a word token,
@@ -184,13 +199,9 @@ pub fn followed_by_word(
     context: Option<(&[Token], &[Token])>,
     predicate: impl Fn(&Token) -> bool,
 ) -> bool {
-    if let Some((_, after)) = context
-        && let [ws, word, ..] = after
-        && ws.kind.is_whitespace()
-    {
-        return predicate(word);
-    }
-    false
+    context
+        .and_then(|(_, after)| after_whitespace(after)?.first())
+        .is_some_and(predicate)
 }
 
 /// Check for a specific token type after a matched span.
@@ -234,13 +245,9 @@ pub fn preceded_by_word(
     context: Option<(&[Token], &[Token])>,
     predicate: impl Fn(&Token) -> bool,
 ) -> bool {
-    if let Some((before, _)) = context
-        && let [.., word, ws] = before
-        && ws.kind.is_whitespace()
-    {
-        return predicate(word);
-    }
-    false
+    context
+        .and_then(|(before, _)| before_whitespace(before)?.last())
+        .is_some_and(predicate)
 }
 
 /// Check for sentence context surrounding a matched span on both sides.
@@ -256,10 +263,8 @@ pub fn surrounded_by_words(
     predicate: impl Fn(&Token, &Token) -> bool,
 ) -> bool {
     if let Some((before, after)) = context
-        && let [.., word_before, ws_before] = before
-        && let [ws_after, word_after, ..] = after
-        && ws_before.kind.is_whitespace()
-        && ws_after.kind.is_whitespace()
+        && let Some([.., word_before]) = before_whitespace(before)
+        && let Some([word_after, ..]) = after_whitespace(after)
     {
         return predicate(word_before, word_after);
     }
@@ -269,11 +274,13 @@ pub fn surrounded_by_words(
 #[cfg(test)]
 mod tests_context {
     use crate::expr::{Expr, FixedPhrase};
-    use crate::linting::expr_linter::{Chunk, Sentence};
+    use crate::linting::expr_linter::{
+        Chunk, Sentence, followed_by_word, preceded_by_word, surrounded_by_words,
+    };
     use crate::linting::tests::assert_suggestion_result;
     use crate::linting::{ExprLinter, Suggestion};
     use crate::token_string_ext::TokenStringExt;
-    use crate::{Lint, Token};
+    use crate::{Document, Lint, Token};
 
     pub struct TestSimpleLinter {
         expr: Box<dyn Expr>,
@@ -401,6 +408,46 @@ mod tests_context {
 
         fn description(&self) -> &str {
             "sentence linter"
+        }
+    }
+
+    #[test]
+    fn words_around_any_whitespace() {
+        for (text, before, after) in [
+            ("one two three", true, true),
+            ("one\ntwo\nthree", true, true),
+            ("one\n  two\n  three", true, true),
+            ("one \n two \n three", true, true),
+            ("one-two-three", false, false),
+            ("one two", true, false),
+            ("two three", false, true),
+            (" two ", false, false),
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let source = document.get_source();
+            let tokens = document.get_tokens();
+            let two = tokens
+                .iter()
+                .position(|t| t.get_ch(source) == ['t', 'w', 'o'])
+                .unwrap();
+            let context = Some((&tokens[..two], &tokens[two + 1..]));
+            let is = |word: &str, t: &Token| t.get_str(source) == word;
+
+            assert_eq!(
+                preceded_by_word(context, |t| is("one", t)),
+                before,
+                "{text:?}"
+            );
+            assert_eq!(
+                followed_by_word(context, |t| is("three", t)),
+                after,
+                "{text:?}"
+            );
+            assert_eq!(
+                surrounded_by_words(context, |b, a| is("one", b) && is("three", a)),
+                before && after,
+                "{text:?}"
+            );
         }
     }
 

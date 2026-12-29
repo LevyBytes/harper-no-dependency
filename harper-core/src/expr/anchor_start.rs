@@ -1,4 +1,4 @@
-use crate::{Token, TokenStringExt};
+use crate::Token;
 
 use super::Step;
 
@@ -8,14 +8,15 @@ pub struct AnchorStart;
 
 impl Step for AnchorStart {
     fn step(&self, tokens: &[Token], cursor: usize, _source: &[char]) -> Option<isize> {
-        // Only at a word-like is it worth looking for one before it: without any, that is every token.
-        if tokens.get(cursor)?.kind.is_word_like()
-            && tokens.iter_word_like_indices().next() == Some(cursor)
-        {
-            Some(0)
-        } else {
-            None
+        if !tokens.get(cursor)?.kind.is_word_like() {
+            return None;
         }
+
+        // Backward from the cursor, this stops at the word-like before it. From the start, each
+        // word-like would go through everything before the first one again.
+        let is_first = !tokens[..cursor].iter().rev().any(|t| t.kind.is_word_like());
+
+        is_first.then_some(0)
     }
 }
 
@@ -43,11 +44,20 @@ mod tests {
     }
 
     #[test]
-    fn tokens_before_the_first_word_do_not_search_for_it_again() {
+    fn brackets_before_the_first_word_are_not_searched_again() {
         let brackets = "[ ".repeat(50_000);
-        for (text, matches) in [(brackets.clone(), 0), (format!("{brackets}word"), 1)] {
+        let words = "word ".repeat(50_000);
+        for (text, matches) in [
+            (brackets.clone(), vec![]),
+            (format!("{brackets}word"), vec![Span::new(100_000, 100_000)]),
+            (
+                format!("{brackets}{words}"),
+                vec![Span::new(100_000, 100_000)],
+            ),
+        ] {
             let document = Document::new_plain_english_curated(&text);
-            assert_eq!(AnchorStart.iter_matches_in_doc(&document).count(), matches);
+            let found: Vec<_> = AnchorStart.iter_matches_in_doc(&document).collect();
+            assert_eq!(found, matches);
         }
     }
 }

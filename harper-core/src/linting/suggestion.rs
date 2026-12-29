@@ -40,6 +40,18 @@ impl Suggestion {
         Self::ReplaceWith(case::copy_casing(template, value).to_vec())
     }
 
+    /// Variant of [`Self::replace_with_match_case`] for a phrase. One word that takes the place of several
+    /// gets the casing of one word: "Jail Break" is replaced with "Jailbreak", not with "JailBreak".
+    pub fn replace_phrase_with_match_case(value: Vec<char>, phrase: &[char]) -> Self {
+        let is_one_word = |text: &[char]| !text.iter().any(|c| c.is_whitespace() || *c == '-');
+
+        if is_one_word(&value) && !is_one_word(phrase) {
+            Self::ReplaceWith(case::copy_casing_to_one_word(phrase, &value).to_vec())
+        } else {
+            Self::replace_with_match_case(value, phrase)
+        }
+    }
+
     /// Apply a suggestion to a given text.
     pub fn apply(&self, span: Span<char>, source: &mut Vec<char>) {
         match self {
@@ -144,6 +156,31 @@ mod tests {
             Suggestion::replace_with_match_case(value, &template),
             Suggestion::ReplaceWith(correct)
         )
+    }
+
+    #[test]
+    fn one_word_in_place_of_a_phrase() {
+        for (phrase, value, correct) in [
+            ("Jail Break", "jailbreak", "Jailbreak"),
+            ("Jail break", "jailbreak", "Jailbreak"),
+            ("jail Break", "jailbreak", "jailbreak"),
+            ("jail break", "jailbreak", "jailbreak"),
+            ("JAIL BREAK", "jailbreak", "JAILBREAK"),
+            ("Wood-Works", "woodwork", "Woodwork"),
+            ("Dev Ops", "DevOps", "DevOps"),
+            ("dev ops", "DevOps", "devops"),
+            ("DEV OPS", "DevOps", "DEVOPS"),
+            // These are not one word in place of several.
+            ("Could Of", "could have", "Could Have"),
+            ("StackOverflow", "stackoverflow", "StackOverflow"),
+        ] {
+            let phrase: Vec<_> = phrase.chars().collect();
+
+            assert_eq!(
+                Suggestion::replace_phrase_with_match_case(value.chars().collect(), &phrase),
+                Suggestion::ReplaceWith(correct.chars().collect())
+            )
+        }
     }
 
     #[test]

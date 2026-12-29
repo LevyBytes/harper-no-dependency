@@ -31,7 +31,7 @@ pub fn lint_group() -> LintGroup {
         "Codebases"       => (&["code bases"][..], "codebases"),
         "Deadlift"        => (&["dead lift"][..], "deadlift"),
         "Desktop"         => (&["desk top"][..], "desktop"),
-        "Devops"          => (&["dev ops"][..], "devops"),
+        "Devops"          => (&["dev ops"][..], "DevOps"),
         "Everybody"       => (&["every body"][..], "everybody"),
         "Everyone"        => (&["every one"][..], "everyone"),
         "Everywhere"      => (&["every where"][..], "everywhere"),
@@ -559,7 +559,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Due to replace_with_match_case bug #3741, this only generates 'JailBreak' and not 'Jailbreak'"]
     fn correct_jailbreak_titlecase() {
         assert_suggestion_result(
             "Using AI to Jail Break the $100m Harley Motorcycle, it got Strange",

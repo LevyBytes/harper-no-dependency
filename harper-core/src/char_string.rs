@@ -248,7 +248,7 @@ impl CharStringExt for [char] {
                 .iter()
                 .zip(prefix)
                 .all(|(a, b)| a.eq_ignore_ascii_case(b)))
-        .then_some(&self[prefix.len()..])
+        .then(|| &self[prefix.len()..])
     }
 }
 
@@ -265,6 +265,23 @@ pub(crate) use char_string;
 #[cfg(test)]
 mod tests {
     use super::CharStringExt;
+
+    #[test]
+    fn strip_prefix_of_shorter_and_longer_words() {
+        for (word, rest) in [
+            ("u", None),
+            ("un", Some("")),
+            ("Undo", Some("do")),
+            ("redo", None),
+        ] {
+            let word: Vec<_> = word.chars().collect();
+            let rest: Option<Vec<_>> = rest.map(|r| r.chars().collect());
+            assert_eq!(
+                word.strip_prefix_ignore_ascii_case_chars(&['u', 'n']),
+                rest.as_deref()
+            );
+        }
+    }
 
     #[test]
     fn eq_ignore_ascii_case_chars_matches_lowercase() {

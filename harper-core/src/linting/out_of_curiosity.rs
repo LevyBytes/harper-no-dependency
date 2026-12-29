@@ -50,7 +50,7 @@ impl ExprLinter for OutOfCuriosity {
             ),
         };
 
-        let span = toks.get(4)?.span;
+        let span = toks.last()?.span;
 
         let suggestions = vec![Suggestion::replace_with_match_case_str(
             sugg,
@@ -87,6 +87,15 @@ mod tests {
             "Just out of curiosities, do you know why it has a combo of super high and super low reviews?",
             OutOfCuriosity::default(),
             "Just out of curiosity, do you know why it has a combo of super high and super low reviews?",
+        );
+    }
+
+    #[test]
+    fn fix_across_line_breaks() {
+        assert_suggestion_result(
+            "Out of\n    curiosities\n    sake",
+            OutOfCuriosity::default(),
+            "Out of\n    curiosity's\n    sake",
         );
     }
 

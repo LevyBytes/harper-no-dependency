@@ -61,6 +61,7 @@ use super::call_them::CallThem;
 use super::cant::Cant;
 use super::capitalize_personal_pronouns::CapitalizePersonalPronouns;
 use super::catch_22::Catch22;
+use super::cats_out_of_the_bag::CatsOutOfTheBag;
 use super::cautionary_tale::CautionaryTale;
 use super::cease_to::CeaseTo;
 use super::change_tack::ChangeTack;
@@ -717,6 +718,7 @@ impl LintGroup {
         insert_expr_rule!(Cant);
         insert_struct_rule!(CapitalizePersonalPronouns);
         insert_expr_rule!(Catch22);
+        insert_expr_rule!(CatsOutOfTheBag);
         insert_expr_rule!(CautionaryTale);
         insert_expr_rule!(CeaseTo);
         insert_expr_rule!(ChangeTack);

@@ -54,12 +54,10 @@ impl Default for RedundantAcronyms {
         let exprs: Vec<Box<dyn Expr>> = ACRONYMS
             .iter()
             .map(|&(acronym, _, last_str, _)| {
-                let last_string = last_str.to_string();
+                let plural = format!("{}s", last_str.to_ascii_lowercase());
                 Box::new(SequenceExpr::aco(acronym).t_ws().then_any_of([
                     Box::new(Word::new(last_str)) as Box<dyn Expr>,
-                    Box::new(move |t: &Token, src: &[char]| {
-                        t.get_ch(src).eq_str(&format!("{last_string}s"))
-                    }),
+                    Box::new(move |t: &Token, src: &[char]| t.get_ch(src).eq_str(&plural)),
                 ])) as Box<dyn Expr>
             })
             .collect();
@@ -149,6 +147,29 @@ mod tests {
             &[
                 "I forgot my PIN!",
                 "I forgot my personal identification number!",
+            ],
+            &[],
+        );
+    }
+
+    #[test]
+    fn other_words_after_every_acronym() {
+        for (acronym, ..) in super::ACRONYMS {
+            assert_no_lints(
+                &format!("The {acronym} database and the {acronym} 978"),
+                RedundantAcronyms::default(),
+            );
+        }
+    }
+
+    #[test]
+    fn correct_isbn_numbers() {
+        assert_good_and_bad_suggestions(
+            "Both editions have ISBN numbers.",
+            RedundantAcronyms::default(),
+            &[
+                "Both editions have ISBNs.",
+                "Both editions have International Standard Book Numbers.",
             ],
             &[],
         );

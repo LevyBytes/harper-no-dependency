@@ -38,22 +38,18 @@ impl ExprLinter for SingularCriteriaPhenomena {
     }
 
     fn match_to_lint(&self, matched_tokens: &[Token], source: &[char]) -> Option<Lint> {
-        let mut second_word: String = matched_tokens[2]
-            .span
-            .get_content(source)
-            .iter()
-            .copied()
-            .collect();
+        let second_word_span = matched_tokens.last()?.span;
+        let mut second_word = second_word_span.get_content_string(source);
         second_word.make_ascii_lowercase();
 
         let suggestions = match second_word.as_str() {
             "criteria" => vec![Suggestion::ReplaceWith("criterion".chars().collect())],
             "phenomena" => vec![Suggestion::ReplaceWith("phenomenon".chars().collect())],
-            _ => panic!("Don't know what to say about '{second_word}'!"),
+            _ => return None,
         };
 
         Some(Lint {
-            span: matched_tokens[2].span,
+            span: second_word_span,
             lint_kind: LintKind::Repetition,
             message: "You used a plural noun as singular.".to_owned(),
             priority: 63,
@@ -83,6 +79,15 @@ mod tests {
             "...One criteria is essential...",
             SingularCriteriaPhenomena::default(),
             "...One criterion is essential...",
+        )
+    }
+
+    #[test]
+    fn can_detect_across_line_break() {
+        assert_suggestion_result(
+            "I would like to see that\n    phenomena.",
+            SingularCriteriaPhenomena::default(),
+            "I would like to see that\n    phenomenon.",
         )
     }
 

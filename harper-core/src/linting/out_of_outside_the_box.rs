@@ -1,5 +1,5 @@
 use crate::{
-    CharStringExt, Lint, Token, TokenStringExt,
+    CharStringExt, Lint, Span, Token, TokenStringExt,
     expr::{Expr, SequenceExpr},
     linting::{
         ExprLinter, LintKind, Suggestion,
@@ -39,19 +39,23 @@ impl ExprLinter for OutOfOutsideTheBox {
         src: &[char],
         ctx: Option<(&[Token], &[Token])>,
     ) -> Option<Lint> {
-        // 0:outside              2:the 4:box
-        // 0:outside        2:of  4:the 6:box
-        // 0:out     2:side       4:the 6:box
-        // 0:out     2:side 4:of  6:the 8:box
-        // 0:out            2:of  4:the 6:box
-        if toks.get(2)?.get_ch(src).eq_ch(&['o', 'f'])
+        let words: Vec<_> = toks.iter_words().collect();
+        // One of these, without "the box":
+        // 0:outside
+        // 0:outside        1:of
+        // 0:out     1:side
+        // 0:out     1:side 2:of
+        // 0:out            1:of
+        let phrase = words.get(..words.len().checked_sub(2)?)?;
+        let span = Span::new(phrase.first()?.span.start, phrase.last()?.span.end);
+        let is_word = |i: usize, word| phrase.get(i).is_some_and(|t| t.get_ch(src).eq_str(word));
+
+        if is_word(1, "of")
             && preceded_by_word(ctx, |t| {
                 t.get_ch(src)
                     .eq_any_ignore_ascii_case_str(&["think", "thinking", "thinks", "thought"])
             })
         {
-            let span = toks.get(0..=2)?.span()?;
-
             return Some(Lint {
                 span,
                 lint_kind: LintKind::Usage,
@@ -65,13 +69,15 @@ impl ExprLinter for OutOfOutsideTheBox {
             });
         }
 
-        if preceded_by_word(ctx, |t| {
-            t.get_ch(src).eq_any_ignore_ascii_case_str(&[
-                "right", "straight", "work", "worked", "working", "works",
-            ])
-        }) {
-            let span = toks.get_rel_slice(0, -5)?.span()?;
+        let is_out_of = is_word(0, "out") && is_word(1, "of");
 
+        if !is_out_of
+            && preceded_by_word(ctx, |t| {
+                t.get_ch(src).eq_any_ignore_ascii_case_str(&[
+                    "right", "straight", "work", "worked", "working", "works",
+                ])
+            })
+        {
             return Some(Lint {
                 span,
                 lint_kind: LintKind::Usage,
@@ -97,7 +103,7 @@ impl ExprLinter for OutOfOutsideTheBox {
 
 #[cfg(test)]
 mod tests {
-    use crate::linting::tests::assert_suggestion_result;
+    use crate::linting::tests::{assert_no_lints, assert_suggestion_result};
 
     use super::OutOfOutsideTheBox;
 
@@ -107,6 +113,32 @@ mod tests {
             "think out of the box",
             OutOfOutsideTheBox::default(),
             "think outside the box",
+        );
+    }
+
+    #[test]
+    fn dont_flag_right_out_of_the_box() {
+        assert_no_lints(
+            "it works right out of the box",
+            OutOfOutsideTheBox::default(),
+        );
+        assert_no_lints(
+            "it works right\n    out\n    of the box",
+            OutOfOutsideTheBox::default(),
+        );
+    }
+
+    #[test]
+    fn across_line_breaks() {
+        assert_suggestion_result(
+            "it works right\n    outside\n    the\n    box",
+            OutOfOutsideTheBox::default(),
+            "it works right\n    out of\n    the\n    box",
+        );
+        assert_suggestion_result(
+            "think\n    out of\n    the box",
+            OutOfOutsideTheBox::default(),
+            "think\n    outside\n    the box",
         );
     }
 

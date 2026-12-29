@@ -11,4 +11,5 @@ test "Yet another developer from out of the woodworks, up at odd times doing who
 test "... an edge case which would cause you production headaches pops out of the wood work." "... an edge case which would cause you production headaches pops out of the woodwork."
 test "... but something may come out of the wood-work." "... but something may come out of the woodwork."
 test "They've been coming out of the wood works since the issues arisen with the app." "They've been coming out of the woodwork since the issues arisen with the app."
+test "They Came Out Of The Wood Works" "They Came Out Of The Woodwork"
 test "If people came out of the wood-works to ask you not to leave, ..." "If people came out of the woodwork to ask you not to leave, ..."

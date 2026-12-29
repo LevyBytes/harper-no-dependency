@@ -70,11 +70,11 @@ impl ExprLinter for OpenCompounds {
     }
 
     fn match_to_lint(&self, matched_toks: &[Token], source_chars: &[char]) -> Option<Lint> {
-        // Because we don't have anything like regex captures we need to find which token matched which compound
-        let index = self
-            .compound_to_phrase
-            .keys()
-            .find_map(|compound| get_compound_idx(matched_toks, source_chars, compound))?;
+        // Because we don't have anything like regex captures we need to find which token is the compound
+        let index = matched_toks.iter().position(|t| {
+            self.compound_to_phrase
+                .contains_key(&t.get_str(source_chars).to_lowercase())
+        })?;
 
         let span = matched_toks[index].span;
         let compound_string = span.get_content(source_chars).iter().collect::<String>();
@@ -116,39 +116,6 @@ impl ExprLinter for OpenCompounds {
     }
 }
 
-fn get_compound_idx(toks: &[Token], src: &[char], compound: &str) -> Option<usize> {
-    let len = compound.len();
-    let tok_count = toks.len();
-
-    match tok_count {
-        1 => Some(0),
-        3 => Some(1),
-        2 => {
-            let [tok0, tok1] = toks else { return None };
-            let [len0, len1] = [tok0.span.len(), tok1.span.len()];
-
-            if len0 == len && len1 != len {
-                Some(0)
-            } else if len1 == len && len0 != len {
-                Some(1)
-            } else if tok0.kind.is_word() && !tok1.kind.is_word() {
-                Some(0)
-            } else if !tok0.kind.is_word() && tok1.kind.is_word() {
-                Some(1)
-            } else {
-                Some(
-                    !tok0
-                        .get_ch(src)
-                        .iter()
-                        .collect::<String>()
-                        .eq_ignore_ascii_case(compound) as usize,
-                )
-            }
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::OpenCompounds;
@@ -156,6 +123,17 @@ mod tests {
     use crate::linting::tests::{assert_lint_count, assert_suggestion_result};
 
     create_test_pool!(OpenCompounds, OpenCompounds, OpenCompounds::default());
+
+    #[test]
+    fn whitespace_as_long_as_another_compound() {
+        for _ in 0..20 {
+            assert_suggestion_result(
+                "They compete with\n    eachother",
+                OpenCompounds::default(),
+                "They compete with\n    each other",
+            );
+        }
+    }
 
     // In front
 

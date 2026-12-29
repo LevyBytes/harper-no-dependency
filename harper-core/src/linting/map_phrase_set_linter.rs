@@ -81,7 +81,10 @@ impl<'a> ExprLinter for MapPhraseSetLinter<'a> {
             .iter()
             .filter(|(wrong_form, _)| matched_text.eq_str(wrong_form))
             .map(|(_, correct_form)| {
-                Suggestion::replace_with_match_case(correct_form.chars().collect(), matched_text)
+                Suggestion::replace_phrase_with_match_case(
+                    correct_form.chars().collect(),
+                    matched_text,
+                )
             })
             .collect();
 
@@ -94,7 +97,7 @@ impl<'a> ExprLinter for MapPhraseSetLinter<'a> {
                     .filter(move |&&wrong_form| matched_text.eq_str(wrong_form))
                     .flat_map(move |_| {
                         correct_forms.iter().map(move |correct_form| {
-                            Suggestion::replace_with_match_case(
+                            Suggestion::replace_phrase_with_match_case(
                                 correct_form.chars().collect(),
                                 matched_text,
                             )

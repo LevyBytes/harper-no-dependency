@@ -191,7 +191,7 @@ impl WeirLinter {
             ReplacementStrategy::MatchCase => self
                 .replacements
                 .iter()
-                .map(|s| Suggestion::replace_with_match_case(s.chars().collect(), orig))
+                .map(|s| Suggestion::replace_phrase_with_match_case(s.chars().collect(), orig))
                 .collect(),
             ReplacementStrategy::Exact => self
                 .replacements
