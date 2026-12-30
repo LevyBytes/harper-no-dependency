@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 #[cfg(windows)]
-use std::os::windows::fs::FileTimesExt;
+use std::os::windows::fs::{FileTimesExt, MetadataExt};
 use std::path::Path;
 
 use harper_core::{
@@ -52,6 +52,13 @@ fn replace_file_with(
 ) -> io::Result<()> {
     let path = std::fs::canonicalize(path)?;
     let metadata = std::fs::metadata(&path)?;
+    #[cfg(windows)]
+    if metadata.file_attributes() & 0x4000 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "cannot safely replace an EFS-encrypted file",
+        ));
+    }
     let permissions = metadata.permissions();
     if permissions.readonly() {
         return Err(io::Error::new(
@@ -87,7 +94,9 @@ fn replace_file_with(
         #[cfg(windows)]
         {
             harper_os::copy_alternate_streams(target, temporary_path)?;
-            file.set_times(std::fs::FileTimes::new().set_created(metadata.created()?))?;
+            if metadata.creation_time() != 0 {
+                file.set_times(std::fs::FileTimes::new().set_created(metadata.created()?))?;
+            }
         }
         // The new file takes what the old one has, before it takes its place: its owner and
         // group, then its access list, since a folder can give its new files a list of its

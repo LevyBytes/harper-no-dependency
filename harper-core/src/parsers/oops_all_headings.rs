@@ -19,7 +19,11 @@ impl<P: Parser + 'static> Parser for OopsAllHeadings<P> {
     }
 
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let inner = self.inner.parse(source);
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let (inner, html_ranges) = self.inner.parse_with_html_ranges(source);
         let mut output = Vec::with_capacity(inner.capacity());
 
         output.push(Token {
@@ -48,6 +52,6 @@ impl<P: Parser + 'static> Parser for OopsAllHeadings<P> {
             }
         }
 
-        output
+        (output, html_ranges)
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use harper_core::parsers::Parser;
-use harper_core::{Punctuation, Token, TokenKind, VecExt};
+use harper_core::{Punctuation, Span, Token, TokenKind, VecExt};
 use harper_html::HtmlParser;
 
 use super::without_initiators;
@@ -13,6 +13,10 @@ pub struct JavaDoc {
 
 impl Parser for JavaDoc {
     fn parse(&self, source: &[char]) -> Vec<Token> {
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         let actual = without_initiators(source);
         let actual_source = actual.get_content(source);
 
@@ -74,6 +78,6 @@ impl Parser for JavaDoc {
             }
         }
 
-        tokens
+        (tokens, vec![actual])
     }
 }

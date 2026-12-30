@@ -19,6 +19,7 @@ pub struct Document {
     source: Lrc<[char]>,
     tokens: Vec<Token>,
     markup_format: MarkupFormat,
+    html_ranges: Vec<Span<char>>,
 }
 
 impl Default for Document {
@@ -73,12 +74,13 @@ impl Document {
         parser: &impl Parser,
         dictionary: &impl Dictionary,
     ) -> Self {
-        let tokens = parser.parse(&source);
+        let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
 
         let mut document = Self {
             source,
             tokens,
             markup_format: parser.markup_format(),
+            html_ranges,
         };
         document.parse(dictionary);
 
@@ -104,11 +106,12 @@ impl Document {
     /// efficient if you don't need that information.
     pub(crate) fn new_basic_tokenize(text: &str, parser: &impl Parser) -> Self {
         let source: Lrc<_> = text.chars().collect();
-        let tokens = parser.parse(&source);
+        let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
         let mut document = Self {
             source,
             tokens,
             markup_format: parser.markup_format(),
+            html_ranges,
         };
         document.apply_fixups();
         document
@@ -408,6 +411,41 @@ impl Document {
     pub fn block_quoted(&self) -> Vec<bool> {
         use harper_markdown::{Event, Tag};
 
+        if self.markup_format == MarkupFormat::PlainText {
+            let mut ranges = Vec::new();
+            let mut start = 0;
+            let mut quoted = false;
+            while start < self.source.len() {
+                let end = self.source[start..]
+                    .iter()
+                    .position(|c| *c == '\n')
+                    .map_or(self.source.len(), |offset| start + offset + 1);
+                let line = &self.source[start..end];
+                let content = line
+                    .iter()
+                    .copied()
+                    .skip_while(|c| matches!(c, ' ' | '\t'))
+                    .collect::<Vec<_>>();
+                if content.iter().all(|c| c.is_whitespace()) {
+                    quoted = false;
+                } else if content.first() == Some(&'>') {
+                    quoted = true;
+                }
+                if quoted {
+                    ranges.push((start, end));
+                }
+                start = end;
+            }
+            return self
+                .tokens
+                .iter()
+                .map(|token| {
+                    let index = ranges.partition_point(|(start, _)| *start <= token.span.start);
+                    index > 0 && token.span.start < ranges[index - 1].1
+                })
+                .collect();
+        }
+
         let text: String = self.source.iter().collect();
         let mut byte_offsets: Vec<_> = text.char_indices().map(|(byte, _)| byte).collect();
         byte_offsets.push(text.len());
@@ -517,6 +555,10 @@ impl Document {
 
     pub(crate) fn markup_format(&self) -> MarkupFormat {
         self.markup_format
+    }
+
+    pub(crate) fn html_ranges(&self) -> &[Span<char>] {
+        &self.html_ranges
     }
 
     pub fn get_tokens(&self) -> &[Token] {
@@ -1149,6 +1191,30 @@ mod tests {
         assert_eq!(
             quoted_words,
             ["A", "quoted", "line", "and", "one", "more", "Indented"]
+        );
+    }
+
+    #[test]
+    fn plain_text_keeps_indented_mail_quotations() {
+        let text = "Before it.\n\n    > Quoted mail.\n    > More quoted mail.\n\nAfter it.";
+        let document = Document::new_plain_english_curated(text);
+        let words: Vec<_> = document
+            .get_tokens()
+            .iter()
+            .zip(document.block_quoted())
+            .filter(|(token, _)| token.kind.is_word())
+            .map(|(token, quoted)| (document.get_span_content_str(&token.span), quoted))
+            .collect();
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "Quoted" && *quoted)
+        );
+        assert!(words.iter().any(|(word, quoted)| word == "More" && *quoted));
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "After" && !quoted)
         );
     }
 

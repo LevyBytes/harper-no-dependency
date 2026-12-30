@@ -59,18 +59,19 @@ fn immediately_preceded_by(source: &[char], at: usize, phrase: &str) -> bool {
             cursor -= 1;
         }
         let end = cursor;
-        while cursor > 0 && !source[cursor - 1].is_whitespace() {
-            cursor -= 1;
-        }
-        if cursor == end
-            || source[cursor..end]
-                .iter()
-                .collect::<String>()
-                .to_lowercase()
-                != word.to_lowercase()
-        {
+        let expected = word.to_lowercase();
+        let min_start = end.saturating_sub(expected.chars().count());
+        let Some(start) = (min_start..end).find(|start| {
+            (*start == 0 || !source[*start - 1].is_alphanumeric())
+                && source[*start..end]
+                    .iter()
+                    .collect::<String>()
+                    .to_lowercase()
+                    == expected
+        }) else {
             return false;
-        }
+        };
+        cursor = start;
     }
     matched_word && (cursor == 0 || !source[cursor - 1].is_alphanumeric())
 }
@@ -510,6 +511,8 @@ pub mod tests {
             ("\u{0130} foo", "\u{0130}", true),
             ("i\u{0307} foo", "\u{0130}", true),
             ("more  or less", "more or", true),
+            ("(more or less", "more or", true),
+            ("acquaintances—much less", "much", true),
             ("xmore  or less", "more or", false),
             ("much less", "much", true),
         ] {

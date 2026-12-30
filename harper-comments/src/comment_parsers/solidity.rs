@@ -23,12 +23,17 @@ impl Solidity {
 
 impl Parser for Solidity {
     fn parse(&self, source: &[char]) -> Vec<Token> {
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         let mut tokens = Vec::new();
+        let mut html_ranges = Vec::new();
 
         let mut chars_traversed = 0;
 
         for line in source.split(|c| *c == '\n') {
-            let mut new_tokens = parse_line(line, self.inner.clone());
+            let (mut new_tokens, new_ranges) = parse_line(line, self.inner.clone());
 
             if chars_traversed + line.len() < source.len() {
                 new_tokens.push(Token::new(
@@ -40,42 +45,49 @@ impl Parser for Solidity {
             new_tokens
                 .iter_mut()
                 .for_each(|t| t.span.push_by(chars_traversed));
+            html_ranges.extend(new_ranges.into_iter().map(|mut range| {
+                range.push_by(chars_traversed);
+                range
+            }));
 
             chars_traversed += line.len() + 1;
             tokens.append(&mut new_tokens);
         }
 
-        tokens
+        (tokens, html_ranges)
     }
 }
 
-fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> Vec<Token> {
+fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> (Vec<Token>, Vec<Span<char>>) {
     let mut actual = without_initiators(source);
     if actual.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut actual_source = actual.get_content(source);
 
     // ignore the special SPDX-License-Identifier comment
     if actual_source.starts_with(&['S', 'P', 'D', 'X', '-']) {
         let Some(terminator) = source.iter().position(|c| *c == '\n') else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
 
         actual.start += terminator;
 
         let Some(new_source) = actual.try_get_content(actual_source) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
 
         actual_source = new_source
     }
 
-    let mut new_tokens = parser.parse(actual_source);
+    let (mut new_tokens, mut html_ranges) = parser.parse_with_html_ranges(actual_source);
 
     new_tokens
         .iter_mut()
         .for_each(|t| t.span.push_by(actual.start));
+    for range in &mut html_ranges {
+        range.push_by(actual.start);
+    }
 
-    new_tokens
+    (new_tokens, html_ranges)
 }

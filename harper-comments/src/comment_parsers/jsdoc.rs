@@ -22,12 +22,17 @@ impl JsDoc {
 
 impl Parser for JsDoc {
     fn parse(&self, source: &[char]) -> Vec<Token> {
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         let mut tokens = Vec::new();
+        let mut html_ranges = Vec::new();
 
         let mut chars_traversed = 0;
 
         for line in source.split(|c| *c == '\n') {
-            let mut new_tokens = parse_line(line, self.inner.clone());
+            let (mut new_tokens, new_ranges) = parse_line(line, self.inner.clone());
 
             if chars_traversed + line.len() < source.len() {
                 new_tokens.push(Token::new(
@@ -39,25 +44,29 @@ impl Parser for JsDoc {
             new_tokens
                 .iter_mut()
                 .for_each(|t| t.span.push_by(chars_traversed));
+            html_ranges.extend(new_ranges.into_iter().map(|mut range| {
+                range.push_by(chars_traversed);
+                range
+            }));
 
             chars_traversed += line.len() + 1;
             tokens.append(&mut new_tokens);
         }
 
-        tokens
+        (tokens, html_ranges)
     }
 }
 
-fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> Vec<Token> {
+fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> (Vec<Token>, Vec<Span<char>>) {
     let actual_line = without_initiators(source);
 
     if actual_line.is_empty() {
-        return vec![];
+        return (Vec::new(), Vec::new());
     }
 
     let source_line = actual_line.get_content(source);
 
-    let mut new_tokens = parser.parse(source_line);
+    let (mut new_tokens, mut html_ranges) = parser.parse_with_html_ranges(source_line);
 
     // Handle inline tags
     mark_inline_tags(&mut new_tokens);
@@ -86,8 +95,11 @@ fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> Vec<Token> {
     for token in new_tokens.iter_mut() {
         token.span.push_by(actual_line.start);
     }
+    for range in &mut html_ranges {
+        range.push_by(actual_line.start);
+    }
 
-    new_tokens
+    (new_tokens, html_ranges)
 }
 
 /// Locate all inline tags (i.e. `{@tag ..}`) and mark them as unlintable

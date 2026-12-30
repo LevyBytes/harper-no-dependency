@@ -970,7 +970,8 @@ impl LintGroup {
         insert_expr_rule!(ThatWhich);
         insert_expr_rule!(TheHowWhy);
         insert_expr_rule!(TheLastDays);
-        insert_expr_rule!(TheMy);
+        // The preferred fix depends on punctuation before the current chunk.
+        insert_struct_rule!(TheMy);
         insert_expr_rule!(ThePointFor);
         insert_expr_rule!(TheProperNounPossessive);
         insert_expr_rule!(Themself);
@@ -1293,6 +1294,40 @@ mod tests {
                     .get("OrthographicConsistency")
                     .map_or(0, Vec::len);
                 assert_eq!(count, usize::from(text == "js"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_my_prefers_the_first_fix_from_each_documents_context() {
+        for texts in [
+            [
+                "An earlier thought.\n\nYour the best person.",
+                "An earlier thought,\n\nYour the best person.",
+            ],
+            [
+                "An earlier thought,\n\nYour the best person.",
+                "An earlier thought.\n\nYour the best person.",
+            ],
+        ] {
+            let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+            group.set_all_rules_to(Some(false));
+            group.config.set_rule_enabled("TheMy", true);
+            for text in texts {
+                let document = Document::new_plain_english_curated(text);
+                let lints = group.organized_lints(&document).remove("TheMy").unwrap();
+                assert_eq!(lints.len(), 1, "{text}");
+                let first = &lints[0].suggestions[0];
+                let expected = if text.contains("thought.") {
+                    "You're the"
+                } else {
+                    "Your"
+                };
+                assert_eq!(
+                    first,
+                    &Suggestion::ReplaceWith(expected.chars().collect()),
+                    "{text}"
+                );
             }
         }
     }

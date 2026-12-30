@@ -1,4 +1,5 @@
 use super::{Parser, Token, TokenStringExt};
+use crate::Span;
 use crate::language_detection::is_likely_english;
 use crate::spell::Dictionary;
 
@@ -24,7 +25,11 @@ impl<D: Dictionary> Parser for IsolateEnglish<D> {
     }
 
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let tokens = self.inner.parse(source);
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let (tokens, mut html_ranges) = self.inner.parse_with_html_ranges(source);
 
         let mut english_tokens: Vec<Token> = Vec::with_capacity(tokens.len());
 
@@ -34,7 +39,20 @@ impl<D: Dictionary> Parser for IsolateEnglish<D> {
             }
         }
 
-        english_tokens
+        // HTML in a discarded paragraph must stay discarded as well.
+        let mut token_index = 0;
+        html_ranges.retain(|range| {
+            while token_index < english_tokens.len()
+                && english_tokens[token_index].span.end <= range.start
+            {
+                token_index += 1;
+            }
+            english_tokens
+                .get(token_index)
+                .is_some_and(|token| token.span.start <= range.start && range.end <= token.span.end)
+        });
+
+        (english_tokens, html_ranges)
     }
 }
 
@@ -77,6 +95,19 @@ mod tests {
         assert_no_english(
             "En la mañana, como a dish de los huevos, un poquito of tocino, y a lot of leche.",
         );
+    }
+
+    #[test]
+    fn discarded_non_english_paragraph_has_no_live_html() {
+        use crate::parsers::{Markdown, Parser};
+
+        let source: Vec<char> = "En la mañana, como huevos y tocino, y un poquito de leche. <a href=\"https://example.com/?utm_source=openai\">Más</a>."
+            .chars()
+            .collect();
+        let parser = IsolateEnglish::new(Box::new(Markdown::default()), FstDictionary::curated());
+        let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
+        assert!(tokens.is_empty());
+        assert!(html_ranges.is_empty());
     }
 
     #[test]

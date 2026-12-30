@@ -334,8 +334,11 @@ fn html_href_addresses_in_tag(source: &[char], from: usize, to: usize) -> Vec<(u
                 continue;
             }
             let name_start = at;
+            // HTML attribute names may contain dots and non-ASCII letters. Consume the
+            // entire name so a suffix of `data.href` cannot be mistaken for `href`.
             while at < to
-                && (source[at].is_ascii_alphanumeric() || matches!(source[at], '-' | '_' | ':'))
+                && !source[at].is_whitespace()
+                && !matches!(source[at], '=' | '>' | '/' | '\'' | '"' | '<')
             {
                 at += 1;
             }
@@ -442,6 +445,17 @@ fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, u
             at += 3;
             continue;
         }
+        if source.get(at..at + 9) == Some(&['<', '!', '[', 'C', 'D', 'A', 'T', 'A', '[']) {
+            at += 9;
+            while at + 2 < to && source[at..at + 3] != [']', ']', '>'] {
+                at += 1;
+            }
+            if at + 2 >= to {
+                break;
+            }
+            at += 3;
+            continue;
+        }
         let mut name_start = at + 1;
         let closing = source.get(name_start) == Some(&'/');
         if closing {
@@ -472,7 +486,6 @@ fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, u
                 name.as_str(),
                 "script" | "style" | "textarea" | "title" | "pre" | "code" | "kbd" | "samp"
             )
-            && source.get(after - 2) != Some(&'/')
         {
             raw_element = Some(name);
         }
@@ -486,30 +499,18 @@ fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, u
 /// separates them. Code events and other formats have no live HTML regions.
 fn html_markup_ranges(document: &Document) -> Vec<(usize, usize)> {
     use crate::parsers::MarkupFormat;
-    use harper_markdown::Event;
 
     let source = document.get_source();
     if !source.contains(&'<') {
         return Vec::new();
     }
-    match document.markup_format() {
-        MarkupFormat::Other => return Vec::new(),
-        MarkupFormat::Html => return vec![(0, source.len())],
-        MarkupFormat::Markdown => {}
+    if document.markup_format() == MarkupFormat::Html {
+        return vec![(0, source.len())];
     }
-    let text: String = source.iter().collect();
-    let mut byte_offsets: Vec<_> = text.char_indices().map(|(byte, _)| byte).collect();
-    byte_offsets.push(text.len());
-    let mut ranges: Vec<(usize, usize)> = harper_markdown::parse(&text)
-        .into_iter()
-        .filter_map(|(event, range)| {
-            matches!(event, Event::Html(_) | Event::InlineHtml(_)).then(|| {
-                (
-                    byte_offsets.binary_search(&range.start).unwrap(),
-                    byte_offsets.binary_search(&range.end).unwrap(),
-                )
-            })
-        })
+    let mut ranges: Vec<(usize, usize)> = document
+        .html_ranges()
+        .iter()
+        .map(|span| (span.start, span.end))
         .collect();
     ranges.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::new();
@@ -665,7 +666,7 @@ impl Linter for MarkChatbotResidue {
 
 #[cfg(test)]
 mod tests {
-    use super::MarkChatbotResidue;
+    use super::{MarkChatbotResidue, html_href_addresses};
     use crate::Document;
     use crate::linting::Linter;
     use crate::linting::tests::{assert_lint_count, assert_no_lints, assert_suggestion_result};
@@ -774,6 +775,27 @@ mod tests {
         assert_eq!(
             cleaned_markdown(link),
             "<a href=\"https://example.com/\">Docs</a>"
+        );
+    }
+
+    #[test]
+    fn html_scanner_respects_attribute_names_raw_text_and_cdata() {
+        let tracking = "https://example.com/?utm_source=openai";
+        for text in [
+            format!("<a data.href=\"{tracking}\">Example</a>"),
+            format!("<script/><a href=\"{tracking}\">Example</a></script>"),
+            format!("<svg><![CDATA[<a href=\"{tracking}\">]]></svg>"),
+        ] {
+            assert_eq!(cleaned_markdown(&text), text, "{text}");
+        }
+        let non_ascii_name = format!("<a caféhref=\"{tracking}\">Example</a>");
+        let source: Vec<char> = non_ascii_name.chars().collect();
+        assert!(html_href_addresses(&source, 0, source.len()).is_empty());
+        assert_eq!(
+            cleaned_markdown(&format!(
+                "<a data.href=\"{tracking}\" href=\"{tracking}\">Docs</a>"
+            )),
+            format!("<a data.href=\"{tracking}\" href=\"https://example.com/\">Docs</a>")
         );
     }
 

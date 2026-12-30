@@ -37,7 +37,11 @@ impl Parser for CollapseIdentifiers {
     }
 
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let mut tokens = self.inner.parse(source);
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let (mut tokens, html_ranges) = self.inner.parse_with_html_ranges(source);
 
         let mut to_remove = VecDeque::default();
 
@@ -58,7 +62,7 @@ impl Parser for CollapseIdentifiers {
 
         tokens.remove_indices(to_remove.into_iter().sorted().unique().collect());
 
-        tokens
+        (tokens, html_ranges)
     }
 }
 

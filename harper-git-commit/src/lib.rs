@@ -1,7 +1,7 @@
 mod text;
 
 use harper_core::parsers::{self, Markdown, MarkdownOptions, Parser};
-use harper_core::{FindText, Token, TokenKind};
+use harper_core::{FindText, Span, Token, TokenKind};
 use text::text;
 
 pub struct GitCommitParser {
@@ -24,7 +24,11 @@ impl Default for GitCommitParser {
 
 impl Parser for GitCommitParser {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let mut tokens = self.inner.parse(source);
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let (mut tokens, html_ranges) = self.inner.parse_with_html_ranges(source);
 
         for token in &mut tokens {
             if let TokenKind::Space(v) = &mut token.kind {
@@ -32,6 +36,6 @@ impl Parser for GitCommitParser {
             }
         }
 
-        tokens
+        (tokens, html_ranges)
     }
 }

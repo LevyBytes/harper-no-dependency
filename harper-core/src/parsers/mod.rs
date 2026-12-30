@@ -16,18 +16,24 @@ pub use oops_all_headings::OopsAllHeadings;
 pub use org_mode::OrgMode;
 pub use plain_english::PlainEnglish;
 
-use crate::{LSend, Lrc, Token, TokenStringExt};
+use crate::{LSend, Lrc, Span, Token, TokenStringExt};
 
 /// The markup syntax that produced a document's tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkupFormat {
     Other,
+    PlainText,
     Markdown,
     Html,
 }
 
 pub trait Parser: LSend {
     fn parse(&self, source: &[char]) -> Vec<Token>;
+
+    /// Return HTML spans found while parsing, when the parser understands markup.
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        (self.parse(source), Vec::new())
+    }
 
     fn markup_format(&self) -> MarkupFormat {
         MarkupFormat::Other
@@ -42,6 +48,10 @@ macro_rules! impl_parser_for_pointer {
         {
             fn parse(&self, source: &[char]) -> Vec<Token> {
                 (**self).parse(source)
+            }
+
+            fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+                (**self).parse_with_html_ranges(source)
             }
 
             fn markup_format(&self) -> MarkupFormat {
