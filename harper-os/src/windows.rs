@@ -2,8 +2,9 @@
 
 use std::ffi::{OsString, c_void};
 use std::io;
-use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::io::RawHandle;
+use std::path::{Path, PathBuf};
 use std::{ptr, slice};
 
 /// The GUID of a known folder.
@@ -111,6 +112,149 @@ pub fn shell_execute(target: &str) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// What says who may use a thing and whether a handle to it is passed on, for a call that
+/// makes the thing.
+#[repr(C)]
+struct SecurityAttributes {
+    length: u32,
+    security_descriptor: *mut c_void,
+    inherit_handle: i32,
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn GetFileSecurityW(
+        file: *const u16,
+        requested: u32,
+        security_descriptor: *mut c_void,
+        length: u32,
+        length_needed: *mut u32,
+    ) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateFileW(
+        file: *const u16,
+        access: u32,
+        share: u32,
+        security: *const SecurityAttributes,
+        disposition: u32,
+        flags: u32,
+        template: *mut c_void,
+    ) -> *mut c_void;
+
+    fn ReplaceFileW(
+        replaced: *const u16,
+        replacement: *const u16,
+        backup: *const u16,
+        flags: u32,
+        exclude: *mut c_void,
+        reserved: *mut c_void,
+    ) -> i32;
+}
+
+/// The path as Windows takes it, with a zero at its end.
+fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    // Windows would see only the part before a zero.
+    if wide.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the path has a zero character",
+        ));
+    }
+    Ok(wide.into_iter().chain([0]).collect())
+}
+
+/// The access list of a file: who may do what with it, and whether the list of its folder
+/// counts for it too. It is a security descriptor in the form that holds no pointers, in
+/// memory that is aligned for it.
+pub fn access_list(file: &Path) -> io::Result<Vec<u64>> {
+    /// `DACL_SECURITY_INFORMATION`
+    const ACCESS_LIST: u32 = 4;
+
+    let file = wide(file)?;
+    let mut needed = 0u32;
+    // SAFETY: `file` ends with a zero. With no room given, the call only says how much it needs.
+    unsafe { GetFileSecurityW(file.as_ptr(), ACCESS_LIST, ptr::null_mut(), 0, &mut needed) };
+    if needed == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut list = vec![0u64; (needed as usize).div_ceil(8)];
+    // SAFETY: `file` ends with a zero, and `list` has room for `needed` bytes.
+    let done = unsafe {
+        GetFileSecurityW(
+            file.as_ptr(),
+            ACCESS_LIST,
+            list.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    };
+    if done == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(list)
+}
+
+/// Makes a file that is not there yet and opens it for writing, with the access list that
+/// `access_list` gave. Nobody else can open the file while the handle is open.
+pub fn create_new_file(file: &Path, access_list: &mut [u64]) -> io::Result<RawHandle> {
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const CREATE_NEW: u32 = 1;
+    const ATTRIBUTE_NORMAL: u32 = 0x80;
+    /// `INVALID_HANDLE_VALUE`
+    const NO_HANDLE: isize = -1;
+
+    let file = wide(file)?;
+    let security = SecurityAttributes {
+        length: size_of::<SecurityAttributes>() as u32,
+        security_descriptor: access_list.as_mut_ptr().cast(),
+        inherit_handle: 0,
+    };
+    // SAFETY: `file` ends with a zero, and `security` points to a security descriptor that
+    // lives through the call. No sharing and no template are asked for.
+    let handle = unsafe {
+        CreateFileW(
+            file.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &security,
+            CREATE_NEW,
+            ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        )
+    };
+    if handle as isize == NO_HANDLE {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(handle)
+}
+
+/// Puts the content of `replacement` into `replaced` and removes `replacement`. The file keeps
+/// what `replaced` had: its access list, its attributes and its time of creation.
+pub fn replace_file(replaced: &Path, replacement: &Path) -> io::Result<()> {
+    let replaced = wide(replaced)?;
+    let replacement = wide(replacement)?;
+    // SAFETY: both paths end with a zero, and the other pointers can be null.
+    let done = unsafe {
+        ReplaceFileW(
+            replaced.as_ptr(),
+            replacement.as_ptr(),
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    };
+    if done == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

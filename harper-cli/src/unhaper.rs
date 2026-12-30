@@ -381,8 +381,10 @@ fn lookalike(word: &str, random: &mut Random) -> Option<String> {
 }
 
 /// The tokens that are between quotation marks or in a heading.
-fn kept_as_written(tokens: &[Token]) -> Vec<bool> {
-    let mut kept = vec![false; tokens.len()];
+fn kept_as_written(document: &Document) -> Vec<bool> {
+    let tokens = document.get_tokens();
+    // A block quotation is somebody else's text, as text in quotation marks is.
+    let mut kept = document.block_quoted();
     let mut in_heading = false;
 
     for (i, token) in tokens.iter().enumerate() {
@@ -442,7 +444,7 @@ pub fn edits(document: &Document, taken: &[Span<char>], options: &Unhaper) -> Ve
     let tokens = document.get_tokens();
     let source = document.get_source();
     let dictionary = FstDictionary::curated();
-    let kept = kept_as_written(tokens);
+    let kept = kept_as_written(document);
 
     let reached = reached_tokens(document, taken);
 
@@ -765,6 +767,25 @@ mod tests {
             assert!(changed.contains("Their-People"), "{changed}");
             assert!(changed.contains("file.their"), "{changed}");
         }
+    }
+
+    #[test]
+    fn a_block_quotation_stays() {
+        let quotation =
+            "> their people believe that their simple report\n> about their work is their people\n";
+        let text = format!(
+            "{quotation}\nShe wrote that their people believe their simple report about their work today.\n"
+        );
+        let mut edited = 0;
+
+        for seed in 0..40 {
+            let edits = edits_of(&text, 50, seed);
+            let changed = applied(&text, &edits);
+            assert!(changed.starts_with(quotation), "{changed}");
+            edited += edits.len();
+        }
+        // The text after the quotation is not part of it.
+        assert!(edited > 0);
     }
 
     #[test]

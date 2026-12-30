@@ -19,6 +19,104 @@ const CLAUSE_STARTS: &[&str] = &[
     "where", "wherever", "what", "whatever", "that", "which", "when", "whenever", "while",
 ];
 
+/// Verbs of saying, seeing and knowing. After one of them, "that" brings in what was said or
+/// seen, which is a new fact: "saw that the door was not damaged".
+const REPORTING_VERBS: &[&str] = &[
+    "added",
+    "admitted",
+    "agreed",
+    "assumed",
+    "believed",
+    "checked",
+    "claimed",
+    "concluded",
+    "confirmed",
+    "decided",
+    "discovered",
+    "ensured",
+    "explained",
+    "felt",
+    "found",
+    "heard",
+    "hoped",
+    "knew",
+    "learned",
+    "meant",
+    "noted",
+    "noticed",
+    "proved",
+    "realized",
+    "reported",
+    "said",
+    "saw",
+    "showed",
+    "thought",
+    "understood",
+    "verified",
+    "add",
+    "admit",
+    "agree",
+    "assume",
+    "believe",
+    "check",
+    "claim",
+    "conclude",
+    "confirm",
+    "decide",
+    "discover",
+    "ensure",
+    "explain",
+    "feel",
+    "find",
+    "hear",
+    "hope",
+    "know",
+    "learn",
+    "mean",
+    "note",
+    "notice",
+    "prove",
+    "realize",
+    "report",
+    "say",
+    "see",
+    "show",
+    "think",
+    "understand",
+    "verify",
+    "adds",
+    "admits",
+    "agrees",
+    "assumes",
+    "believes",
+    "checks",
+    "claims",
+    "concludes",
+    "confirms",
+    "decides",
+    "discovers",
+    "ensures",
+    "explains",
+    "feels",
+    "finds",
+    "hears",
+    "hopes",
+    "knows",
+    "learns",
+    "means",
+    "notes",
+    "notices",
+    "proves",
+    "realizes",
+    "reports",
+    "says",
+    "sees",
+    "shows",
+    "thinks",
+    "understands",
+    "verifies",
+];
+
 /// Flags a statement that is said twice in one sentence, first as what happens and then as what
 /// does not: "The edits keep away from the fixes and fall where the fixes do not reach."
 pub(super) struct SlopRestatement;
@@ -98,9 +196,15 @@ impl Linter for SlopRestatement {
                     .iter()
                     .enumerate()
                     .find_map(|(at, (token, text, _))| {
-                        let in_clause = second[at.saturating_sub(MAX_WORDS_TO_SUBJECT)..at]
-                            .iter()
-                            .any(|(_, before, _)| CLAUSE_STARTS.contains(&before.as_str()));
+                        let in_clause =
+                            (at.saturating_sub(MAX_WORDS_TO_SUBJECT)..at).any(|start| {
+                                let (_, word, _) = &second[start];
+                                // The word before the second half is "and".
+                                let reported = word == "that"
+                                    && start > 0
+                                    && REPORTING_VERBS.contains(&second[start - 1].1.as_str());
+                                CLAUSE_STARTS.contains(&word.as_str()) && !reported
+                            });
                         let denial = second[at + 1..]
                             .iter()
                             .take(MAX_WORDS_TO_DENIAL)
@@ -151,6 +255,21 @@ mod tests {
         ] {
             assert_lint_count(text, SlopRestatement, 1);
         }
+    }
+
+    #[test]
+    fn allows_a_clause_after_a_verb_of_seeing() {
+        for text in [
+            "She opened the door and saw that the door was not damaged.",
+            "We ran the tests and found that the tests did not cover the parser.",
+        ] {
+            assert_no_lints(text, SlopRestatement);
+        }
+        assert_lint_count(
+            "The edits avoid the fixes and land in places that the fixes do not touch.",
+            SlopRestatement,
+            1,
+        );
     }
 
     #[test]

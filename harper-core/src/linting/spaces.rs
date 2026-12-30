@@ -16,6 +16,30 @@ pub(super) fn spaces_before_line_break(line_break: &Token, source: &[char]) -> (
         })
 }
 
+/// Each run of spaces and tabs before a line break inside a line break token: where it starts,
+/// how many characters it is, and how many spaces it counts as. A token for an empty line holds
+/// two line breaks, and that line can hold spaces. What comes after the last line break is the
+/// indentation of the next line, which is no run.
+fn spaces_before_line_breaks(line_break: &Token, source: &[char]) -> Vec<(usize, usize, usize)> {
+    let mut runs = Vec::new();
+    let mut run = (line_break.span.start, 0, 0);
+
+    for (at, c) in line_break.span.get_content(source).iter().enumerate() {
+        match c {
+            ' ' => run = (run.0, run.1 + 1, run.2 + 1),
+            '\t' => run = (run.0, run.1 + 1, run.2 + 2),
+            _ => {
+                if *c == '\n' && run.1 > 0 {
+                    runs.push(run);
+                }
+                run = (line_break.span.start + at + 1, 0, 0);
+            }
+        }
+    }
+
+    runs
+}
+
 #[derive(Debug, Default)]
 pub struct Spaces;
 
@@ -55,18 +79,21 @@ impl Linter for Spaces {
                     TokenKind::Newline(_) | TokenKind::ParagraphBreak
                 )
             }) {
-                let (length, count) = spaces_before_line_break(line_break, document.get_source());
-
-                if count > 1 {
+                for (start, length, count) in
+                    spaces_before_line_breaks(line_break, document.get_source())
+                {
+                    if count <= 1 {
+                        continue;
+                    }
                     output.push(Lint {
-                        span: Span::new(line_break.span.start, line_break.span.start + length),
+                        span: Span::new(start, start + length),
                         lint_kind: LintKind::Formatting,
                         suggestions: vec![Suggestion::ReplaceWith(vec![' '])],
                         message: format!(
                             "There are {count} spaces where there should be only one."
                         ),
                         priority: 15,
-                    })
+                    });
                 }
             }
 
@@ -145,6 +172,17 @@ mod tests {
         );
         assert_lint_count("We saw the foo \t\n\nBar came today.", Spaces, 1);
         assert_no_lints("We saw the foo\n\tbar today.", Spaces);
+    }
+
+    #[test]
+    fn detects_spaces_on_an_empty_line() {
+        assert_suggestion_result(
+            "We saw the foo\n   \nbar today.",
+            Spaces,
+            "We saw the foo\n \nbar today.",
+        );
+        assert_lint_count("We saw the foo  \n\t\n    bar today.", Spaces, 2);
+        assert_no_lints("We saw the foo\n \n    bar today.", Spaces);
     }
 
     #[test]

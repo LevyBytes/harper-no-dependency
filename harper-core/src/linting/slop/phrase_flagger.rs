@@ -218,6 +218,8 @@ pub(super) struct PhraseFlagger {
     /// Whether a phrase counts only where no word of its clause is before it.
     at_start: bool,
     all: &'static AllPhrases,
+    /// The dialect decides between "a" and "an" before some words, such as "herbal".
+    dialect: Dialect,
 }
 
 impl PhraseFlagger {
@@ -228,6 +230,7 @@ impl PhraseFlagger {
         removable: Option<&'static [&'static str]>,
         at_start: bool,
         all: &'static AllPhrases,
+        dialect: Dialect,
     ) -> Self {
         Self {
             matcher: PhraseMatcher::new(entries.iter().map(|(phrase, _)| *phrase)),
@@ -240,6 +243,7 @@ impl PhraseFlagger {
                 .collect(),
             at_start,
             all,
+            dialect,
         }
     }
 }
@@ -257,8 +261,8 @@ fn article_before<'a>(before: &'a [Token], source: &[char]) -> Option<&'a Token>
 }
 
 /// The article that goes before the word, where its first sound decides that.
-fn article_for(word: &[char]) -> Option<&'static str> {
-    match starts_with_vowel(word, Dialect::American)? {
+fn article_for(word: &[char], dialect: Dialect) -> Option<&'static str> {
+    match starts_with_vowel(word, dialect)? {
         InitialSound::Vowel => Some("an"),
         InitialSound::Consonant => Some("a"),
         InitialSound::Either => None,
@@ -300,7 +304,7 @@ impl ExprLinter for PhraseFlagger {
         let article = context.and_then(|(before, _)| article_before(before, source));
         let unfit_article = |next: &[char]| {
             let article = article?.span.get_content(source);
-            article_for(next)
+            article_for(next, self.dialect)
                 .filter(|fit| !fit.chars().eq(article.iter().map(char::to_ascii_lowercase)))
         };
         let with_article = Span::new(article.map_or(span.start, |a| a.span.start), span.end);

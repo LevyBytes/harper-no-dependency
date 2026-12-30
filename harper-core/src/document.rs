@@ -394,6 +394,33 @@ impl Document {
         span.get_content(&self.source)
     }
 
+    /// For each token, whether its line starts with `>`, the mark of a quotation in Markdown and
+    /// in mail. A line that goes on with a quotation without the mark is not counted.
+    pub fn block_quoted(&self) -> Vec<bool> {
+        let starts_quoted = |line: usize| {
+            self.source[line..]
+                .iter()
+                .find(|c| !matches!(c, ' ' | '\t'))
+                == Some(&'>')
+        };
+        let mut quoted = starts_quoted(0);
+        let mut read_until = 0;
+
+        self.tokens
+            .iter()
+            .map(|token| {
+                let start = token.span.start.min(self.source.len());
+                for at in read_until..start {
+                    if self.source[at] == '\n' {
+                        quoted = starts_quoted(at + 1);
+                    }
+                }
+                read_until = read_until.max(start);
+                quoted
+            })
+            .collect()
+    }
+
     /// The markup inside a span: each stretch that no token covers, with the text of tokens on
     /// both sides of it, as "chalk **full" holds `**`. A replacement for the span that was made
     /// from its tokens would take such markup away with the words.
@@ -1079,6 +1106,30 @@ mod tests {
 
         let plain = Document::new_plain_english_curated(text);
         assert!(plain.markup_inside(span_of("chalk **full")).is_empty());
+    }
+
+    #[test]
+    fn tells_the_lines_of_a_block_quotation() {
+        let text = "Before it.\n\n> A quoted line\n> and one more.\n\n  > Indented.\n\nAfter > it.";
+        let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+        let quoted = document.block_quoted();
+
+        let words: Vec<(String, bool)> = document
+            .get_tokens()
+            .iter()
+            .zip(quoted)
+            .filter(|(token, _)| token.kind.is_word())
+            .map(|(token, quoted)| (document.get_span_content_str(&token.span), quoted))
+            .collect();
+        let quoted_words: Vec<&str> = words
+            .iter()
+            .filter(|(_, quoted)| *quoted)
+            .map(|(word, _)| word.as_str())
+            .collect();
+        assert_eq!(
+            quoted_words,
+            ["A", "quoted", "line", "and", "one", "more", "Indented"]
+        );
     }
 
     #[test]

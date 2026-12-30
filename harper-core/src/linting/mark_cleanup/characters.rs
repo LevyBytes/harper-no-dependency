@@ -78,11 +78,15 @@ fn has_a_use(c: char, at: usize, source: &[char]) -> bool {
         // the name.
         '\u{E0020}'..='\u{E007F}' => {
             let is_letter = |c: &char| ('\u{E0020}'..='\u{E007E}').contains(c);
-            let first = source[..at]
+            // A name is short, so neither search goes further than a name is long.
+            let from = at.saturating_sub(MAX_FLAG_TAGS);
+            let until = source.len().min(at + MAX_FLAG_TAGS + 1);
+            let first = source[from..at]
                 .iter()
                 .rposition(|c| !is_letter(c))
+                .map(|i| from + i)
                 .filter(|i| source[*i] == '\u{1F3F4}');
-            let last = source[at..]
+            let last = source[at..until]
                 .iter()
                 .position(|c| !is_letter(c))
                 .filter(|i| source[at + i] == '\u{E007F}')
@@ -252,6 +256,14 @@ mod tests {
         );
         let long = format!("{}{}{}", '\u{1F3F4}', "\u{E0067}".repeat(12), '\u{E007F}');
         assert_lint_count(&long, MarkInvisibleCharacters, 13);
+
+        let very_long = format!(
+            "{}{}{}",
+            '\u{1F3F4}',
+            "\u{E0067}".repeat(40_000),
+            '\u{E007F}'
+        );
+        assert_lint_count(&very_long, MarkInvisibleCharacters, 40_001);
     }
 
     #[test]

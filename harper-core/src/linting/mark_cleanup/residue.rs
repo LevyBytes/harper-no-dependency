@@ -37,7 +37,7 @@ fn is_name_char(c: char) -> bool {
 
 /// The start and the end of the leftover at `at`, and whether it can go without loss. The start
 /// is `at`, or the mark before it where a parameter of a link goes together with its mark.
-fn residue(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
+fn residue(source: &[char], at: usize, address: Address) -> Option<(usize, usize, bool)> {
     let before = at.checked_sub(1).map(|i| source[i]);
 
     for literal in LITERALS {
@@ -102,18 +102,49 @@ fn residue(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
         return Some((at, end, true));
     }
 
-    link_parameter(source, at)
+    link_parameter(source, at, false, address)
+}
+
+/// What came before a place in the address of a link, as far as it decides what a parameter is.
+#[derive(Clone, Copy, Default)]
+struct Address {
+    /// Where the "?" is that starts the query.
+    query: Option<usize>,
+    /// A "#" came before, so the rest is the fragment.
+    fragment: bool,
+}
+
+impl Address {
+    /// Takes in the character at `at`. An address has no spaces, so one starts a new address.
+    fn see(&mut self, c: char, at: usize) {
+        match c {
+            '?' if self.query.is_none() => self.query = Some(at),
+            '#' => self.fragment = true,
+            c if c.is_whitespace() => *self = Self::default(),
+            _ => {}
+        }
+    }
 }
 
 /// The parameter of a link at `at`, as `residue` gives it. A parameter goes with one mark next to
 /// it, so that the link stays well formed: "?utm_source=chatgpt.com" at the end of a link,
 /// "utm_source=chatgpt.com&" inside one, and "?utm_source=chatgpt.com&" where nothing follows
 /// the "&".
-fn link_parameter(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
-    // In Markdown and HTML, the "&" between two parameters can be written "&amp;".
+///
+/// `encoded` says that the text is the address of a Markdown link, where the "&" between two
+/// parameters can be written "&amp;". In other text, "amp;" is part of a name. `address` is what
+/// came before `at` in the address: a parameter is removed only in its query, not after "#" and
+/// not in the value of another parameter, as in "?next=?utm_source=openai".
+fn link_parameter(
+    source: &[char],
+    at: usize,
+    encoded: bool,
+    address: Address,
+) -> Option<(usize, usize, bool)> {
     const ENCODED: &str = "&amp;";
-    let encoded_before =
-        at >= ENCODED.len() && starts_with(source, at - ENCODED.len(), ENCODED).is_some();
+    let encoded_before = encoded
+        && at >= ENCODED.len()
+        && starts_with(source, at - ENCODED.len(), ENCODED).is_some();
     let before = if encoded_before {
         Some('&')
     } else {
@@ -144,7 +175,18 @@ fn link_parameter(source: &[char], at: usize) -> Option<(usize, usize, bool)> {
         if after != Some('&') && !ends_link(end) {
             continue;
         }
-        let after_end = starts_with(source, end, ENCODED).unwrap_or(end + 1);
+        let after_end = encoded
+            .then(|| starts_with(source, end, ENCODED))
+            .flatten()
+            .unwrap_or(end + 1);
+        let in_query = !address.fragment
+            && match before {
+                Some('?') => address.query == Some(at - 1),
+                _ => address.query.is_some(),
+            };
+        if !in_query {
+            return Some((at, end, false));
+        }
         return Some(match (before, after) {
             (Some('?'), Some('&')) if ends_link(after_end) => (at - 1, after_end, true),
             (Some('?' | '&'), Some('&')) => (at, after_end, true),
@@ -299,6 +341,7 @@ impl Linter for MarkChatbotResidue {
         let tokens = document.get_tokens();
         let mut lints = Vec::new();
         let mut covered_until = 0;
+        let mut address = Address::default();
 
         let mut read_until = 0;
         let mut found = |(start, end, removable): (usize, usize, bool)| {
@@ -328,30 +371,36 @@ impl Linter for MarkChatbotResidue {
             // No token holds the address of a Markdown link, which is where its parameters are.
             if read_until < span.start {
                 for (start, end) in markdown_addresses(source, read_until, span.start) {
+                    let mut address = Address::default();
                     for at in start..end {
                         if at >= covered_until
-                            && let Some(leftover) = link_parameter(source, at)
+                            && let Some(leftover) = link_parameter(source, at, true, address)
                         {
                             covered_until = leftover.1;
                             found(leftover);
                         }
+                        address.see(source[at], at);
                     }
                 }
+                // An address does not go on after text that no token holds.
+                address = Address::default();
             }
             read_until = read_until.max(span.end);
 
             // Code is one token that no rule reads.
             if is_unlintable && span.len() > 1 {
+                address = Address::default();
                 continue;
             }
 
-            for at in span.start.max(covered_until)..span.end {
+            for at in span.start..span.end {
                 if at >= covered_until
-                    && let Some(leftover) = residue(source, at)
+                    && let Some(leftover) = residue(source, at, address)
                 {
                     covered_until = leftover.1;
                     found(leftover);
                 }
+                address.see(source[at], at);
             }
         }
 
@@ -483,6 +532,42 @@ mod tests {
         ] {
             assert_eq!(cleaned_markdown(text), clean);
         }
+    }
+
+    #[test]
+    fn leaves_an_encoded_separator_in_plain_text() {
+        // Outside the address of a Markdown link, "amp;utm_source" is the name of a parameter.
+        let text = "See https://example.com/?id=4&amp;utm_source=openai for more.";
+        let document = Document::new_plain_english_curated(text);
+        let lints = MarkChatbotResidue.lint(&document);
+        assert!(
+            lints.iter().all(|lint| lint.suggestions.is_empty()),
+            "{lints:?}"
+        );
+    }
+
+    #[test]
+    fn removes_only_in_the_query() {
+        for text in [
+            "See https://example.com/#section?utm_source=openai&id=4 for more.",
+            "See https://example.com/?next=?utm_source=openai for more.",
+            "See https://example.com/#top&utm_source=openai for more.",
+            "See [it](https://example.com/#section?utm_source=openai&id=4) now.",
+        ] {
+            for document in [
+                Document::new_plain_english_curated(text),
+                Document::new_markdown_default_curated(text),
+            ] {
+                let lints = MarkChatbotResidue.lint(&document);
+                assert_eq!(lints.len(), 1, "{text}");
+                assert!(lints[0].suggestions.is_empty(), "{text}");
+            }
+        }
+        assert_suggestion_result(
+            "Is it there? See https://example.com/?id=4&utm_source=openai#top for more.",
+            MarkChatbotResidue,
+            "Is it there? See https://example.com/?id=4#top for more.",
+        );
     }
 
     #[test]

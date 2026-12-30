@@ -84,6 +84,14 @@ pub fn copy_casing(
         .and_then(|i| template_words.get(i))
         .is_some_and(is_shouted);
 
+    // A word in capitals with a hyphen after its first letter, such as "E-MAIL", passes its
+    // capitals on like any other word in capitals.
+    let starts_shouted = template_words.len() > 1
+        && template_words[0].len() == 1
+        && template_words[0][0].is_uppercase()
+        && is_shouted(&template_words[1])
+        && template.iter().skip_while(|c| !c.is_alphabetic()).nth(1) == Some(&'-');
+
     let mut out = CharString::new();
     let mut word = 0;
 
@@ -118,6 +126,9 @@ pub fn copy_casing(
             _ if is_all_caps => out.extend(piece.iter().flat_map(|c| Case::Upper.apply_to(*c))),
             None if ends_shouted => out.extend(piece.iter().flat_map(|c| Case::Upper.apply_to(*c))),
             None => out.extend(first_case(is_title.then_some(Case::Upper))),
+            Some(_) if word == 0 && starts_shouted => {
+                out.extend(piece.iter().flat_map(|c| Case::Upper.apply_to(*c)))
+            }
             // After a word of one letter, such as "A", the rest of a longer word is lowercase.
             Some(template_word) if template_word.iter().get_casing().count() == 1 => {
                 out.extend(first_case(template_word.iter().get_casing().next()))
@@ -252,6 +263,21 @@ impl<I: IntoIterator<Item = T>, T: Borrow<char>> CaseIterExt for I {
 #[cfg(test)]
 mod tests {
     use super::copy_casing;
+
+    #[test]
+    fn a_hyphenated_word_in_capitals() {
+        for (template, target, expected) in [
+            ("E-MAIL address", "email address", "EMAIL address"),
+            ("e-mail address", "email address", "email address"),
+            ("E-mail address", "email address", "Email address"),
+            ("A-Z list", "a to z list", "A to Z list"),
+        ] {
+            let got: String = copy_casing(template.chars(), target.chars())
+                .into_iter()
+                .collect();
+            assert_eq!(got, expected, "{template}");
+        }
+    }
 
     #[test]
     fn phrases_word_by_word() {

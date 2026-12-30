@@ -12,6 +12,7 @@ mod trailing_analysis;
 use std::sync::LazyLock;
 
 use super::LintGroup;
+use crate::Dialect;
 use contrast::SlopContrast;
 use dashes::SlopDashes;
 use phrase_flagger::{AllPhrases, Entry, PhraseFlagger};
@@ -367,7 +368,7 @@ type PhraseRule = (
     bool,
 );
 
-pub fn lint_group() -> LintGroup {
+pub fn lint_group(dialect: Dialect) -> LintGroup {
     let mut group = LintGroup::empty();
 
     const PHRASE_RULES: [PhraseRule; 9] = [
@@ -455,7 +456,15 @@ pub fn lint_group() -> LintGroup {
     for (name, entries, message, description, removable, at_start) in PHRASE_RULES {
         group.add_chunk_expr_linter(
             name,
-            PhraseFlagger::new(entries, message, description, removable, at_start, &ALL),
+            PhraseFlagger::new(
+                entries,
+                message,
+                description,
+                removable,
+                at_start,
+                &ALL,
+                dialect,
+            ),
         );
     }
 
@@ -474,11 +483,26 @@ pub fn lint_group() -> LintGroup {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{RULES, lint_group};
+    use super::RULES;
     use crate::linting::tests::{assert_lint_count, assert_no_lints, assert_suggestion_result};
     use crate::linting::{LintGroup, Linter};
     use crate::spell::FstDictionary;
     use crate::{Dialect, Document};
+
+    fn lint_group() -> LintGroup {
+        super::lint_group(Dialect::American)
+    }
+
+    #[test]
+    fn fits_the_article_to_the_dialect() {
+        let text = "It is an inherently herbal remedy.";
+        assert_suggestion_result(text, lint_group(), "It is an herbal remedy.");
+        assert_suggestion_result(
+            text,
+            super::lint_group(Dialect::British),
+            "It is a herbal remedy.",
+        );
+    }
 
     #[test]
     fn rules_are_listed() {

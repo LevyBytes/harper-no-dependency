@@ -558,6 +558,11 @@ impl<'a> Text<'a> {
             }
         }
 
+        // A block quotation is somebody else's text, as text in quotation marks is.
+        for (quoted, in_block) in quoted.iter_mut().zip(document.block_quoted()) {
+            *quoted |= in_block;
+        }
+
         let mut in_question = vec![false; tokens.len()];
         let mut asks = false;
         for (i, token) in tokens.iter().enumerate().rev() {
@@ -1065,7 +1070,7 @@ mod tests {
 
     #[test]
     fn no_wording_is_one_the_slop_rules_flag() {
-        let mut slop = crate::linting::slop::lint_group();
+        let mut slop = crate::linting::slop::lint_group(crate::Dialect::American);
         let mut flagged = Vec::new();
 
         for entry in &REWORDINGS.entries {
@@ -1157,6 +1162,16 @@ mod tests {
         assert_eq!(reworded("He isn't here."), "He is not here.");
         assert_eq!(reworded("She's not here."), "She is not here.");
         assert_eq!(reworded("They're not done."), "They are not done.");
+    }
+
+    #[test]
+    fn leaves_block_quotations_alone() {
+        assert_lint_count("> Maybe that helps.", MarkWordChoice, 0);
+        assert_lint_count("> She said so.\n> Maybe that helps.\n", MarkWordChoice, 0);
+        assert_eq!(
+            reworded("> She said so.\n\nMaybe that helps."),
+            "> She said so.\n\nPerhaps that helps."
+        );
     }
 
     #[test]

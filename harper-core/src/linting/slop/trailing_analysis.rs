@@ -1,5 +1,5 @@
 use crate::linting::{Lint, LintKind, Linter};
-use crate::{CharStringExt, Document};
+use crate::{CharStringExt, Document, Token, TokenKind};
 
 /// Verbs that end a sentence with a comment on what it means.
 const VERBS: &[&str] = &[
@@ -23,6 +23,30 @@ const NEXT: &[&str] = &[
     "a", "an", "her", "his", "how", "its", "our", "that", "the", "their", "this",
 ];
 
+/// Words that go on with a clause after a comma, as in ", highlighting the risk, which grows".
+const GOES_ON: &[&str] = &[
+    "and", "as", "but", "or", "that", "which", "while", "who", "whose",
+];
+
+/// Whether the clause that these tokens are the rest of runs to the end of its sentence. After
+/// its next comma, the sentence can go on with its own verb, as in "The editor, highlighting the
+/// passages, kept reading." Then the clause is an aside about what somebody does.
+fn runs_to_the_end(rest: &[Token], source: &[char]) -> bool {
+    for (at, token) in rest.iter().enumerate() {
+        if token.kind.is_sentence_terminator() || matches!(token.kind, TokenKind::ParagraphBreak) {
+            return true;
+        }
+        if token.kind.is_comma() {
+            return rest[at + 1..]
+                .iter()
+                .find(|token| !token.kind.is_whitespace())
+                .is_none_or(|word| word.get_ch(source).eq_any_ignore_ascii_case_str(GOES_ON));
+        }
+    }
+
+    true
+}
+
 /// Flags a clause after a comma that comments on the sentence: ", highlighting its importance".
 pub(super) struct SlopTrailingAnalysis;
 
@@ -30,10 +54,12 @@ impl Linter for SlopTrailingAnalysis {
     fn lint(&mut self, document: &Document) -> Vec<Lint> {
         let source = document.get_source();
 
-        document
-            .get_tokens()
+        let tokens = document.get_tokens();
+
+        tokens
             .windows(5)
-            .filter_map(|window| {
+            .enumerate()
+            .filter_map(|(at, window)| {
                 let [comma, space, verb, space_after, next] = window else {
                     return None;
                 };
@@ -44,7 +70,8 @@ impl Linter for SlopTrailingAnalysis {
                     && verb.get_ch(source).eq_any_ignore_ascii_case_str(VERBS)
                     && space_after.kind.is_whitespace()
                     && next.kind.is_word()
-                    && next.get_ch(source).eq_any_ignore_ascii_case_str(NEXT))
+                    && next.get_ch(source).eq_any_ignore_ascii_case_str(NEXT)
+                    && runs_to_the_end(&tokens[at + 5..], source))
                 .then(|| Lint {
                     span: verb.span,
                     lint_kind: LintKind::Style,
@@ -75,6 +102,19 @@ mod tests {
         ] {
             assert_lint_count(text, SlopTrailingAnalysis, 1);
         }
+    }
+
+    #[test]
+    fn allows_a_clause_between_commas() {
+        assert_no_lints(
+            "The editor, highlighting the passages, kept reading.",
+            SlopTrailingAnalysis,
+        );
+        assert_lint_count(
+            "It shipped on time, highlighting the care of the team, which nobody doubted.",
+            SlopTrailingAnalysis,
+            1,
+        );
     }
 
     #[test]

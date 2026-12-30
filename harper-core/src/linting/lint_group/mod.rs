@@ -659,7 +659,7 @@ impl LintGroup {
         out.merge_from(phrase_set_corrections::lint_group());
         out.merge_from(proper_noun_capitalization_linters::lint_group());
         out.merge_from(closed_compounds::lint_group());
-        out.merge_from(slop::lint_group());
+        out.merge_from(slop::lint_group(dialect));
         out.merge_from(mark_cleanup::lint_group());
         out.merge_from(initialisms::lint_group());
         out.merge_from(be_adjective_confusions::lint_group());

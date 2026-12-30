@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -51,15 +51,7 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
         return Err(io::Error::other("the path names no file in a folder"));
     };
 
-    // A name that no file has yet. `create_new` never opens a file that is there. Until the new
-    // file has the permissions of the old one, only its owner can read it.
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    // A name that no file has yet. A file that is there is never opened.
     let mut number = 0;
     let (temporary, mut file) = loop {
         let mut temporary_name = OsString::from(".");
@@ -67,7 +59,7 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
         temporary_name.push(format!(".{}.{number}.tmp", std::process::id()));
         let temporary = folder.join(temporary_name);
 
-        match options.open(&temporary) {
+        match harper_os::create_like(&temporary, &path) {
             Ok(file) => break (temporary, file),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number < 100 => {
                 number += 1
@@ -80,13 +72,15 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
     let target = &path;
     let result = (move || {
         write(&mut file)?;
-        // A folder can give its new files an access list of its own. The new file takes the
-        // list of the old one, or none, before it takes its place.
+        // The new file takes what the old one has, before it takes its place: its owner and
+        // group, then its access list, since a folder can give its new files a list of its
+        // own, and then its permissions, which a change of owner can clear.
+        harper_os::copy_owner(target, &file)?;
         harper_os::copy_access_list(target, &file)?;
         file.set_permissions(permissions)?;
         file.sync_all()
     })()
-    .and_then(|()| std::fs::rename(&temporary, &path));
+    .and_then(|()| harper_os::put_in_place(&temporary, &path));
 
     if result.is_err() {
         let _ = std::fs::remove_file(&temporary);
