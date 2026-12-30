@@ -217,17 +217,18 @@ impl Backend {
         Ok(global_dictionary)
     }
 
-    fn update_document_from_file(&self, uri: &Uri, language_id: Option<&str>) -> Result<()> {
-        let content = fs::read_to_string(
-            uri.to_file_path()
-                .ok_or_else(|| message!("Unable to convert URL to file path."))?,
-        )
-        .with_context(|| format!("Unable to read from file {uri:?}"))?;
-
-        self.update_document(uri, &content, language_id)
+    fn refresh_document(&self, uri: &Uri) -> Result<()> {
+        // Open documents belong to the editor. Disk contents may be older than its buffer.
+        self.update_document(uri, None, None, None)
     }
 
-    fn update_document(&self, uri: &Uri, text: &str, language_id: Option<&str>) -> Result<()> {
+    fn update_document(
+        &self,
+        uri: &Uri,
+        text: Option<&str>,
+        language_id: Option<&str>,
+        version: Option<i32>,
+    ) -> Result<()> {
         self.pull_config();
 
         // Copy necessary configuration to avoid holding lock.
@@ -251,6 +252,9 @@ impl Backend {
         };
 
         let mut doc_lock = self.doc_state.lock().unwrap();
+        if text.is_none() && !doc_lock.contains_key(uri) {
+            return Ok(());
+        }
 
         if !exclude_patterns.is_empty()
             && exclude_patterns.is_match(
@@ -282,6 +286,10 @@ impl Backend {
                 ..Default::default()
             }
         });
+        let text = text.unwrap_or(&doc_state.source_text).to_owned();
+        if let Some(language_id) = language_id {
+            doc_state.language_id = Some(language_id.to_owned());
+        }
 
         if doc_state.dict != dict {
             doc_state.dict = dict.clone();
@@ -394,12 +402,17 @@ impl Backend {
 
                 // Don't lint on documents larger than the configured maximum length.
                 if text.len() <= max_file_length {
-                    doc_state.document = Document::new(text, &parser, &doc_state.dict);
+                    doc_state.document = Document::new(&text, &parser, &doc_state.dict);
                 } else {
                     // Ensures that existing lints are cleared when we stop linting the file.
                     // Otherwise, prior lints will remain, and they will quickly fall out of sync
                     // with the document when it is edited.
                     doc_state.document = Document::default();
+                }
+                // Text, parsed document, and version become visible under one lock.
+                doc_state.source_text = text;
+                if let Some(version) = version {
+                    doc_state.version = Some(version);
                 }
             }
         }
@@ -614,18 +627,12 @@ impl LanguageServer for Backend {
     fn did_open(&self, params: DidOpenTextDocumentParams) {
         let updated = self.update_document(
             &params.text_document.uri,
-            &params.text_document.text,
+            Some(&params.text_document.text),
             Some(&params.text_document.language_id),
+            Some(params.text_document.version),
         );
         if let Err(err) = updated {
             error!("{err}");
-        } else if let Some(document) = self
-            .doc_state
-            .lock()
-            .unwrap()
-            .get_mut(&params.text_document.uri)
-        {
-            document.version = Some(params.text_document.version);
         }
 
         self.publish_diagnostics_immediately(&params.text_document.uri);
@@ -636,16 +643,14 @@ impl LanguageServer for Backend {
             return;
         };
 
-        let updated = self.update_document(&params.text_document.uri, &last.text, None);
+        let updated = self.update_document(
+            &params.text_document.uri,
+            Some(&last.text),
+            None,
+            Some(params.text_document.version),
+        );
         if let Err(err) = updated {
             error!("{err}");
-        } else if let Some(document) = self
-            .doc_state
-            .lock()
-            .unwrap()
-            .get_mut(&params.text_document.uri)
-        {
-            document.version = Some(params.text_document.version);
         }
 
         let delay_ms = self.config.read().unwrap().diagnostic_delay_ms;
@@ -744,7 +749,7 @@ impl LanguageServer for Backend {
                 self.save_user_dictionary(dict)
                     .map_err(|err| error!("{err}"))
                     .err();
-                self.update_document_from_file(&file_uri, None)
+                self.refresh_document(&file_uri)
                     .map_err(|err| error!("{err}"))
                     .err();
                 self.publish_diagnostics_immediately(&file_uri);
@@ -766,7 +771,7 @@ impl LanguageServer for Backend {
                 self.save_workspace_dictionary(dict)
                     .map_err(|err| error!("{err}"))
                     .err();
-                self.update_document_from_file(&file_uri, None)
+                self.refresh_document(&file_uri)
                     .map_err(|err| error!("{err}"))
                     .err();
                 self.publish_diagnostics_immediately(&file_uri);
@@ -797,7 +802,7 @@ impl LanguageServer for Backend {
                 self.save_file_dictionary(&file_uri, dict)
                     .map_err(|err| error!("{err}"))
                     .err();
-                self.update_document_from_file(&file_uri, None)
+                self.refresh_document(&file_uri)
                     .map_err(|err| error!("{err}"))
                     .err();
                 self.publish_diagnostics_immediately(&file_uri);
@@ -876,7 +881,7 @@ impl LanguageServer for Backend {
         };
 
         for uri in uris {
-            self.update_document_from_file(&uri, None)
+            self.refresh_document(&uri)
                 .map_err(|err| error!("{err}"))
                 .err();
             self.publish_diagnostics_immediately(&uri);

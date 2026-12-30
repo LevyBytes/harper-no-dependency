@@ -165,9 +165,7 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
                     .all(|c| !c.is_alphabetic() || c.is_uppercase())
             {
                 for suggestion in &mut possibilities {
-                    for letter in suggestion.iter_mut() {
-                        letter.make_ascii_uppercase();
-                    }
+                    *suggestion = suggestion.iter().flat_map(|c| c.to_uppercase()).collect();
                 }
             } else if word_chars.first().is_some_and(|c| c.is_uppercase()) {
                 for sug_f in possibilities.iter_mut().filter_map(|w| {
@@ -192,6 +190,15 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
                 && canonical.iter().all(|c| c.is_uppercase())
             {
                 possibilities.push(canonical.into());
+            }
+
+            // A case-preserving conversion can turn a canonical-case candidate into
+            // the input itself. That means this spelling is already valid in this case.
+            if possibilities
+                .iter()
+                .any(|candidate| candidate.as_slice() == word_chars)
+            {
+                continue;
             }
 
             let suggestions: Vec<_> = possibilities
@@ -275,6 +282,39 @@ mod tests {
     }
 
     // Capitalization tests
+
+    #[test]
+    fn all_caps_suggestions_use_unicode_case() {
+        let mut custom = MutableDictionary::new();
+        custom.append_word_str("café", DictWordMetadata::default());
+        let mut dictionary = MergedDictionary::new();
+        dictionary.add_dictionary(FstDictionary::curated());
+        dictionary.add_dictionary(Arc::new(custom));
+        let document = Document::new_plain_english("CAFÉE", &dictionary);
+        let mut linter = SpellCheck::new(dictionary, Dialect::American);
+        let lints = linter.lint(&document);
+        assert!(
+            lints
+                .iter()
+                .any(|lint| lint.suggestions.iter().any(|suggestion| {
+                    matches!(suggestion, crate::linting::Suggestion::ReplaceWith(chars)
+                if chars.iter().collect::<String>() == "CAFÉ")
+                }))
+        );
+    }
+
+    #[test]
+    fn all_caps_suggestions_never_replace_a_word_with_itself() {
+        let document = Document::new_plain_english_curated("SCOTT FITZGERALD");
+        let mut linter = test_linter();
+        for lint in linter.lint(&document) {
+            let word = document.get_span_content(&lint.span);
+            assert!(lint.suggestions.iter().all(|suggestion| {
+                !matches!(suggestion, crate::linting::Suggestion::ReplaceWith(chars)
+                    if chars.as_slice() == word)
+            }));
+        }
+    }
 
     #[test]
     fn america_capitalized() {

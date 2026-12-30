@@ -397,43 +397,33 @@ impl Document {
     /// For each token, whether its line belongs to a quotation in Markdown or mail. A
     /// paragraph line after `>` can continue the quotation without repeating the mark.
     pub fn block_quoted(&self) -> Vec<bool> {
-        let line_state = |line: usize, was_quoted: bool| {
-            let end = self.source[line..]
-                .iter()
-                .position(|c| *c == '\n')
-                .map_or(self.source.len(), |length| line + length);
-            let content = self.source[line..end]
-                .iter()
-                .skip_while(|c| matches!(c, ' ' | '\t'))
-                .copied()
-                .collect::<Vec<_>>();
-            if content.first() == Some(&'>') {
-                true
-            } else if content.is_empty()
-                || content.starts_with(&['#', ' '])
-                || content.starts_with(&['-', ' '])
-                || content.starts_with(&['*', ' '])
-                || content.starts_with(&['`', '`', '`'])
-            {
-                false
-            } else {
-                was_quoted
-            }
-        };
-        let mut quoted = line_state(0, false);
-        let mut read_until = 0;
+        use harper_markdown::{Event, Tag};
 
+        let text: String = self.source.iter().collect();
+        let mut byte_offsets: Vec<_> = text.char_indices().map(|(byte, _)| byte).collect();
+        byte_offsets.push(text.len());
+        let mut ranges = Vec::new();
+        let mut depth = 0;
+        for (event, range) in harper_markdown::parse(&text) {
+            match event {
+                Event::Start(Tag::BlockQuote) => {
+                    if depth == 0 {
+                        ranges.push((
+                            byte_offsets.binary_search(&range.start).unwrap(),
+                            byte_offsets.binary_search(&range.end).unwrap(),
+                        ));
+                    }
+                    depth += 1;
+                }
+                Event::End(Tag::BlockQuote) => depth -= 1,
+                _ => {}
+            }
+        }
         self.tokens
             .iter()
             .map(|token| {
-                let start = token.span.start.min(self.source.len());
-                for at in read_until..start {
-                    if self.source[at] == '\n' {
-                        quoted = line_state(at + 1, quoted);
-                    }
-                }
-                read_until = read_until.max(start);
-                quoted
+                let index = ranges.partition_point(|(start, _)| *start <= token.span.start);
+                index > 0 && token.span.start < ranges[index - 1].1
             })
             .collect()
     }
@@ -1170,6 +1160,30 @@ mod tests {
                 .iter()
                 .any(|(word, quoted)| word == "After" && !quoted)
         );
+    }
+
+    #[test]
+    fn new_markdown_blocks_end_a_quotation() {
+        for text in [
+            "> She said so.\r\n\r\nMaybe that helps.",
+            "> She said so.\n+ Maybe that helps.",
+            "> She said so.\n1. Maybe that helps.",
+            "> She said so.\n---\nMaybe that helps.",
+            "> She said so.\n##\tMaybe that helps.",
+        ] {
+            let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+            assert!(
+                document
+                    .get_tokens()
+                    .iter()
+                    .zip(document.block_quoted())
+                    .any(
+                        |(token, quoted)| document.get_span_content_str(&token.span) == "Maybe"
+                            && !quoted
+                    ),
+                "{text}"
+            );
+        }
     }
 
     #[test]

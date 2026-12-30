@@ -59,7 +59,12 @@ pub trait Arguments: Sized {
     /// Read the command line of this program. When it is wrong, or asks for the help or the
     /// version, this prints an answer and ends the program.
     fn parse() -> Self {
-        match Self::read_from(std::env::args_os().skip(1)) {
+        Self::parse_with_order().0
+    }
+
+    /// Read the command line and retain the order in which values were supplied.
+    fn parse_with_order() -> (Self, Vec<&'static str>) {
+        match Self::read_from_with_order(std::env::args_os().skip(1)) {
             Ok(arguments) => arguments,
             Err(Stop::Answer(text)) => {
                 println!("{text}");
@@ -74,11 +79,21 @@ pub trait Arguments: Sized {
 
     /// Read the arguments that come after the name of the program.
     fn read_from<T: Into<OsString>>(arguments: impl IntoIterator<Item = T>) -> Result<Self, Stop> {
+        Self::read_from_with_order(arguments).map(|(arguments, _)| arguments)
+    }
+
+    /// Read arguments and return the field name for each supplied value in source order.
+    fn read_from_with_order<T: Into<OsString>>(
+        arguments: impl IntoIterator<Item = T>,
+    ) -> Result<(Self, Vec<&'static str>), Stop> {
         let mut program = Command::default();
         Self::describe(&mut program);
 
         let mut given = read(&program, arguments.into_iter().map(Into::into))?;
-        Self::take(&mut given).map_err(|what| wrong(&program, given.command, &what))
+        let order = given.order.clone();
+        let arguments =
+            Self::take(&mut given).map_err(|what| wrong(&program, given.command, &what))?;
+        Ok((arguments, order))
     }
 }
 
@@ -129,6 +144,7 @@ pub enum Takes {
 pub struct Given {
     command: Option<usize>,
     values: BTreeMap<&'static str, Vec<OsString>>,
+    order: Vec<&'static str>,
 }
 
 impl Given {
@@ -212,7 +228,10 @@ fn read(program: &Command, words: impl Iterator<Item = OsString>) -> Result<Give
                 !a.is_option() && (a.takes == Takes::Several || !given.values.contains_key(a.name))
             };
             match find(&is_free) {
-                Some(argument) => given.values.entry(argument.name).or_default().push(word),
+                Some(argument) => {
+                    given.values.entry(argument.name).or_default().push(word);
+                    given.order.push(argument.name);
+                }
                 None => return wrong(&format!("unexpected value {word:?}")),
             }
             continue;
@@ -277,12 +296,16 @@ fn read(program: &Command, words: impl Iterator<Item = OsString>) -> Result<Give
                     },
                 };
                 let values = given.values.entry(argument.name).or_default();
+                let before = values.len();
                 match (argument.delimiter, value.to_str()) {
                     (Some(delimiter), Some(text)) => {
                         values.extend(text.split(delimiter).map(Into::into));
                     }
                     _ => values.push(value),
                 }
+                given
+                    .order
+                    .extend(std::iter::repeat_n(argument.name, values.len() - before));
                 rest = "";
             }
 

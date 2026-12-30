@@ -307,6 +307,17 @@ fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, u
         if source.get(at) != Some(&'<') {
             break;
         }
+        if source.get(at..at + 4) == Some(&['<', '!', '-', '-']) {
+            at += 4;
+            while at + 2 < to && source[at..at + 3] != ['-', '-', '>'] {
+                at += 1;
+            }
+            if at + 2 >= to {
+                break;
+            }
+            at += 3;
+            continue;
+        }
         at += 1;
         let anchor = source.get(at).is_some_and(|c| c.eq_ignore_ascii_case(&'a'))
             && source
@@ -374,6 +385,30 @@ fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, u
     addresses
 }
 
+/// Only Markdown HTML events contain live markup. Code events use the same
+/// unlintable token kind, but their anchor-looking text must stay literal.
+fn html_markup_ranges(source: &[char]) -> Vec<(usize, usize)> {
+    use harper_markdown::Event;
+
+    if !source.contains(&'<') {
+        return Vec::new();
+    }
+    let text: String = source.iter().collect();
+    let mut byte_offsets: Vec<_> = text.char_indices().map(|(byte, _)| byte).collect();
+    byte_offsets.push(text.len());
+    harper_markdown::parse(&text)
+        .into_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Html(_) | Event::InlineHtml(_)).then(|| {
+                (
+                    byte_offsets.binary_search(&range.start).unwrap(),
+                    byte_offsets.binary_search(&range.end).unwrap(),
+                )
+            })
+        })
+        .collect()
+}
+
 /// What Markdown puts around its links where no token holds it: emphasis, brackets, and the
 /// marks of quotations, lists, headings and tables.
 const MARKDOWN_MARKS: &str = "*_~[]()>#-+|.0123456789";
@@ -418,6 +453,12 @@ pub(super) struct MarkChatbotResidue;
 impl Linter for MarkChatbotResidue {
     fn lint(&mut self, document: &Document) -> Vec<Lint> {
         let source = document.get_source();
+        let html_ranges = html_markup_ranges(source);
+        let is_html = |start: usize, end: usize| {
+            html_ranges
+                .iter()
+                .any(|(from, to)| *from <= start && end <= *to)
+        };
         let tokens = document.get_tokens();
         let mut lints = Vec::new();
         let mut covered_until = 0;
@@ -452,7 +493,11 @@ impl Linter for MarkChatbotResidue {
             if read_until < span.start {
                 for (start, end) in markdown_addresses(source, read_until, span.start)
                     .into_iter()
-                    .chain(html_href_addresses(source, read_until, span.start))
+                    .chain(
+                        html_href_addresses(source, read_until, span.start)
+                            .into_iter()
+                            .filter(|(start, end)| is_html(*start, *end)),
+                    )
                 {
                     let mut address = Address::default();
                     for at in start..end {
@@ -472,7 +517,10 @@ impl Linter for MarkChatbotResidue {
 
             // Code is one token that no rule reads.
             if is_unlintable && span.len() > 1 {
-                for (start, end) in html_href_addresses(source, span.start, span.end) {
+                for (start, end) in html_href_addresses(source, span.start, span.end)
+                    .into_iter()
+                    .filter(|(start, end)| is_html(*start, *end))
+                {
                     let mut address = Address::default();
                     for at in start..end {
                         if at >= covered_until
@@ -603,6 +651,22 @@ mod tests {
             lint.suggestions[0].apply(lint.span, &mut cleaned);
         }
         cleaned.into_iter().collect()
+    }
+
+    #[test]
+    fn html_comments_and_code_examples_keep_their_links() {
+        for text in [
+            "<!-- > <a href=\"https://example.com/?utm_source=openai\"> -->",
+            "```html\n<a href=\"https://example.com/?utm_source=openai\">\n```",
+            "`<a href=\"https://example.com/?utm_source=openai\">`",
+        ] {
+            assert_eq!(cleaned_markdown(text), text);
+        }
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        assert_eq!(
+            cleaned_markdown(link),
+            "<a href=\"https://example.com/\">Docs</a>"
+        );
     }
 
     #[test]

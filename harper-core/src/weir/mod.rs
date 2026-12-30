@@ -62,6 +62,7 @@ pub struct WeirLinter {
     replacements: Vec<String>,
     lint_kind: LintKind,
     scope: WeirScope,
+    unless_before: Option<String>,
     ast: Arc<Ast>,
 }
 
@@ -152,6 +153,16 @@ impl WeirLinter {
         } else {
             WeirScope::Chunk
         };
+        let unless_before = ast
+            .get_variable_value("unlessbefore")
+            .map(|value| {
+                value
+                    .as_string()
+                    .ok_or(Error::ExpectedDifferentVariableType)
+            })
+            .transpose()?
+            .cloned()
+            .filter(|phrase| !phrase.is_empty());
 
         let linter = WeirLinter {
             strategy: replacement_strat,
@@ -159,6 +170,7 @@ impl WeirLinter {
             expr: expr.clone(),
             lint_kind,
             scope,
+            unless_before,
             description,
             message,
             replacements,
@@ -175,6 +187,11 @@ impl WeirLinter {
         }
     }
 
+    /// A rule that reads outside its matched unit cannot use the unit cache.
+    pub fn uses_external_context(&self) -> bool {
+        self.unless_before.is_some()
+    }
+
     pub fn into_sentence_linter(self) -> Result<impl ExprLinter<Unit = Sentence>, Self> {
         if self.scope == WeirScope::Sentence {
             Ok(SentenceWeirLinter(self))
@@ -185,6 +202,20 @@ impl WeirLinter {
 
     fn match_to_lint(&self, matched_tokens: &[Token], source: &[char]) -> Option<Lint> {
         let span = matched_tokens.span()?;
+        if let Some(phrase) = &self.unless_before {
+            let before = &source[..span.start];
+            let end = before
+                .iter()
+                .rposition(|c| !c.is_whitespace())
+                .map_or(0, |i| i + 1);
+            if let Some(start) = end.checked_sub(phrase.chars().count())
+                && before[start..end].iter().collect::<String>().to_lowercase()
+                    == phrase.to_lowercase()
+                && (start == 0 || !before[start - 1].is_alphanumeric())
+            {
+                return None;
+            }
+        }
         let orig = span.get_content(source);
 
         let suggestions: Vec<Suggestion> = match self.strategy {

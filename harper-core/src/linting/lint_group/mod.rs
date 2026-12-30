@@ -1118,7 +1118,12 @@ impl LintGroup {
             };
 
             let chunk_chars = document.get_span_content(&chunk_span);
-            let char_hash = self.hasher_builder.hash_one(chunk_chars);
+            // Some chunk rules inspect adjacent source outside the chunk, such as
+            // OrthographicConsistency's Node.js exception. Cache that context too.
+            let source = document.get_source();
+            let before = &source[chunk_span.start.saturating_sub(5)..chunk_span.start];
+            let after = &source[chunk_span.end..source.len().min(chunk_span.end + 1)];
+            let char_hash = self.hasher_builder.hash_one((before, chunk_chars, after));
             let cache_key = (char_hash, config_hash);
 
             if let Some(hit) = self.chunk_expr_cache.get(&cache_key) {
@@ -1270,6 +1275,44 @@ mod tests {
                     .is_none_or(Vec::is_empty),
                 "{rule} used an old cache entry"
             );
+        }
+    }
+
+    #[test]
+    fn chunk_cache_keeps_node_js_context() {
+        for texts in [["js", "Node.js"], ["Node.js", "js"]] {
+            let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+            group.set_all_rules_to(Some(false));
+            group
+                .config
+                .set_rule_enabled("OrthographicConsistency", true);
+            for text in texts {
+                let document = Document::new_plain_english_curated(text);
+                let count = group
+                    .organized_lints(&document)
+                    .get("OrthographicConsistency")
+                    .map_or(0, Vec::len);
+                assert_eq!(count, usize::from(text == "js"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn less_friends_context_is_stable_across_documents() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        group.set_all_rules_to(Some(false));
+        group.config.set_rule_enabled("LessFriends", true);
+        for (text, expected) in [
+            ("I have less friends than you.", 1),
+            ("We are more or less friends.", 0),
+            ("I have less friends than you.", 1),
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let count = group
+                .organized_lints(&document)
+                .get("LessFriends")
+                .map_or(0, Vec::len);
+            assert_eq!(count, expected, "{text}");
         }
     }
 

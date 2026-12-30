@@ -480,22 +480,23 @@ pub fn lint(
         }
     }
 
+    let mut problems = Vec::new();
     if unread_inputs > 0 {
-        bail!("{unread_inputs} of {input_count} inputs could not be read");
+        problems.push(format!(
+            "{unread_inputs} of {input_count} inputs could not be read"
+        ));
     }
     if refused_weirpacks > 0 {
-        bail!(
-            "{}{refused_weirpacks} of {} Weirpacks could not be used",
-            if has_lints {
-                "Lints were found, and "
-            } else {
-                ""
-            },
+        problems.push(format!(
+            "{refused_weirpacks} of {} Weirpacks could not be used",
             weirpack_inputs.len()
-        );
+        ));
     }
     if has_lints {
-        bail!("Lints were found");
+        problems.insert(0, "Lints were found".to_owned());
+    }
+    if !problems.is_empty() {
+        bail!("{}", problems.join(", and "));
     }
 
     Ok(())

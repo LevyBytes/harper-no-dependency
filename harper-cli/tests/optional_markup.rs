@@ -32,6 +32,38 @@ fn html_anchor_tracking_is_removed_without_changing_other_attributes() {
 }
 
 #[test]
+fn fix_keeps_html_comments_and_fenced_examples() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("examples.md");
+    let before = "<!-- > <a href=\"https://example.com/?utm_source=openai\"> -->\n\
+```html\n<a href=\"https://example.com/?utm_source=openai\">\n```\n\n\
+<a href=\"https://example.com/?utm_source=openai\">Docs</a>\n";
+    fs::write(&path, before).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harper-cli"))
+        .args([
+            "--no-color",
+            "lint",
+            "--only",
+            "MarkChatbotResidue",
+            "--fix",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expected = before.replacen(
+        "<a href=\"https://example.com/?utm_source=openai\">Docs</a>",
+        "<a href=\"https://example.com/\">Docs</a>",
+        1,
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+}
+
+#[test]
 fn unmarked_quotation_continuation_is_preserved() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("quote.md");
@@ -56,4 +88,25 @@ fn unmarked_quotation_continuation_is_preserved() {
         changed, before,
         "the nonquoted text should still be eligible"
     );
+}
+
+#[test]
+fn crlf_blank_line_ends_quotation_for_fixes() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("quote.md");
+    let before = "> She said so.\r\n\r\nMaybe we can improve it.\r\n";
+    fs::write(&path, before).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harper-cli"))
+        .args(["--no-color", "lint", "--only", "MarkWordChoice", "--fix"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let changed = fs::read_to_string(&path).unwrap();
+    assert!(changed.starts_with("> She said so.\r\n\r\n"), "{changed}");
+    assert_ne!(changed, before, "nonquoted text should still be eligible");
 }

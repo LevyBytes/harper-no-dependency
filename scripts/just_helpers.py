@@ -108,7 +108,8 @@ def sort_config_settings():
     data = config()
     for group in (item["Group"] for item in data["settings"] if "Group" in item):
         group["child"]["settings"].sort(key=lambda item: next(iter(item.values()))["name"].casefold())
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as output:
+        output.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     print("Sorted default_config.json child settings by name.")
 
 
@@ -181,6 +182,10 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.version_info < (3, 7):
+        raise SystemExit("Python 3.7 or later is required")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         main()
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

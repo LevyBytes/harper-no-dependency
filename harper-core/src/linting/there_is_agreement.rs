@@ -268,8 +268,8 @@ fn handle_statement<D: Dictionary>(
         let article = match starts_with_vowel(orig_noun, Dialect::American) {
             Some(InitialSound::Vowel) => &['a', 'n'][..],
             Some(InitialSound::Consonant) => &['a'][..],
-            // TODO InitialSound::Either needs to return an array of ["a", "an"]
-            _ => &['\u{1F170}', '\u{fe0f}', '\u{1F170}', '\u{fe0f}'][..],
+            // Either pronunciation is possible, so do not choose an article for the user.
+            _ => return None,
         };
         replacement_value.extend(&[' ']);
         replacement_value.extend(article.iter());
@@ -431,8 +431,8 @@ fn handle_question<D: Dictionary>(
         let article = match starts_with_vowel(orig_noun, Dialect::American) {
             Some(InitialSound::Vowel) => &['a', 'n'][..],
             Some(InitialSound::Consonant) => &['a'][..],
-            // TODO InitialSound::Either needs to return an array of ["a", "an"]
-            _ => &['\u{1F170}', '\u{fe0f}', '\u{1F170}', '\u{fe0f}'][..],
+            // Either pronunciation is possible, so do not choose an article for the user.
+            _ => return None,
         };
         replacement_value.extend(&[' ']);
         replacement_value.extend(article.iter());
@@ -502,6 +502,15 @@ mod tests {
         ThereIsAgreement<Arc<FstDictionary>>,
         ThereIsAgreement::new(FstDictionary::curated())
     );
+
+    #[test]
+    fn ambiguous_initialisms_never_get_placeholder_articles() {
+        for word in ["SHA", "LED", "SQL", "URL"] {
+            for text in [format!("There are {word}."), format!("Are there {word}?")] {
+                assert_no_lints(&text, test_linter());
+            }
+        }
+    }
 
     // basic functionality
 

@@ -303,7 +303,7 @@ enum Args {
 }
 
 fn main() -> harper_error::Result<()> {
-    let cli = Cli::parse();
+    let (cli, input_order) = Cli::parse_with_order();
 
     let color = !cli.no_color && std::env::var("NO_COLOR").is_err();
 
@@ -312,7 +312,7 @@ fn main() -> harper_error::Result<()> {
 
     match cli.command {
         Args::Lint {
-            mut inputs,
+            inputs,
             file,
             count,
             ignore,
@@ -331,11 +331,20 @@ fn main() -> harper_error::Result<()> {
             seed,
             no_parallel,
         } => {
-            inputs.extend(file.into_iter().map(|path| {
-                AnyInput::from(SingleInput::from(
-                    crate::input::single_input::FileInput::from_path_unchecked(&path),
-                ))
-            }));
+            let mut positional = inputs.into_iter();
+            let mut files = file.into_iter();
+            let inputs = input_order
+                .into_iter()
+                .filter_map(|name| match name {
+                    "inputs" => positional.next(),
+                    "file" => files.next().map(|path| {
+                        AnyInput::from(SingleInput::from(
+                            crate::input::single_input::FileInput::from_path_unchecked(&path),
+                        ))
+                    }),
+                    _ => None,
+                })
+                .collect();
             let dialect = parse_dialect(&dialect_str)
                 .map_err(|e| message!("Invalid dialect '{}': {}", dialect_str, e))?;
 

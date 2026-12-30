@@ -25,7 +25,7 @@
               parallel
               rustup
               gcc
-              nodejs
+              python3
             ];
 
             shellHook = ''

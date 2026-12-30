@@ -96,6 +96,9 @@ fn parse_single_expr(
         TokenKind::Punctuation(Punctuation::Star) => {
             Ok(FoundNode::new(AstExprNode::Anything, 1))
         }
+        TokenKind::Punctuation(Punctuation::Caret) => {
+            Ok(FoundNode::new(AstExprNode::AnchorStart, 1))
+        }
         TokenKind::Word(_) => {
             let text = tok.get_str(source);
 

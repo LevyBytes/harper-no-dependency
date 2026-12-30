@@ -10,6 +10,8 @@ use harper_core::{Lrc, Token};
 
 pub struct DocumentState {
     pub document: Document,
+    /// The editor's complete buffer, including documents too large to lint.
+    pub source_text: String,
     pub ident_dict: Lrc<MutableDictionary>,
     pub dict: Lrc<MergedDictionary>,
     pub linter: LintGroup,
@@ -110,6 +112,7 @@ impl Default for DocumentState {
     fn default() -> Self {
         Self {
             document: Default::default(),
+            source_text: String::new(),
             ident_dict: Default::default(),
             dict: Default::default(),
             linter: Default::default(),

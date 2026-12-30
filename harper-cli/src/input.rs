@@ -76,9 +76,6 @@ impl Value for AnyInput {
 /// A bare word can be text or a missing file. Keep that ambiguity as text, but do not
 /// silently lint a path with a recognizable file suffix or an explicit path prefix.
 fn looks_like_file(value: &str) -> bool {
-    if value.chars().any(char::is_whitespace) {
-        return false;
-    }
     let path = Path::new(value);
     if path.is_absolute()
         || value.starts_with("./")
@@ -88,6 +85,9 @@ fn looks_like_file(value: &str) -> bool {
         || value.contains('\\')
     {
         return true;
+    }
+    if value.chars().any(char::is_whitespace) {
+        return false;
     }
     let extension = path.extension().and_then(OsStr::to_str);
     matches!(
@@ -99,6 +99,7 @@ fn looks_like_file(value: &str) -> bool {
                 | "htm"
                 | "qmd"
                 | "rmd"
+                | "Rmd"
                 | "rs"
                 | "py"
                 | "tex"

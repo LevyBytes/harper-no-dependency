@@ -216,8 +216,8 @@ get-nps text:
   cargo run --bin harper-cli -- nominal-phrases "{{text}}"
 
 # Suggest annotations for a potential new property annotation
-suggest-annotation input:
-  {{python_cmd}} scripts/just_helpers.py suggest-annotation '{{input}}'
+suggest-annotation $input:
+  {{python_cmd}} scripts/just_helpers.py suggest-annotation "$input"
 
 # Audit the curated dictionary for any issues.
 alias audit-dict := audit-dictionary
@@ -240,8 +240,8 @@ ls-config mode="brief":
   {{python_cmd}} scripts/just_helpers.py ls-config "{{mode}}"
 
 # Search configuration groups for substring in label or description
-grep-config query:
-  {{python_cmd}} scripts/just_helpers.py grep-config '{{query}}'
+grep-config $query:
+  {{python_cmd}} scripts/just_helpers.py grep-config "$query"
 
 # Run the native allocation profiler for spell-check operations.
 alias alloc-prof := alloc-profile
@@ -253,8 +253,8 @@ bench:
   cargo bench
 
 # search configuration group settings for substring in name
-grep-config-settings query:
-  {{python_cmd}} scripts/just_helpers.py grep-config-settings '{{query}}'
+grep-config-settings $query:
+  {{python_cmd}} scripts/just_helpers.py grep-config-settings "$query"
 
 # Sort nested child settings in default_config.json by name
 sort-config-settings:

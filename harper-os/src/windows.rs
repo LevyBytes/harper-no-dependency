@@ -186,7 +186,7 @@ pub fn copy_alternate_streams(from: &Path, to: &Path) -> io::Result<()> {
     let handle = unsafe { FindFirstStreamW(path.as_ptr(), 0, &mut data, 0) };
     if handle == (-1isize as *mut c_void) {
         let error = io::Error::last_os_error();
-        return if error.raw_os_error() == Some(38) {
+        return if matches!(error.raw_os_error(), Some(38 | 87)) {
             Ok(())
         } else {
             Err(io::Error::new(

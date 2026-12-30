@@ -1,11 +1,13 @@
-expr main <(me and him [went, walked, left, arrived]), (me and him)>
+expr main <(^me and him [went, walked, left, arrived]), (me and him)>
 
 let message "As the subject of this verb, use `he and I` in standard prose."
 let description "Flags `me and him` as the subject of a small set of intransitive verbs."
 let kind "Grammar"
 let becomes []
+let scope "Sentence"
 
 # The positive case is checked by the CLI integration test; a no-fix lint cannot
 # be expressed by Weir's suggestion-result test form.
 test "They saw me and him at the park." "They saw me and him at the park."
 test "He and I went to the park." "He and I went to the park."
+test "The money you gave me and him went missing." "The money you gave me and him went missing."
