@@ -1452,6 +1452,17 @@ fn checks_a_long_run_of_one_modifier() {
 }
 
 #[test]
+fn asks_for_no_article_inside_a_phrase_past_the_allowance() {
+    // The nouns at the start use up what the sentence may spend on long phrases.
+    let text = format!(
+        "{}questions are listed, and she has a {}broken blue bicycle.",
+        "essay ".repeat(100),
+        "bright ".repeat(30),
+    );
+    assert_no_lints(&text, MissingIndefiniteArticle::new(Dialect::American));
+}
+
+#[test]
 fn flags_before_a_long_tail_with_its_own_article() {
     let text = format!(
         "The cyclist has bright yellow bicycle and a {}helmet.",

@@ -40,6 +40,28 @@ impl Word<'_> {
     }
 }
 
+/// Adverbs that can stand between "it's" and "not".
+const ADVERBS: &[&str] = &[
+    "actually",
+    "also",
+    "certainly",
+    "clearly",
+    "definitely",
+    "even",
+    "just",
+    "now",
+    "obviously",
+    "probably",
+    "really",
+    "simply",
+    "still",
+    "surely",
+    "then",
+];
+
+/// The most adverbs between "it's" and "not".
+const MAX_ADVERBS: usize = 2;
+
 fn lint(start: &Token, end: &Token, message: &str) -> Lint {
     Lint {
         span: Span::new(start.span.start, end.span.end),
@@ -125,9 +147,12 @@ impl Linter for SlopContrast {
 
                     // A second half that denies as well is no contrast: "It isn't there. It's
                     // not in the archive."
+                    // An adverb can come first: "It's still not tested."
                     let denies = |word: usize| {
-                        words
-                            .get(word)
+                        words[words.len().min(word)..]
+                            .iter()
+                            .take(MAX_ADVERBS + 1)
+                            .find(|word| !word.is_any(ADVERBS))
                             .is_some_and(|word| word.is_any(&["not", "never"]))
                     };
                     let is_pivot = has_break
@@ -143,7 +168,14 @@ impl Linter for SlopContrast {
                     let is_close = periods == 0 || {
                         let rest = (to + 1..words.len())
                             .take_while(|&word| {
-                                !marks_before(word).any(|mark| *mark == Punctuation::Period)
+                                !marks_before(word).any(|mark| {
+                                    matches!(
+                                        mark,
+                                        Punctuation::Period
+                                            | Punctuation::Question
+                                            | Punctuation::Bang
+                                    )
+                                })
                             })
                             .count();
                         to - at <= MAX_WORDS_ACROSS_SENTENCES && rest < MAX_WORDS_ACROSS_SENTENCES
@@ -234,6 +266,31 @@ mod tests {
             "I'm not sure, it's late.",
         ] {
             assert_no_lints(text, SlopContrast);
+        }
+    }
+
+    #[test]
+    fn allows_a_denial_after_an_adverb() {
+        for text in [
+            "The file isn't ready. It's still not tested.",
+            "The file isn't ready. It is probably still not tested.",
+            "The files aren't ready. They are also not tested.",
+        ] {
+            assert_no_lints(text, SlopContrast);
+        }
+        assert_lint_count("The file isn't lost. It's still here.", SlopContrast, 1);
+    }
+
+    #[test]
+    fn a_later_sentence_does_not_change_the_lint() {
+        let later = " We found it after searching for a very long time.";
+        for contrast in [
+            "The file isn't there. It's here!",
+            "The file isn't there. It's here.",
+            "The file isn't there. It's here?",
+        ] {
+            assert_lint_count(contrast, SlopContrast, 1);
+            assert_lint_count(&format!("{contrast}{later}"), SlopContrast, 1);
         }
     }
 

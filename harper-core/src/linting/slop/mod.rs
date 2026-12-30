@@ -613,6 +613,18 @@ mod tests {
     }
 
     #[test]
+    fn the_article_keeps_title_case() {
+        for (text, fixed) in [
+            ("It Is A Really Old House.", "It Is An Old House."),
+            ("IT IS A REALLY OLD HOUSE.", "IT IS AN OLD HOUSE."),
+            ("An inherently big risk is here.", "A big risk is here."),
+            ("It is a really old house.", "It is an old house."),
+        ] {
+            assert_suggestion_result(text, lint_group(), fixed);
+        }
+    }
+
+    #[test]
     fn a_phrase_in_capitals_gives_one_word_one_capital() {
         assert_suggestion_result(
             "We Did The Deep Dive Today.",

@@ -28,19 +28,26 @@ const GOES_ON: &[&str] = &[
     "and", "as", "but", "or", "that", "which", "while", "who", "whose",
 ];
 
+/// How far the rest of a sentence is read to tell where a clause ends.
+const MAX_TOKENS_TO_THE_END: usize = 120;
+
 /// Whether the clause that these tokens are the rest of runs to the end of its sentence. After
-/// its next comma, the sentence can go on with its own verb, as in "The editor, highlighting the
-/// passages, kept reading." Then the clause is an aside about what somebody does.
+/// a later comma, the sentence can go on with its own verb, as in "The editor, highlighting the
+/// passages, kept reading." Then the clause is an aside about what somebody does. A comma
+/// before a word such as "which" goes on with the clause, and the next comma decides.
 fn runs_to_the_end(rest: &[Token], source: &[char]) -> bool {
-    for (at, token) in rest.iter().enumerate() {
+    for (at, token) in rest.iter().enumerate().take(MAX_TOKENS_TO_THE_END) {
         if token.kind.is_sentence_terminator() || matches!(token.kind, TokenKind::ParagraphBreak) {
             return true;
         }
         if token.kind.is_comma() {
-            return rest[at + 1..]
+            let goes_on = rest[at + 1..]
                 .iter()
                 .find(|token| !token.kind.is_whitespace())
                 .is_none_or(|word| word.get_ch(source).eq_any_ignore_ascii_case_str(GOES_ON));
+            if !goes_on {
+                return false;
+            }
         }
     }
 
@@ -114,6 +121,10 @@ mod tests {
             "It shipped on time, highlighting the care of the team, which nobody doubted.",
             SlopTrailingAnalysis,
             1,
+        );
+        assert_no_lints(
+            "The editor, highlighting the passages, which were vivid, kept reading.",
+            SlopTrailingAnalysis,
         );
     }
 

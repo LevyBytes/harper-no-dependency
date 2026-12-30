@@ -73,7 +73,7 @@ impl Linter for Spaces {
             }
 
             // The spaces before a line break are part of its token.
-            for line_break in sentence.iter().skip(1).filter(|token| {
+            for (index, line_break) in sentence.iter().enumerate().filter(|(_, token)| {
                 matches!(
                     token.kind,
                     TokenKind::Newline(_) | TokenKind::ParagraphBreak
@@ -82,7 +82,9 @@ impl Linter for Spaces {
                 for (start, length, count) in
                     spaces_before_line_breaks(line_break, document.get_source())
                 {
-                    if count <= 1 {
+                    // The spaces right after the end of a sentence are for `NoFrenchSpaces`.
+                    let after_sentence = index == 0 && start == line_break.span.start;
+                    if count <= 1 || after_sentence {
                         continue;
                     }
                     output.push(Lint {
@@ -183,6 +185,17 @@ mod tests {
         );
         assert_lint_count("We saw the foo  \n\t\n    bar today.", Spaces, 2);
         assert_no_lints("We saw the foo\n \n    bar today.", Spaces);
+    }
+
+    #[test]
+    fn detects_spaces_on_an_empty_line_after_a_sentence() {
+        assert_suggestion_result(
+            "It is here.\n   \nBar is there.",
+            Spaces,
+            "It is here.\n \nBar is there.",
+        );
+        assert_lint_count("It is here.   \n   \nBar is there.", Spaces, 1);
+        assert_no_lints("It is here.   \n\nBar is there.", Spaces);
     }
 
     #[test]

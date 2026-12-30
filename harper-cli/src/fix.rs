@@ -2,7 +2,6 @@
 //! the edits of `--unhaper`.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -39,6 +38,16 @@ pub struct FixOptions<'a> {
 /// stays a link to the file, and a file that is read-only is refused. On Linux it keeps its
 /// access list too.
 fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    replace_file_with(path, write, harper_os::put_in_place)
+}
+
+/// Does what `replace_file` does, with the given way to put the new file in the place of the
+/// old one.
+fn replace_file_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+    put_in_place: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let path = std::fs::canonicalize(path)?;
     let permissions = std::fs::metadata(&path)?.permissions();
     if permissions.readonly() {
@@ -47,17 +56,15 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
             "the file is read-only",
         ));
     }
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+    let Some(folder) = path.parent() else {
         return Err(io::Error::other("the path names no file in a folder"));
     };
 
     // A name that no file has yet. A file that is there is never opened.
     let mut number = 0;
     let (temporary, mut file) = loop {
-        let mut temporary_name = OsString::from(".");
-        temporary_name.push(name);
-        temporary_name.push(format!(".{}.{number}.tmp", std::process::id()));
-        let temporary = folder.join(temporary_name);
+        // The name is short whatever the name of the file is, so it is never too long.
+        let temporary = folder.join(format!(".harper-{}-{number}.tmp", std::process::id()));
 
         match harper_os::create_like(&temporary, &path) {
             Ok(file) => break (temporary, file),
@@ -80,12 +87,24 @@ fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) ->
         file.set_permissions(permissions)?;
         file.sync_all()
     })()
-    .and_then(|()| harper_os::put_in_place(&temporary, &path));
+    .and_then(|()| put_in_place(&temporary, &path));
 
-    if result.is_err() {
+    let Err(error) = result else {
+        return Ok(());
+    };
+    if path.exists() {
         let _ = std::fs::remove_file(&temporary);
+        return Err(error);
     }
-    result
+    // Putting the new file in place failed half way: the old file is gone from its place, and
+    // the new file holds the only copy of the text.
+    Err(io::Error::new(
+        error.kind(),
+        format!(
+            "{error}; the file is no longer in its place, and its new text is in {}",
+            temporary.display()
+        ),
+    ))
 }
 
 /// Writes the changed text back to its file, or returns it if it has none, and says on standard
@@ -206,7 +225,7 @@ mod tests {
     use std::io::{self, Write};
     use std::path::Path;
 
-    use super::replace_file;
+    use super::{replace_file, replace_file_with};
 
     fn names_in(folder: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(folder)
@@ -242,6 +261,62 @@ mod tests {
 
         assert_eq!(result.unwrap_err().to_string(), "no room is left");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the old text");
+        assert_eq!(names_in(root.path()), ["note.md"]);
+    }
+
+    #[test]
+    fn a_long_name_is_no_problem() {
+        let root = harper_tempdir::tempdir().unwrap();
+        // The longest name that a file can have on most file systems.
+        let file = root.path().join(format!("{}.md", "n".repeat(252)));
+        if std::fs::write(&file, "the old text").is_err() {
+            // The path as a whole can be too long for this system.
+            return;
+        }
+
+        replace_file(&file, |out| out.write_all(b"the new text")).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the new text");
+        assert_eq!(names_in(root.path()).len(), 1);
+    }
+
+    #[test]
+    fn a_new_file_is_kept_when_the_old_one_is_gone() {
+        let root = harper_tempdir::tempdir().unwrap();
+        let file = root.path().join("note.md");
+        std::fs::write(&file, "the old text").unwrap();
+
+        // What Windows can do: take the old file away and then fail.
+        let result = replace_file_with(
+            &file,
+            |out| out.write_all(b"the new text"),
+            |_new, old| {
+                std::fs::remove_file(old)?;
+                Err(io::Error::other("the new file could not be moved"))
+            },
+        );
+
+        let message = result.unwrap_err().to_string();
+        let names = names_in(root.path());
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].ends_with(".tmp"), "{names:?}");
+        assert!(message.contains(&names[0]), "{message}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(&names[0])).unwrap(),
+            "the new text"
+        );
+
+        // A failure that leaves the old file in its place removes the new one.
+        std::fs::write(&file, "the old text").unwrap();
+        std::fs::remove_file(root.path().join(&names[0])).unwrap();
+        let result = replace_file_with(
+            &file,
+            |out| out.write_all(b"the new text"),
+            |_new, _old| Err(io::Error::other("the new file could not be moved")),
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "the new file could not be moved"
+        );
         assert_eq!(names_in(root.path()), ["note.md"]);
     }
 

@@ -198,7 +198,7 @@ const LONG_PHRASE_SHARE: usize = 8;
 ///
 /// A phrase of any length is read in full while the allowance lasts. Without an allowance, a
 /// long run of nouns would be read again from each of its words. Once it is used up, a phrase of
-/// more than `MAX_PHRASE_TOKENS` counts as no phrase.
+/// more than `MAX_PHRASE_TOKENS` counts as no phrase, unless it starts with a determiner.
 pub(super) struct PhraseReader {
     allowance: usize,
 }
@@ -217,12 +217,21 @@ impl PhraseReader {
         start: usize,
     ) -> Option<ArticlePhrase<'a>> {
         let mut reached = start;
-        let found = scan_phrase(
-            tokens,
-            start,
-            MAX_PHRASE_TOKENS + self.allowance,
-            &mut reached,
-        );
+        let limit = MAX_PHRASE_TOKENS + self.allowance;
+        let mut found = scan_phrase(tokens, start, limit, &mut reached);
+
+        // A phrase that starts with a determiner is read to its end whatever the allowance, so
+        // that its words are never taken for a phrase of their own that lacks an article. This
+        // stays linear: a read stops at the next determiner, so no word is read from two of
+        // them.
+        let is_cut = found.is_none() && reached - start > limit;
+        if is_cut
+            && tokens[start..]
+                .first()
+                .is_some_and(|t| t.kind.is_determiner() || t.kind.is_possessive_nominal())
+        {
+            found = scan_phrase(tokens, start, usize::MAX, &mut reached);
+        }
         let past_the_limit = (reached - start).saturating_sub(MAX_PHRASE_TOKENS);
         self.allowance = self.allowance.saturating_sub(past_the_limit);
         found

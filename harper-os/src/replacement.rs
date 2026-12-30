@@ -29,7 +29,10 @@ pub fn copy_owner(from: &Path, to: &File) -> io::Result<()> {
 }
 
 /// Puts the new file, which is closed, in the place of the old one. On Windows the file keeps
-/// the access list of the old one.
+/// the access list of the old one, with its tie to the folder as it was.
+///
+/// A caller removes the new file after a failure only while the old one is in its place, so
+/// that one copy of the text is always left.
 pub fn put_in_place(new: &Path, old: &Path) -> io::Result<()> {
     imp::put_in_place(new, old)
 }
@@ -81,7 +84,7 @@ mod imp {
     use crate::windows;
 
     pub(super) fn create_like(new: &Path, old: &Path) -> io::Result<File> {
-        let mut access_list = windows::access_list(old)?;
+        let mut access_list = windows::access_list(old, true)?;
         let handle = windows::create_new_file(new, &mut access_list)?;
         // SAFETY: the handle is open, and nothing else owns it.
         Ok(unsafe { File::from_raw_handle(handle) })
@@ -92,14 +95,15 @@ mod imp {
     }
 
     pub(super) fn put_in_place(new: &Path, old: &Path) -> io::Result<()> {
-        match windows::replace_file(old, new) {
-            // Where Windows does not let this user replace the file that way, the new file
-            // still has the access list that `create_like` gave it.
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                std::fs::rename(new, old)
-            }
-            result => result,
-        }
+        // The new file has the entries of the old list and takes nothing from the folder. The
+        // old file can take entries from its folder, and it keeps that: after the new file has
+        // its name, it gets the old list as it was. Windows writes that list as given, so the
+        // file gains no entry at any moment. Where the list cannot be written, the file keeps
+        // the same entries without the tie to its folder.
+        let mut list = windows::access_list(old, false)?;
+        std::fs::rename(new, old)?;
+        let _ = windows::set_access_list(old, &mut list);
+        Ok(())
     }
 }
 
@@ -206,9 +210,46 @@ mod tests {
 
     #[cfg(windows)]
     fn names_guests(path: &std::path::Path) -> bool {
-        let list = crate::windows::access_list(path).unwrap();
+        let list = crate::windows::access_list(path, false).unwrap();
         let bytes: Vec<u8> = list.iter().flat_map(|part| part.to_ne_bytes()).collect();
         bytes.windows(GUESTS.len()).any(|part| part == GUESTS)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_new_file_takes_nothing_from_its_folder() {
+        // The folder lets guests read its files. The old file was made elsewhere and moved in,
+        // so it does not.
+        let open = folder("open");
+        let done = std::process::Command::new("icacls")
+            .arg(&open)
+            .args(["/grant", "*S-1-5-32-546:(OI)(CI)(R)"])
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+        let elsewhere = folder("elsewhere");
+        std::fs::write(elsewhere.join("old.md"), "the old text").unwrap();
+        let old = open.join("old.md");
+        std::fs::rename(elsewhere.join("old.md"), &old).unwrap();
+        assert!(!names_guests(&old));
+
+        let plain = open.join("plain.md");
+        std::fs::write(&plain, "another file").unwrap();
+        assert!(names_guests(&plain));
+
+        let new = open.join("new.md");
+        let mut file = create_like(&new, &old).unwrap();
+        file.write_all(b"the new text").unwrap();
+        drop(file);
+        assert!(!names_guests(&new));
+
+        let before = crate::windows::access_list(&old, false).unwrap();
+        put_in_place(&new, &old).unwrap();
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "the new text");
+        assert!(!names_guests(&old));
+        assert_eq!(crate::windows::access_list(&old, false).unwrap(), before);
+        std::fs::remove_dir_all(&open).unwrap();
+        std::fs::remove_dir_all(&elsewhere).unwrap();
     }
 
     #[cfg(windows)]
@@ -227,7 +268,7 @@ mod tests {
             .unwrap();
         assert!(done.status.success(), "{done:?}");
         assert!(names_guests(&old));
-        let before = crate::windows::access_list(&old).unwrap();
+        let before = crate::windows::access_list(&old, false).unwrap();
 
         let plain = folder.join("plain.md");
         std::fs::write(&plain, "another file").unwrap();
@@ -242,7 +283,7 @@ mod tests {
 
         put_in_place(&new, &old).unwrap();
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "the new text");
-        assert_eq!(crate::windows::access_list(&old).unwrap(), before);
+        assert_eq!(crate::windows::access_list(&old, false).unwrap(), before);
         assert!(!new.exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }

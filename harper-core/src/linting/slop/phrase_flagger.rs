@@ -357,12 +357,25 @@ impl ExprLinter for PhraseFlagger {
             span.end = space.span.end;
             suggestions.push(match unfit_article(next.span.get_content(source)) {
                 // "an extremely big house" becomes "a big house".
+                // The article is one word, so it takes the casing of one word: "A Really Old
+                // House" becomes "An Old House", and "A REALLY OLD HOUSE" becomes "AN OLD HOUSE".
                 Some(fit) => {
                     span.start = with_article.start;
-                    Suggestion::replace_with_match_case(
-                        format!("{fit} ").chars().collect(),
-                        span.get_content(source),
-                    )
+                    let is_shouted = found.iter().filter(|c| c.is_alphabetic()).count() > 1
+                        && found.iter().all(|c| !c.is_lowercase());
+                    let starts_upper = source[span.start].is_uppercase();
+                    let article: String = fit
+                        .chars()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            if is_shouted || (i == 0 && starts_upper) {
+                                c.to_ascii_uppercase()
+                            } else {
+                                c
+                            }
+                        })
+                        .collect();
+                    Suggestion::ReplaceWith(format!("{article} ").chars().collect())
                 }
                 None => Suggestion::Remove,
             });

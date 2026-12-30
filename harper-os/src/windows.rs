@@ -132,6 +132,8 @@ unsafe extern "system" {
         length: u32,
         length_needed: *mut u32,
     ) -> i32;
+
+    fn SetFileSecurityW(file: *const u16, given: u32, security_descriptor: *const c_void) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -146,14 +148,6 @@ unsafe extern "system" {
         template: *mut c_void,
     ) -> *mut c_void;
 
-    fn ReplaceFileW(
-        replaced: *const u16,
-        replacement: *const u16,
-        backup: *const u16,
-        flags: u32,
-        exclude: *mut c_void,
-        reserved: *mut c_void,
-    ) -> i32;
 }
 
 /// The path as Windows takes it, with a zero at its end.
@@ -169,13 +163,23 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
     Ok(wide.into_iter().chain([0]).collect())
 }
 
-/// The access list of a file: who may do what with it, and whether the list of its folder
-/// counts for it too. It is a security descriptor in the form that holds no pointers, in
-/// memory that is aligned for it.
-pub fn access_list(file: &Path) -> io::Result<Vec<u64>> {
-    /// `DACL_SECURITY_INFORMATION`
-    const ACCESS_LIST: u32 = 4;
+/// Where the control bits of a security descriptor are, in bytes from its start. They are a
+/// number of 16 bits in the byte order of the processor.
+const CONTROL_AT: usize = 2;
 
+/// `SE_DACL_PROTECTED`: the access list takes nothing from the folder.
+const PROTECTED: u64 = 0x1000;
+
+/// `DACL_SECURITY_INFORMATION`
+const ACCESS_LIST: u32 = 4;
+
+/// The access list of a file: who may do what with it, and whether the list of its folder
+/// counts for it too. It is a security descriptor in the form that holds no pointers, in memory
+/// that is aligned for it.
+///
+/// With `protected`, the list is marked as the whole list, so that a file which is made with it
+/// takes nothing from its folder.
+pub fn access_list(file: &Path, protected: bool) -> io::Result<Vec<u64>> {
     let file = wide(file)?;
     let mut needed = 0u32;
     // SAFETY: `file` ends with a zero. With no room given, the call only says how much it needs.
@@ -198,6 +202,12 @@ pub fn access_list(file: &Path) -> io::Result<Vec<u64>> {
     if done == 0 {
         return Err(io::Error::last_os_error());
     }
+
+    // A protected list is the whole list of the file. Without the mark, a new file that is made
+    // with the list would take the entries of its folder on top of it.
+    if protected {
+        list[CONTROL_AT / 8] |= PROTECTED << (CONTROL_AT % 8 * 8);
+    }
     Ok(list)
 }
 
@@ -212,7 +222,7 @@ pub fn create_new_file(file: &Path, access_list: &mut [u64]) -> io::Result<RawHa
 
     let file = wide(file)?;
     let security = SecurityAttributes {
-        length: size_of::<SecurityAttributes>() as u32,
+        length: std::mem::size_of::<SecurityAttributes>() as u32,
         security_descriptor: access_list.as_mut_ptr().cast(),
         inherit_handle: 0,
     };
@@ -235,22 +245,22 @@ pub fn create_new_file(file: &Path, access_list: &mut [u64]) -> io::Result<RawHa
     Ok(handle)
 }
 
-/// Puts the content of `replacement` into `replaced` and removes `replacement`. The file keeps
-/// what `replaced` had: its access list, its attributes and its time of creation.
-pub fn replace_file(replaced: &Path, replacement: &Path) -> io::Result<()> {
-    let replaced = wide(replaced)?;
-    let replacement = wide(replacement)?;
-    // SAFETY: both paths end with a zero, and the other pointers can be null.
-    let done = unsafe {
-        ReplaceFileW(
-            replaced.as_ptr(),
-            replacement.as_ptr(),
-            ptr::null(),
-            0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    };
+/// Gives a file the access list that `access_list` read as it is. Windows writes the list as
+/// given and works out nothing from the folder.
+pub fn set_access_list(file: &Path, access_list: &mut [u64]) -> io::Result<()> {
+    /// `SE_DACL_AUTO_INHERITED`: the list had entries from the folder worked out for it.
+    const AUTO_INHERITED: u64 = 0x0400;
+    /// `SE_DACL_AUTO_INHERIT_REQ`: asks to keep the mark above.
+    const AUTO_INHERIT_ASKED: u64 = 0x0100;
+
+    let shift = CONTROL_AT % 8 * 8;
+    if access_list[CONTROL_AT / 8] & (AUTO_INHERITED << shift) != 0 {
+        access_list[CONTROL_AT / 8] |= AUTO_INHERIT_ASKED << shift;
+    }
+
+    let file = wide(file)?;
+    // SAFETY: `file` ends with a zero, and `access_list` is a security descriptor.
+    let done = unsafe { SetFileSecurityW(file.as_ptr(), ACCESS_LIST, access_list.as_ptr().cast()) };
     if done == 0 {
         return Err(io::Error::last_os_error());
     }
