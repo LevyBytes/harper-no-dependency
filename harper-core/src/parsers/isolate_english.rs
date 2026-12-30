@@ -19,6 +19,10 @@ impl<D: Dictionary> IsolateEnglish<D> {
 }
 
 impl<D: Dictionary> Parser for IsolateEnglish<D> {
+    fn markup_format(&self) -> super::MarkupFormat {
+        self.inner.markup_format()
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         let tokens = self.inner.parse(source);
 

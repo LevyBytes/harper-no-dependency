@@ -27,6 +27,10 @@ where
     M: Masker,
     P: Parser,
 {
+    fn markup_format(&self) -> super::MarkupFormat {
+        self.parser.markup_format()
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         let mask = self.masker.create_mask(source);
 

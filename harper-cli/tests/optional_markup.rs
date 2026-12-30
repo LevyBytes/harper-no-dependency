@@ -64,6 +64,74 @@ fn fix_keeps_html_comments_and_fenced_examples() {
 }
 
 #[test]
+fn html_fix_tracks_comments_raw_elements_and_multiline_tags() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("page.html");
+    let before = concat!(
+        "<!--\n<a href=\"https://example.com/?utm_source=openai\">Comment</a>\n-->\n",
+        "<script>const example = `<a href=\"https://example.com/?utm_source=openai\">`;</script>\n",
+        "<pre><a href=\"https://example.com/?utm_source=openai\">Code</a></pre>\n",
+        "    <a href=\"https://example.com/?utm_source=openai\">Docs</a>\n",
+        "<a\n href=\"https://example.com/?utm_source=openai\">Live</a>\n",
+    );
+    fs::write(&path, before).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harper-cli"))
+        .args([
+            "--no-color",
+            "lint",
+            "--only",
+            "MarkChatbotResidue",
+            "--fix",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expected = before
+        .replace(
+            "<a href=\"https://example.com/?utm_source=openai\">Docs</a>",
+            "<a href=\"https://example.com/\">Docs</a>",
+        )
+        .replace(
+            "<a\n href=\"https://example.com/?utm_source=openai\">Live</a>",
+            "<a\n href=\"https://example.com/\">Live</a>",
+        );
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+}
+
+#[test]
+fn markdown_fix_tracks_an_anchor_split_across_html_events() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("page.md");
+    let before = "<a\n href=\"https://example.com/?utm_source=openai\">Docs</a>\n";
+    fs::write(&path, before).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harper-cli"))
+        .args([
+            "--no-color",
+            "lint",
+            "--only",
+            "MarkChatbotResidue",
+            "--fix",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "<a\n href=\"https://example.com/\">Docs</a>\n"
+    );
+}
+
+#[test]
 fn unmarked_quotation_continuation_is_preserved() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("quote.md");

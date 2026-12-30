@@ -294,10 +294,8 @@ fn markdown_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, us
     addresses
 }
 
-/// Find href values of opening HTML anchor tags in markup that the document parser left
-/// outside text tokens. Stop at ordinary source code instead of interpreting its strings
-/// as HTML. Quoted attribute values may contain a `>`.
-fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
+/// Read href values from one complete opening HTML anchor tag.
+fn html_href_addresses_in_tag(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
     let mut addresses = Vec::new();
     let mut at = from;
     while at < to {
@@ -385,18 +383,124 @@ fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, u
     addresses
 }
 
-/// Only Markdown HTML events contain live markup. Code events use the same
-/// unlintable token kind, but their anchor-looking text must stay literal.
-fn html_markup_ranges(source: &[char]) -> Vec<(usize, usize)> {
+/// Find the end of a tag without treating `>` inside an attribute quote as its end.
+fn html_tag_end(source: &[char], from: usize, to: usize) -> Option<usize> {
+    let mut quote = None;
+    for (offset, c) in source[from..to].iter().copied().enumerate() {
+        match (quote, c) {
+            (Some(open), close) if open == close => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '>') => return Some(from + offset + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Scan one complete HTML region. Comments and raw-text elements can cross
+/// parser event or token boundaries, so this state must not restart per token.
+fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut addresses = Vec::new();
+    let mut at = from;
+    let mut raw_element: Option<String> = None;
+    while at < to {
+        if source[at] != '<' {
+            at += 1;
+            continue;
+        }
+        if let Some(name) = raw_element.as_deref() {
+            let start = at + 2;
+            let end = start + name.len();
+            if source.get(at + 1) == Some(&'/')
+                && source.get(start..end).is_some_and(|letters| {
+                    letters
+                        .iter()
+                        .copied()
+                        .map(|c| c.to_ascii_lowercase())
+                        .eq(name.chars())
+                })
+                && source
+                    .get(end)
+                    .is_some_and(|c| c.is_whitespace() || *c == '>')
+                && let Some(after) = html_tag_end(source, end, to)
+            {
+                raw_element = None;
+                at = after;
+            } else {
+                at += 1;
+            }
+            continue;
+        }
+        if source.get(at..at + 4) == Some(&['<', '!', '-', '-']) {
+            at += 4;
+            while at + 2 < to && source[at..at + 3] != ['-', '-', '>'] {
+                at += 1;
+            }
+            if at + 2 >= to {
+                break;
+            }
+            at += 3;
+            continue;
+        }
+        let mut name_start = at + 1;
+        let closing = source.get(name_start) == Some(&'/');
+        if closing {
+            name_start += 1;
+        }
+        let mut name_end = name_start;
+        while name_end < to
+            && (source[name_end].is_ascii_alphanumeric() || matches!(source[name_end], '-' | ':'))
+        {
+            name_end += 1;
+        }
+        if name_end == name_start {
+            at += 1;
+            continue;
+        }
+        let name: String = source[name_start..name_end]
+            .iter()
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let Some(after) = html_tag_end(source, name_end, to) else {
+            break;
+        };
+        if !closing && name == "a" {
+            addresses.extend(html_href_addresses_in_tag(source, at, after));
+        }
+        if !closing
+            && matches!(
+                name.as_str(),
+                "script" | "style" | "textarea" | "title" | "pre" | "code" | "kbd" | "samp"
+            )
+            && source.get(after - 2) != Some(&'/')
+        {
+            raw_element = Some(name);
+        }
+        at = after;
+    }
+    addresses
+}
+
+/// Use the parser that made the document to identify HTML regions. Markdown
+/// HTML events on adjacent lines belong to one construct when only whitespace
+/// separates them. Code events and other formats have no live HTML regions.
+fn html_markup_ranges(document: &Document) -> Vec<(usize, usize)> {
+    use crate::parsers::MarkupFormat;
     use harper_markdown::Event;
 
+    let source = document.get_source();
     if !source.contains(&'<') {
         return Vec::new();
+    }
+    match document.markup_format() {
+        MarkupFormat::Other => return Vec::new(),
+        MarkupFormat::Html => return vec![(0, source.len())],
+        MarkupFormat::Markdown => {}
     }
     let text: String = source.iter().collect();
     let mut byte_offsets: Vec<_> = text.char_indices().map(|(byte, _)| byte).collect();
     byte_offsets.push(text.len());
-    harper_markdown::parse(&text)
+    let mut ranges: Vec<(usize, usize)> = harper_markdown::parse(&text)
         .into_iter()
         .filter_map(|(event, range)| {
             matches!(event, Event::Html(_) | Event::InlineHtml(_)).then(|| {
@@ -406,7 +510,19 @@ fn html_markup_ranges(source: &[char]) -> Vec<(usize, usize)> {
                 )
             })
         })
-        .collect()
+        .collect();
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut()
+            && (start <= last.1 || source[last.1..start].iter().all(|c| c.is_whitespace()))
+        {
+            last.1 = last.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    merged
 }
 
 /// What Markdown puts around its links where no token holds it: emphasis, brackets, and the
@@ -453,12 +569,7 @@ pub(super) struct MarkChatbotResidue;
 impl Linter for MarkChatbotResidue {
     fn lint(&mut self, document: &Document) -> Vec<Lint> {
         let source = document.get_source();
-        let html_ranges = html_markup_ranges(source);
-        let is_html = |start: usize, end: usize| {
-            html_ranges
-                .iter()
-                .any(|(from, to)| *from <= start && end <= *to)
-        };
+        let html_ranges = html_markup_ranges(document);
         let tokens = document.get_tokens();
         let mut lints = Vec::new();
         let mut covered_until = 0;
@@ -491,14 +602,7 @@ impl Linter for MarkChatbotResidue {
 
             // No token holds the address of a Markdown link, which is where its parameters are.
             if read_until < span.start {
-                for (start, end) in markdown_addresses(source, read_until, span.start)
-                    .into_iter()
-                    .chain(
-                        html_href_addresses(source, read_until, span.start)
-                            .into_iter()
-                            .filter(|(start, end)| is_html(*start, *end)),
-                    )
-                {
+                for (start, end) in markdown_addresses(source, read_until, span.start) {
                     let mut address = Address::default();
                     for at in start..end {
                         if at >= covered_until
@@ -517,21 +621,6 @@ impl Linter for MarkChatbotResidue {
 
             // Code is one token that no rule reads.
             if is_unlintable && span.len() > 1 {
-                for (start, end) in html_href_addresses(source, span.start, span.end)
-                    .into_iter()
-                    .filter(|(start, end)| is_html(*start, *end))
-                {
-                    let mut address = Address::default();
-                    for at in start..end {
-                        if at >= covered_until
-                            && let Some(leftover) = link_parameter(source, at, true, address)
-                        {
-                            covered_until = leftover.1;
-                            found(leftover);
-                        }
-                        address.see(source[at], at);
-                    }
-                }
                 address = Address::default();
                 continue;
             }
@@ -547,6 +636,25 @@ impl Linter for MarkChatbotResidue {
             }
         }
 
+        // HTML constructs can cross token boundaries. Scan each complete markup
+        // region once, after the ordinary text and Markdown link passes.
+        let mut html_covered_until = 0;
+        for (from, to) in html_ranges {
+            for (start, end) in html_href_addresses(source, from, to) {
+                let mut address = Address::default();
+                for at in start..end {
+                    if at >= html_covered_until
+                        && let Some(leftover) = link_parameter(source, at, true, address)
+                    {
+                        html_covered_until = leftover.1;
+                        found(leftover);
+                    }
+                    address.see(source[at], at);
+                }
+            }
+        }
+        drop(found);
+        lints.sort_by_key(|lint| lint.span.start);
         lints
     }
 

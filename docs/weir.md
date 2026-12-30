@@ -240,7 +240,7 @@ expr main <(^me and him went), (me and him)>
 let scope "Sentence"
 ```
 
-For a match that captures a later word, `let unlessbefore "more or"` suppresses the lint when that phrase immediately precedes the captured text, ignoring intervening whitespace and letter case. The phrase must start at a word boundary.
+For a match that captures a later word, `let unlessbefore "more or"` suppresses the lint when that phrase immediately precedes the captured text, ignoring whitespace differences and letter case. The phrase must start at a word boundary. Use an array, such as `let unlessbefore ["more or", "much"]`, to exclude several phrases.
 
 ### Wildcards
 

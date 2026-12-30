@@ -32,6 +32,10 @@ thread_local! {
 }
 
 impl Parser for CollapseIdentifiers {
+    fn markup_format(&self) -> super::MarkupFormat {
+        self.inner.markup_format()
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         let mut tokens = self.inner.parse(source);
 

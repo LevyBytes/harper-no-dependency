@@ -1,3 +1,4 @@
+use harper_brill::UPOS;
 use harper_collections::IterExt;
 
 use crate::{
@@ -48,16 +49,17 @@ impl Linter for AnA {
                 // Capital letter 'A' might be a test grade rather than an article
                 if chars_first == ['A'] {
                     // A label after a noun is not an article: "Chance A is available".
-                    if chunk[..first_idx]
-                        .iter()
-                        .rev()
-                        .find(|token| token.kind.is_word())
-                        .is_some_and(|prev| {
-                            prev.get_ch(document.get_source())
-                                .iter()
-                                .collect::<String>()
-                                .eq_ignore_ascii_case("chance")
-                        })
+                    if (second.kind.is_upos(UPOS::VERB) || second.kind.is_upos(UPOS::AUX))
+                        && chunk[..first_idx]
+                            .iter()
+                            .rev()
+                            .find(|token| token.kind.is_word())
+                            .is_some_and(|prev| {
+                                prev.get_ch(document.get_source())
+                                    .iter()
+                                    .collect::<String>()
+                                    .eq_ignore_ascii_case("chance")
+                            })
                     {
                         continue;
                     }
@@ -219,6 +221,11 @@ mod tests {
         assert_no_lints("This is an x64 processor.", AnA::new(Dialect::American));
         assert_no_lints("This is a SHA-256 hash.", AnA::new(Dialect::American));
         assert_no_lints("Chance A is available.", AnA::new(Dialect::American));
+        assert_suggestion_result(
+            "BY CHANCE A ERROR OCCURRED.",
+            AnA::new(Dialect::American),
+            "BY CHANCE AN ERROR OCCURRED.",
+        );
         assert_suggestion_result(
             "This is a x64 processor.",
             AnA::new(Dialect::American),

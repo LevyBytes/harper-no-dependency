@@ -14,6 +14,10 @@ impl<P: Parser + 'static> OopsAllHeadings<P> {
 }
 
 impl<P: Parser + 'static> Parser for OopsAllHeadings<P> {
+    fn markup_format(&self) -> super::MarkupFormat {
+        self.inner.markup_format()
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         let inner = self.inner.parse(source);
         let mut output = Vec::with_capacity(inner.capacity());

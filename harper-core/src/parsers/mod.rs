@@ -18,8 +18,20 @@ pub use plain_english::PlainEnglish;
 
 use crate::{LSend, Lrc, Token, TokenStringExt};
 
+/// The markup syntax that produced a document's tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkupFormat {
+    Other,
+    Markdown,
+    Html,
+}
+
 pub trait Parser: LSend {
     fn parse(&self, source: &[char]) -> Vec<Token>;
+
+    fn markup_format(&self) -> MarkupFormat {
+        MarkupFormat::Other
+    }
 }
 
 macro_rules! impl_parser_for_pointer {
@@ -30,6 +42,10 @@ macro_rules! impl_parser_for_pointer {
         {
             fn parse(&self, source: &[char]) -> Vec<Token> {
                 (**self).parse(source)
+            }
+
+            fn markup_format(&self) -> MarkupFormat {
+                (**self).markup_format()
             }
         }
     )*};

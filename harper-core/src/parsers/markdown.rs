@@ -143,6 +143,10 @@ fn is_html_tag(html: &str, prefix: &str) -> bool {
 }
 
 impl Parser for Markdown {
+    fn markup_format(&self) -> super::MarkupFormat {
+        super::MarkupFormat::Markdown
+    }
+
     /// This implementation is quite gross to look at, but it works.
     /// If any issues arise, it would likely help to refactor this out first.
     fn parse(&self, source: &[char]) -> Vec<Token> {

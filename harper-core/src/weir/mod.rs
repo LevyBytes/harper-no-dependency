@@ -48,6 +48,33 @@ enum WeirScope {
     Sentence,
 }
 
+/// Match whole preceding words without assuming Unicode lowercasing preserves
+/// the number of source characters or that spaces have a fixed width.
+fn immediately_preceded_by(source: &[char], at: usize, phrase: &str) -> bool {
+    let mut cursor = at;
+    let mut matched_word = false;
+    for word in phrase.split_whitespace().rev() {
+        matched_word = true;
+        while cursor > 0 && source[cursor - 1].is_whitespace() {
+            cursor -= 1;
+        }
+        let end = cursor;
+        while cursor > 0 && !source[cursor - 1].is_whitespace() {
+            cursor -= 1;
+        }
+        if cursor == end
+            || source[cursor..end]
+                .iter()
+                .collect::<String>()
+                .to_lowercase()
+                != word.to_lowercase()
+        {
+            return false;
+        }
+    }
+    matched_word && (cursor == 0 || !source[cursor - 1].is_alphanumeric())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestResult {
     pub expected: String,
@@ -62,7 +89,7 @@ pub struct WeirLinter {
     replacements: Vec<String>,
     lint_kind: LintKind,
     scope: WeirScope,
-    unless_before: Option<String>,
+    unless_before: Vec<String>,
     ast: Arc<Ast>,
 }
 
@@ -153,16 +180,22 @@ impl WeirLinter {
         } else {
             WeirScope::Chunk
         };
-        let unless_before = ast
-            .get_variable_value("unlessbefore")
-            .map(|value| {
-                value
-                    .as_string()
-                    .ok_or(Error::ExpectedDifferentVariableType)
-            })
-            .transpose()?
-            .cloned()
-            .filter(|phrase| !phrase.is_empty());
+        let unless_before: Vec<String> = match ast.get_variable_value("unlessbefore") {
+            None => Vec::new(),
+            Some(AstVariable::String(phrase)) => vec![phrase.clone()],
+            Some(AstVariable::Array(phrases)) => phrases
+                .iter()
+                .map(|phrase| {
+                    phrase
+                        .as_string()
+                        .cloned()
+                        .ok_or(Error::ExpectedDifferentVariableType)
+                })
+                .collect::<Result<_, _>>()?,
+        }
+        .into_iter()
+        .filter(|phrase| !phrase.trim().is_empty())
+        .collect();
 
         let linter = WeirLinter {
             strategy: replacement_strat,
@@ -189,7 +222,7 @@ impl WeirLinter {
 
     /// A rule that reads outside its matched unit cannot use the unit cache.
     pub fn uses_external_context(&self) -> bool {
-        self.unless_before.is_some()
+        !self.unless_before.is_empty()
     }
 
     pub fn into_sentence_linter(self) -> Result<impl ExprLinter<Unit = Sentence>, Self> {
@@ -202,19 +235,12 @@ impl WeirLinter {
 
     fn match_to_lint(&self, matched_tokens: &[Token], source: &[char]) -> Option<Lint> {
         let span = matched_tokens.span()?;
-        if let Some(phrase) = &self.unless_before {
-            let before = &source[..span.start];
-            let end = before
-                .iter()
-                .rposition(|c| !c.is_whitespace())
-                .map_or(0, |i| i + 1);
-            if let Some(start) = end.checked_sub(phrase.chars().count())
-                && before[start..end].iter().collect::<String>().to_lowercase()
-                    == phrase.to_lowercase()
-                && (start == 0 || !before[start - 1].is_alphanumeric())
-            {
-                return None;
-            }
+        if self
+            .unless_before
+            .iter()
+            .any(|phrase| immediately_preceded_by(source, span.start, phrase))
+        {
+            return None;
         }
         let orig = span.get_content(source);
 
@@ -476,7 +502,26 @@ pub mod tests {
     use crate::property::{Random, check};
     use crate::weir::Error;
 
-    use super::{TestResult, WeirLinter};
+    use super::{TestResult, WeirLinter, immediately_preceded_by};
+
+    #[test]
+    fn preceding_phrases_handle_unicode_case_and_whitespace() {
+        for (text, phrase, expected) in [
+            ("\u{0130} foo", "\u{0130}", true),
+            ("i\u{0307} foo", "\u{0130}", true),
+            ("more  or less", "more or", true),
+            ("xmore  or less", "more or", false),
+            ("much less", "much", true),
+        ] {
+            let source: Vec<char> = text.chars().collect();
+            let last = text.split_whitespace().last().unwrap().chars().count();
+            assert_eq!(
+                immediately_preceded_by(&source, source.len() - last, phrase),
+                expected,
+                "{text}"
+            );
+        }
+    }
 
     #[track_caller]
     pub fn assert_passes_all(linter: &mut WeirLinter) {

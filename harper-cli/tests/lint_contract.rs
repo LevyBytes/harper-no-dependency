@@ -27,6 +27,9 @@ fn missing_paths_are_errors_but_literal_text_still_works() {
     let output = lint(&["--format", "json", "Node.js"]);
     let results: harper_json::Value = harper_json::from_slice(&output.stdout).unwrap();
     assert_eq!(results[0]["file"].as_str(), Some("<text>"));
+    let output = lint(&["--format", "json", "Use \\n for a newline."]);
+    let results: harper_json::Value = harper_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(results[0]["file"].as_str(), Some("<text>"));
 
     for missing in ["./draft notes.md", "draft.Rmd"] {
         let output = lint(&[missing]);

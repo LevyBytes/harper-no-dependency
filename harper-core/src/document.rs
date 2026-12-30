@@ -6,7 +6,7 @@ use harper_brill::{Chunker, Tagger, brill_tagger, neural_chunker};
 use harper_collections::IterExt;
 
 use crate::expr::{Expr, ExprExt, FirstMatchOf, Repeating, SequenceExpr};
-use crate::parsers::{Markdown, MarkdownOptions, Parser, PlainEnglish};
+use crate::parsers::{Markdown, MarkdownOptions, MarkupFormat, Parser, PlainEnglish};
 use crate::punctuation::Punctuation;
 use crate::spell::{Dictionary, FstDictionary};
 use crate::vec_ext::VecExt;
@@ -18,6 +18,7 @@ use crate::{OrdinalSuffix, Span};
 pub struct Document {
     source: Lrc<[char]>,
     tokens: Vec<Token>,
+    markup_format: MarkupFormat,
 }
 
 impl Default for Document {
@@ -74,7 +75,11 @@ impl Document {
     ) -> Self {
         let tokens = parser.parse(&source);
 
-        let mut document = Self { source, tokens };
+        let mut document = Self {
+            source,
+            tokens,
+            markup_format: parser.markup_format(),
+        };
         document.parse(dictionary);
 
         document
@@ -100,7 +105,11 @@ impl Document {
     pub(crate) fn new_basic_tokenize(text: &str, parser: &impl Parser) -> Self {
         let source: Lrc<_> = text.chars().collect();
         let tokens = parser.parse(&source);
-        let mut document = Self { source, tokens };
+        let mut document = Self {
+            source,
+            tokens,
+            markup_format: parser.markup_format(),
+        };
         document.apply_fixups();
         document
     }
@@ -504,6 +513,10 @@ impl Document {
 
     pub fn get_source(&self) -> &[char] {
         &self.source
+    }
+
+    pub(crate) fn markup_format(&self) -> MarkupFormat {
+        self.markup_format
     }
 
     pub fn get_tokens(&self) -> &[Token] {

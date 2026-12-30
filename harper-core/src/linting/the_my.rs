@@ -63,7 +63,13 @@ impl ExprLinter for TheMy {
             return None;
         }
 
-        let contraction = first_word_string.eq_ignore_ascii_case("your")
+        let starts_sentence = source[..span.start]
+            .iter()
+            .rev()
+            .find(|c| !c.is_whitespace())
+            .is_none_or(|c| matches!(c, '.' | '!' | '?'));
+        let contraction = starts_sentence
+            && first_word_string.eq_ignore_ascii_case("your")
             && source[span.end..].starts_with(&[' ', 'b', 'e', 's', 't'])
             && source
                 .get(span.end + 5)
@@ -117,6 +123,15 @@ mod tests {
             "Your the best person for the job.",
             TheMy::default(),
             "You're the best person for the job.",
+        );
+    }
+
+    #[test]
+    fn your_the_best_in_an_object_phrase_prefers_possessive() {
+        assert_suggestion_result(
+            "I read your the best-selling book.",
+            TheMy::default(),
+            "I read your best-selling book.",
         );
     }
 

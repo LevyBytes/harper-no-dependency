@@ -77,7 +77,8 @@ def groups():
 
 
 def setting_names(group):
-    return [next(iter(item.values()))["name"] for item in group["child"]["settings"]]
+    names = [next(iter(item.values()))["name"] for item in group["child"]["settings"]]
+    return [name for name in names if name]
 
 
 def list_config(mode):
@@ -107,7 +108,7 @@ def sort_config_settings():
     path = ROOT / "harper-core/default_config.json"
     data = config()
     for group in (item["Group"] for item in data["settings"] if "Group" in item):
-        group["child"]["settings"].sort(key=lambda item: next(iter(item.values()))["name"].casefold())
+        group["child"]["settings"].sort(key=lambda item: (next(iter(item.values()))["name"] or "").casefold())
     with path.open("w", encoding="utf-8", newline="\n") as output:
         output.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     print("Sorted default_config.json child settings by name.")

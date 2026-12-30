@@ -82,7 +82,7 @@ fn looks_like_file(value: &str) -> bool {
         || value.starts_with("../")
         || value.starts_with(".\\")
         || value.starts_with("..\\")
-        || value.contains('\\')
+        || (cfg!(windows) && value.starts_with('\\'))
     {
         return true;
     }
