@@ -104,12 +104,15 @@ pub struct LintOptions {
     pub count: bool,
     pub ignore: Option<Vec<String>>,
     pub only: Option<Vec<String>>,
+    pub enable: Option<Vec<String>>,
     pub keep_overlapping_lints: bool,
     pub dialect: Dialect,
     pub weirpack_inputs: Vec<SingleInput>,
     pub color: bool,
     pub format: OutputFormat,
     pub quiet: bool,
+    pub fix: bool,
+    pub unhaper: Option<crate::unhaper::Unhaper>,
     pub no_parallel: bool,
 }
 
@@ -178,6 +181,23 @@ impl InputInfo<'_> {
     }
 }
 
+/// Replaces the name of a group of rules that are off by default with the names of its rules.
+fn expand_rule_groups(rules: &mut Vec<String>) {
+    use harper_core::linting::{mark_cleanup, slop};
+
+    *rules = std::mem::take(rules)
+        .into_iter()
+        .flat_map(|rule| {
+            let group = match rule.to_ascii_lowercase().as_str() {
+                "slop" => slop::RULES,
+                "markcleanup" => mark_cleanup::RULES,
+                _ => return vec![rule],
+            };
+            group.iter().map(|name| name.to_string()).collect()
+        })
+        .collect();
+}
+
 pub fn lint(
     markdown_options: MarkdownOptions,
     curated_dictionary: Arc<dyn Dictionary>,
@@ -191,11 +211,35 @@ pub fn lint(
         count,
         ref mut ignore,
         ref mut only,
+        ref mut enable,
         dialect,
         ref weirpack_inputs,
         no_parallel,
+        fix,
+        unhaper,
         ..
     } = lint_options;
+
+    if let Some(unhaper) = unhaper
+        && !(crate::unhaper::MIN_PERCENT..=crate::unhaper::MAX_PERCENT).contains(&unhaper.percent)
+    {
+        bail!(
+            "`--unhaper-rate` is from {} to {}",
+            crate::unhaper::MIN_PERCENT,
+            crate::unhaper::MAX_PERCENT
+        );
+    }
+
+    if fix && only.is_none() {
+        bail!("`--fix` needs `--only`, which names the rules whose fixes are applied");
+    }
+
+    // With both, a rule of `--enable` would run, and be fixed, without being named by `--only`.
+    if only.is_some() && enable.is_some() {
+        bail!(
+            "`--only` names every rule that runs, so `--enable` does not go with it. Name its rules with `--only`"
+        );
+    }
 
     // Zero or more inputs, default to stdin if not provided
     if inputs.is_empty() {
@@ -224,6 +268,23 @@ pub fn lint(
         for rule in pack.rules.keys() {
             config.set_rule_enabled(rule, true);
         }
+    }
+
+    for rules in [&mut *only, &mut *enable, &mut *ignore]
+        .into_iter()
+        .flatten()
+    {
+        expand_rule_groups(rules);
+    }
+
+    if let Some(enable) = enable {
+        enable.retain(|rule| {
+            if !config.has_rule(rule) {
+                eprintln!("Warning: Cannot enable unknown rule '{}'.", rule);
+                return false;
+            }
+            true
+        });
     }
 
     if let Some(only) = only {
@@ -300,6 +361,7 @@ pub fn lint(
         }
     }
 
+    let input_count = input_jobs.len();
     let per_input_results = {
         let run_job = |job: InputJob| {
             let InputJob { batch_mode, input } = job;
@@ -330,9 +392,21 @@ pub fn lint(
     };
 
     let mut json_results: Vec<JsonFileResult> = Vec::new();
+    let mut changed_texts: Vec<String> = Vec::new();
+    let mut unread_inputs = 0;
+    let mut first_error = None;
 
+    // The results are in the order of the inputs.
     for lint_results in per_input_results {
-        let lint_results = lint_results?;
+        let lint_results = match lint_results {
+            Ok(lint_results) => lint_results,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
+        changed_texts.extend(lint_results.changed_text);
+        unread_inputs += usize::from(lint_results.unread);
         // Update the global stats
         for (kind, count) in lint_results.lint_kinds {
             *all_lint_kinds.entry(kind).or_insert(0) += count;
@@ -349,6 +423,42 @@ pub fn lint(
         if let Some(json) = lint_results.json {
             json_results.push(json);
         }
+    }
+
+    if fix || unhaper.is_some() {
+        // One text is printed as it is. Of several, each one ends with a line break, which
+        // keeps them apart.
+        let several = changed_texts.len() > 1;
+        for text in &changed_texts {
+            print!("{text}");
+            if several && !text.ends_with('\n') {
+                println!();
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+
+        // An input that was not read was not changed, so the run ends with a failure.
+        let mut problems = Vec::new();
+        if unread_inputs > 0 {
+            problems.push(format!(
+                "{unread_inputs} of {input_count} inputs could not be read"
+            ));
+        }
+        if refused_weirpacks > 0 {
+            problems.push(format!(
+                "{refused_weirpacks} of {} Weirpacks could not be used",
+                weirpack_inputs.len()
+            ));
+        }
+        if !problems.is_empty() {
+            bail!("{}", problems.join(", and "));
+        }
+        return Ok(());
+    }
+    if let Some(error) = first_error {
+        return Err(error);
     }
 
     let has_lints = !all_lint_kinds.is_empty();
@@ -395,6 +505,10 @@ pub struct LintOneResult {
     pub lint_kind_rule_pairs: HashMap<(LintKind, String), usize>,
     pub spellos: HashMap<String, usize>,
     pub json: Option<JsonFileResult>,
+    /// The text after `--fix` or `--unhaper`, for an input that is not a file.
+    pub changed_text: Option<String>,
+    /// The input could not be read.
+    pub unread: bool,
 }
 
 pub struct FullInputInfo<'a> {

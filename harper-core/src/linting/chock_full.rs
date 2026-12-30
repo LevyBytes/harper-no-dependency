@@ -166,7 +166,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "replace_with_match_case quirks generated 'CHOCK-Full' instead of 'CHOCK-full'"]
     fn upper_space_choked() {
         assert_suggestion_result(
             "Also being a family computer it’s CHOKED full, lots of unnecessary documents no one will sort",

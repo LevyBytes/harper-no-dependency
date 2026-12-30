@@ -94,7 +94,7 @@ mod tests {
         assert_suggestion_result(
             "The bug is Increasingly More Prevalent in nightly builds.",
             RedundantProgressiveComparative::default(),
-            "The bug is More and more Prevalent in nightly builds.",
+            "The bug is More And More Prevalent in nightly builds.",
         );
     }
 

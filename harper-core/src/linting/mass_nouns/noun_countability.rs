@@ -281,7 +281,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "replace_with_match_case matches by index, not by lower vs title vs upper"]
     fn corrects_a_title_case() {
         assert_suggestion_result(
             "Simple POC of a Ransomware.",
@@ -300,7 +299,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "replace_with_match_case matches by index, not by lower vs title vs upper"]
     fn corrects_an_title_case() {
         assert_suggestion_result(
             "An Infrastructure for Integrated EDA.",

@@ -208,7 +208,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Both suggestions are broken due to #3741"]
     fn fix_passionate_about_in_parentheses() {
         // Both suggestions are broken due to #3741
         // about whIch i am passionate

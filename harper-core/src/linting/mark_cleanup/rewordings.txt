@@ -1,0 +1,373 @@
+# Wordings that mean the same, for the rule MarkWordChoice.
+#
+#   =    every wording of the line can take the place of every other one
+#   >    only the first wording is replaced, by one of the others
+#   v=   the same as = for verbs: each wording lists its forms in the same order
+#   v>   the same as > for verbs
+#   !    a set phrase that is left as it is
+#
+# A note in braces after a wording limits where that wording is replaced:
+#   {bw}       only before a word
+#   {bc}       only before a comma
+#   {bn}       only before a number
+#   {ss}       only at the start of a sentence
+#   {end}      only before a comma, a period or another mark that ends a clause
+#   {a:x,y}    only after one of these words
+#   {na:x,y}   not after one of these words
+#   {nb:x,y}   not before one of these words
+# In a note, @a stands for the articles, @be for the forms of "be", @cmp for "more", "most",
+# "less" and "least", and @det for the determiners.
+#
+# A wording that would need the other article, "a" or "an", is not offered.
+
+# Sentence adverbs
+> however {bc} | nevertheless | nonetheless
+= nevertheless | nonetheless
+= therefore | thus {nb:far} | hence | consequently
+> as a result {nb:of} | therefore | consequently | as a consequence
+> as a consequence {nb:of} | as a result | therefore | consequently
+> furthermore | moreover | also
+> moreover | furthermore | also
+> additionally | also | moreover | furthermore
+> in addition {nb:to} | also | besides | moreover
+= for example | for instance
+= in contrast {nb:to,with} | by contrast {nb:to,with}
+> on the other hand | by contrast | in contrast | then again
+> conversely {bc} | by contrast | in contrast | on the other hand
+= similarly {bc} | likewise {bc}
+= meanwhile | in the meantime
+= afterward | afterwards
+> in other words | put another way | that is to say
+> that is to say | in other words | put another way
+= in short | in brief
+> in summary | in short | in brief
+> to summarize {bc} | in short | in brief
+> first of all | to begin with | to start with | first
+> to begin with {bc} | first of all | to start with | first
+> to start with {bc} | to begin with | first of all | first
+> firstly | first | first of all
+> secondly | second
+> thirdly | third
+> lastly | finally | last
+> of course {bc} | naturally
+> as a matter of fact | in fact
+= by the way | incidentally
+= fortunately | luckily
+= unfortunately | sadly | regrettably
+> obviously {bc} | clearly | plainly | evidently
+> overall {ss} {bc} | on the whole | in general
+= on the whole | by and large
+> all in all | on the whole | by and large
+> in general | generally | as a rule | on the whole
+= usually | typically | normally {bw} {nb:distributed} | generally {nb:speaking,available}
+> at times | sometimes | occasionally | now and then
+= sometimes | occasionally
+= from time to time | now and then | every so often | once in a while
+= often | frequently
+! more often than not
+= rarely | seldom
+= nearly {na:not,anywhere} | almost
+= mostly | mainly | largely | primarily
+> for the most part | mostly | mainly | largely
+> to a large extent | largely | mostly | to a great extent
+> to a great extent | largely | mostly | to a large extent
+= completely | entirely | fully {nb:qualified,connected} | totally
+> in full | fully | completely | in its entirety
+= exactly | precisely
+= particularly | especially
+= quickly | rapidly | swiftly
+= immediately {nb:after,before,below,above,following,preceding,adjacent,behind,next,prior,upon,follow,follows,followed,precede,precedes,preceded} | instantly
+> right away | immediately | straight away | at once
+> straight away | immediately | right away | at once
+> currently | now
+= at present | at the moment | right now
+> at this time | now | at present | at the moment
+> at the present time | now | at present | at the moment
+> at this point in time | now | at this point | at present
+= at this point | at this stage
+= for now | for the time being | for the moment
+= so far {nb:as,away,apart,from,beyond,ahead,behind,back,off,out,in,removed} | thus far | up to now | until now
+= from now on | from here on | from this point on
+> over time | as time goes on | as time passes | with time
+= beforehand | in advance | ahead of time
+> on purpose | deliberately | intentionally
+= deliberately | intentionally | purposely
+> by accident | accidentally | by mistake | inadvertently
+> by mistake | accidentally | by accident | inadvertently
+= accidentally | inadvertently | unintentionally
+> by hand | manually
+= for free | free of charge | at no cost | at no charge
+> one by one | one at a time | individually
+> one at a time | one by one | individually
+> little by little | bit by bit | gradually
+> bit by bit | little by little | gradually
+> in detail | in depth | at length
+> in depth | in detail | at length
+> in total | altogether | in all | all told
+= maybe | perhaps
+> all of a sudden | suddenly | abruptly
+= suddenly | abruptly
+= shortly | soon {na:how,too,so,as,that,this,quite,pretty} {nb:enough,as,to}
+> as soon as | once | the moment
+= as soon as possible | as quickly as possible | as fast as possible
+= if possible | where possible | when possible
+= whenever possible | wherever possible
+= if necessary | if needed | if required
+= when necessary | when needed | when required
+= as needed | as required | as necessary
+= every time | each time
+> whenever {bw} {nb:possible,necessary,needed,required,appropriate,applicable,available,convenient,practical,feasible} | every time | each time
+> at last | finally | at long last
+> at long last | finally | at last
+= to be precise | to be exact
+
+# Times
+= every day | each day
+= every week | each week
+= every month | each month
+= every year | each year
+= every hour | each hour
+= every minute | each minute
+= every second | each second
+= every morning | each morning
+= every night | each night
+= every evening | each evening
+> per day | a day | each day
+> per week | a week | each week
+> per month | a month | each month
+> per year | a year | each year
+> per hour | an hour | each hour
+> per minute | a minute | each minute
+> per second | a second | each second
+> on a daily basis | daily | every day | each day
+> on a weekly basis | weekly | every week | each week
+> on a monthly basis | monthly | every month | each month
+> on a yearly basis | yearly | every year | each year
+> on a regular basis | regularly
+> in the near future | soon | shortly | before long
+= these days | nowadays
+= for a while | for some time | for a time
+
+# Prepositions and conjunctions
+> in order to | to | so as to
+> so as to | to
+> in order that | so that
+= because of | due to {nb:be,arrive,expire,start,begin,end,launch,ship,open,close,return,leave,appear,take,go,come} | owing to | on account of
+> as a result of | because of | due to | owing to
+> thanks to | because of | owing to | due to
+> due to the fact that | because | since
+> owing to the fact that | because | since
+> in light of the fact that | because | since | given that
+> given the fact that | given that | since | because
+> despite the fact that | although | even though | though
+> in spite of the fact that | although | even though | though
+= despite | in spite of
+= given that | considering that | seeing that
+= in light of | in view of
+= regardless of | irrespective of
+> no matter {bw} | regardless of
+> except for | apart from | aside from | with the exception of
+> with the exception of | except for | apart from | aside from
+> as opposed to | rather than | instead of
+> instead of | rather than | in place of
+= compared to {na:@be} | compared with {na:@be} | in comparison to | in comparison with
+> similar to {na:very,quite,more,most,so,too,somewhat,pretty,remarkably,strikingly,rather,less,how,as} | like | much like
+> akin to | similar to | like
+> such as | like | including
+> prior to | before | ahead of
+> subsequent to | after | following
+> up until | until | up to
+> up till | until | up to
+> outside of | outside
+> inside of | inside
+> off of | off
+> all of the | all the
+> half of the | half the
+> in between {bw} | between
+> whether or not {bw} | whether
+> as to whether | whether
+> with regard to | regarding | concerning | about
+> with regards to | regarding | concerning | about
+> in regard to | regarding | concerning | about
+> in regards to | regarding | concerning | about
+> with reference to | regarding | concerning | about
+> in relation to | regarding | concerning | about
+> when it comes to | as for | regarding
+> on the basis of | based on | from
+> by means of | through | by | with
+> by way of | through | via
+> via | through | by way of
+> with the help of | with the aid of | using | through
+> with the aid of | with the help of | using | through
+> by using | using | with
+> for the purpose of | for
+> for the purposes of | for
+> in an effort to | to | in an attempt to
+> in an attempt to | to | in an effort to
+> in the event that | if | in case
+= in the event of | in case of
+> at all times | always
+> a part of | part of
+= next to {nb:nothing,no,impossible,useless,none} | beside
+= along with | together with
+> in addition to | along with | on top of
+= as if {bw} | as though {bw}
+= although | even though | though {bw} {na:as,even}
+= provided that | providing that | on condition that
+> so long as | as long as
+= and so on | and so forth | and the like
+= kind of | sort of
+= kinds of | sorts of
+= each other | one another
+= toward | towards
+= amid | amidst
+> till | until
+! as well as
+! might as well
+! may as well
+= as well {end} {na:just,could} | too {end}
+! in which case
+> the way in which | the way | how
+> the manner in which | the way | how
+> the reason why | the reason
+> for this reason | because of this | therefore | for that reason
+> for that reason | because of that | therefore | for this reason
+= this is why | that is why
+
+# Amounts
+= a lot of | lots of | plenty of
+> a great deal of | a lot of | lots of | plenty of
+> a large number of | a lot of | lots of | a great many
+> a small number of | a few | a handful of
+> a number of {nb:@det} | several | various
+> several {nb:of} | a number of | various
+> various | several | different
+> numerous {nb:of} | many | a great many
+> multiple {nb:of,inheritance,choice,dispatch,sclerosis,regression,personality,myeloma} | several | many
+> the majority of {nb:@det} | most
+> the majority of the | most of the
+> the vast majority of {nb:@det} | most | nearly all
+> a majority of {nb:@det} | most
+= a wide range of | a wide variety of | a broad range of
+= a range of | a variety of | an array of
+> in many cases | often | many times | frequently
+> in most cases | usually | most of the time | mostly
+> in some cases | sometimes | at times | now and then
+= in any case | in any event | at any rate
+> most of the time | usually | in most cases | mostly
+> roughly {bn} | about | around | approximately
+> approximately {bn} | about | around | roughly
+> around {bn} {na:turn,turns,turned,wrap,wraps,wrapped,go,goes,went,walk,loop,look,all,way,move,work,get,come} | about | roughly | approximately
+> more than {bn} | over
+> less than {bn} | under | below
+> fewer than {bn} | under | below
+> greater than {bn} | more than | above | over
+> no more than {bn} | at most | up to
+= at most | at the most
+
+# People
+= everyone | everybody
+= someone | somebody
+= anyone | anybody
+= no one | nobody
+= as far as I know | to my knowledge | to the best of my knowledge
+= in my opinion | in my view | to my mind | as I see it
+= I think {nb:about,of,so,not,back,through,over,twice} | I believe {nb:in,so,not}
+= we think {nb:about,of,so,not,back,through,over,twice} | we believe {nb:in,so,not}
+
+# Pointers in a text
+= for more information | for more details | for further details | for further information
+= more information | more details | further information | further details
+= as mentioned above | as noted above | as stated above | as described above
+= as mentioned earlier | as noted earlier | as stated earlier | as discussed earlier
+= as mentioned | as noted | as stated
+= please refer to | please see | please check | please consult
+> please note that | please keep in mind that | please be aware that
+> note that {ss} | keep in mind that | be aware that | remember that
+> keep in mind | bear in mind | remember
+> bear in mind | keep in mind | remember
+
+# Verbs
+v= try to, tries to, tried to, trying to | attempt to, attempts to, attempted to, attempting to
+v= start to, starts to, started to, starting to | begin to, begins to, began to, beginning to
+v= start with, starts with, started with, starting with | begin with, begins with, began with, beginning with
+v= look for, looks for, looked for, looking for | search for, searches for, searched for, searching for
+v= figure out, figures out, figured out, figuring out | work out, works out, worked out, working out
+v> get rid of, gets rid of, got rid of, getting rid of | remove, removes, removed, removing
+v> take place, takes place, took place, taking place | happen, happens, happened, happening | occur, occurs, occurred, occurring
+v= happen, happens, happened, happening {nb:to} | occur, occurs, occurred, occurring {nb:to}
+v> make use of, makes use of, made use of, making use of | use, uses, used, using
+v> take advantage of, takes advantage of, took advantage of, taking advantage of | use, uses, used, using | make use of, makes use of, made use of, making use of
+v> carry out, carries out, carried out, carrying out | perform, performs, performed, performing
+v> point out, points out, pointed out, pointing out | note, notes, noted, noting | mention, mentions, mentioned, mentioning
+v> obtain, obtains, obtaining | get, gets, getting
+v> utilize, utilizes, utilized, utilizing | use, uses, used, using
+v> assist, assists, assisted, assisting | help, helps, helped, helping
+v> enhance, enhances, enhanced, enhancing | improve, improves, improved, improving
+v> demonstrate, demonstrates, demonstrating | show, shows, showing
+v> require, requires, required, requiring {nb:that} | need, needs, needed, needing
+v> commence, commences, commenced, commencing | start, starts, started, starting
+v= have to, has to, had to, having to | need to, needs to, needed to, needing to {na:@det,@be,no,any}
+! have to do with
+! has to do with
+! had to do with
+! having to do with
+v= seem to, seems to, seemed to | appear to, appears to, appeared to
+v= ensure that, ensures that, ensured that, ensuring that | make sure that, makes sure that, made sure that, making sure that
+> is able to | can
+> are able to | can
+> am able to | can
+> is unable to | cannot | can't
+> are unable to | cannot | can't
+> was unable to | could not | couldn't
+> were unable to | could not | couldn't
+> is not able to | cannot | can't
+> are not able to | cannot | can't
+> allows you to | lets you | enables you to
+> enables you to | lets you | allows you to
+> allow you to | let you | enable you to
+> enable you to | let you | allow you to
+> allows users to | lets users | enables users to
+> enables users to | lets users | allows users to
+> allows us to | lets us | enables us to
+> allows them to | lets them | enables them to
+> allows developers to | lets developers | enables developers to
+
+# Adjectives
+= entire {na:@a} | whole {na:@a} {nb:number,numbers,lot,new,grain,wheat,milk,bunch,thing}
+= an entire | a whole {nb:number,numbers,lot,new,grain,bunch,thing}
+! as a whole
+= huge | enormous | massive | immense
+> crucial | vital | important | essential
+> vital {nb:signs,sign,statistics,organs,organ} | crucial | important | essential
+> useful | helpful | handy
+> helpful | useful | handy
+> beneficial | helpful | useful
+> difficult {na:@cmp} | hard | tough
+> challenging {na:@cmp} {nb:@det} | difficult | hard | tough
+> straightforward {na:@cmp} | simple | easy
+> complicated | complex
+> incorrect | wrong
+> erroneous | wrong | incorrect | mistaken
+> sufficient {na:@a} | enough
+> insufficient {na:@a} | not enough
+> necessary | needed | required
+> unnecessary | needless | unneeded
+> additional | extra | further | added
+> strange | weird | peculiar | odd
+> weird | strange | peculiar | odd
+> peculiar | strange | weird | odd
+> uncommon | unusual | rare
+> unusual | uncommon | rare
+> excellent | superb | outstanding
+> superb | excellent | outstanding
+= wonderful | terrific | fantastic | marvelous
+= terrible | awful {nb:lot} | dreadful | horrible
+= beautiful | lovely | gorgeous
+> rapid | swift | fast | quick
+> swift | rapid | fast | quick
+= impossible {a:@be} | not possible {a:@be}
+= sure {a:@be} | certain {a:@be}
+> subsequent {nb:to} | later | following
+> previous | prior | earlier
+> prior {nb:to} | previous | earlier

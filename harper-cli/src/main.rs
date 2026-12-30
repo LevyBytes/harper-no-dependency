@@ -31,11 +31,13 @@ use harper_stats::Stats;
 mod annotate;
 #[cfg(feature = "training")]
 mod context_ranker_data;
+mod fix;
 mod input;
 mod lint;
 mod lint_engine;
 mod lint_reporter;
 mod report;
+mod unhaper;
 
 use crate::lint::{OutputFormat, lint};
 
@@ -70,13 +72,18 @@ enum Args {
         #[arg(short, long, conflicts_with = "format")]
         count: bool,
         /// Leave out a specific set of rules.
-        /// If omitted, `harper-cli` will run every rule.
+        /// If omitted, `harper-cli` will run every rule that is on by default.
         #[arg(long, delimiter = ",")]
         ignore: Option<Vec<String>>,
         /// Restrict linting to only a specific set of rules.
-        /// If omitted, `harper-cli` will run every rule.
+        /// If omitted, `harper-cli` will run every rule that is on by default.
         #[arg(long, delimiter = ",")]
         only: Option<Vec<String>>,
+        /// Turn on rules that are off by default, such as `SlopWords`.
+        /// `Slop` stands for all rules for AI writing patterns, `MarkCleanup` for all rules for
+        /// invisible characters and other marks.
+        #[arg(long, delimiter = ",")]
+        enable: Option<Vec<String>>,
         /// Overlapping lints are removed by default. This option disables that behavior.
         #[arg(short = "o", long)]
         keep_overlapping_lints: bool,
@@ -98,6 +105,22 @@ enum Args {
         /// Suppress informational status messages and only output actual lint errors.
         #[arg(long)]
         quiet: bool,
+        /// Apply the first suggestion of every lint instead of reporting the lints. A file is
+        /// written back in place, and other text is printed. Needs `--only`, which names the
+        /// rules whose fixes are applied.
+        #[arg(long)]
+        fix: bool,
+        /// The reverse of Harper: put a few small typos and slips into the text, and now and
+        /// then a letter of another script that looks the same. A file is written back in place,
+        /// and other text is printed. With `--fix`, the edits go where the fixes do not reach.
+        #[arg(long)]
+        unhaper: bool,
+        /// How many words of a hundred `--unhaper` edits, from 1 to 50.
+        #[arg(long, default = "3")]
+        unhaper_rate: usize,
+        /// Another seed gives other edits of `--unhaper` for the same text.
+        #[arg(long, default = "0")]
+        seed: u64,
         /// Suppress parallel processing of files (for issue #4513).
         #[arg(long)]
         no_parallel: bool,
@@ -290,6 +313,7 @@ fn main() -> harper_error::Result<()> {
             count,
             ignore,
             only,
+            enable,
             keep_overlapping_lints,
             dialect: dialect_str,
             user_dict_path,
@@ -297,6 +321,10 @@ fn main() -> harper_error::Result<()> {
             weirpacks,
             format,
             quiet,
+            fix,
+            unhaper,
+            unhaper_rate,
+            seed,
             no_parallel,
         } => {
             let dialect = parse_dialect(&dialect_str)
@@ -310,12 +338,18 @@ fn main() -> harper_error::Result<()> {
                     count,
                     ignore,
                     only,
+                    enable,
                     keep_overlapping_lints,
                     dialect,
                     weirpack_inputs: weirpacks,
                     color,
                     format,
                     quiet,
+                    fix,
+                    unhaper: unhaper.then_some(unhaper::Unhaper {
+                        percent: unhaper_rate,
+                        seed,
+                    }),
                     no_parallel,
                 },
                 user_dict_path,

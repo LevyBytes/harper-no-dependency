@@ -375,15 +375,17 @@ use super::be_adjective_confusions;
 use super::closed_compounds;
 use super::gonna_gotta_wanna;
 use super::initialisms;
+use super::mark_cleanup;
 use super::phrase_set_corrections;
 use super::proper_noun_capitalization_linters;
+use super::slop;
 use super::weir_rules;
 
 use crate::{
     linting::{
         dashes::Dashes,
         expr_linter::{Chunk, Sentence, run_on_chunk},
-        {ExprLinter, HtmlDescriptionLinter, Lint, Linter},
+        {ExprLinter, HtmlDescriptionLinter, Lint, Linter, Suggestion},
     },
     spell::Dictionary,
     {Dialect, Document, Span, TokenStringExt},
@@ -657,6 +659,8 @@ impl LintGroup {
         out.merge_from(phrase_set_corrections::lint_group());
         out.merge_from(proper_noun_capitalization_linters::lint_group());
         out.merge_from(closed_compounds::lint_group());
+        out.merge_from(slop::lint_group(dialect));
+        out.merge_from(mark_cleanup::lint_group());
         out.merge_from(initialisms::lint_group());
         out.merge_from(be_adjective_confusions::lint_group());
         out.merge_from(gonna_gotta_wanna::lint_group(dialect));
@@ -1173,6 +1177,40 @@ impl LintGroup {
             }
         }
 
+        // A fix that was made from the tokens of its span would also replace the markup between
+        // them, such as the `**` in "chalk **full**". Such a lint keeps its message and loses
+        // that fix. A fix that keeps the markup stays, and so does text added after the span.
+        for lint in results.values_mut().flatten() {
+            if lint
+                .suggestions
+                .iter()
+                .all(|suggestion| matches!(suggestion, Suggestion::InsertAfter(_)))
+            {
+                continue;
+            }
+            let markup = document.markup_inside(lint.span);
+            if markup.is_empty() {
+                continue;
+            }
+
+            lint.suggestions.retain(|suggestion| match suggestion {
+                Suggestion::InsertAfter(_) => true,
+                Suggestion::Remove => false,
+                Suggestion::ReplaceWith(with) => {
+                    let mut rest = with.as_slice();
+                    markup.iter().all(|piece| {
+                        let found = rest
+                            .windows(piece.len())
+                            .position(|window| window == *piece);
+                        if let Some(at) = found {
+                            rest = &rest[at + piece.len()..];
+                        }
+                        found.is_some()
+                    })
+                }
+            });
+        }
+
         results
     }
 }
@@ -1201,12 +1239,72 @@ mod tests {
     use std::sync::Arc;
 
     use super::LintGroup;
-    use crate::linting::LintKind;
     use crate::linting::pooled_linter::for_tests::create_test_pool;
     use crate::linting::tests::{assert_no_lints, assert_suggestion_result};
+    use crate::linting::{LintKind, Suggestion};
     use crate::spell::{FstDictionary, MutableDictionary};
     use crate::weir::WeirLinter;
     use crate::{Dialect, Document, linting::Linter};
+
+    #[test]
+    fn a_fix_that_would_replace_markup_is_left_out() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        let mut chock_full = |text: &str| {
+            let document = Document::new_markdown_default_curated(text);
+            let lints = group
+                .organized_lints(&document)
+                .remove("ChockFull")
+                .unwrap();
+            assert_eq!(lints.len(), 1, "{text}");
+            (
+                document.get_span_content_str(&lints[0].span),
+                lints[0].suggestions.len(),
+            )
+        };
+
+        assert_eq!(
+            chock_full("We are chalk full of errors."),
+            ("chalk full".to_owned(), 1)
+        );
+        // The fix would give "chock-full** of errors".
+        assert_eq!(
+            chock_full("We are chalk **full** of errors."),
+            ("chalk **full".to_owned(), 0)
+        );
+        assert_eq!(
+            chock_full("We are chalk\n**full** of errors."),
+            ("chalk\n**full".to_owned(), 0)
+        );
+        // The mark of a continued line goes with its line break.
+        assert_eq!(
+            chock_full("> We are chalk\n> full of errors."),
+            ("chalk\n> full".to_owned(), 1)
+        );
+        // A line break alone is no markup.
+        assert_eq!(
+            chock_full("We are chalk\n    full of errors."),
+            ("chalk\n    full".to_owned(), 1)
+        );
+    }
+
+    #[test]
+    fn a_fix_that_keeps_the_markup_stays() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        let text = "### **We Want to Hear From You!";
+        let document = Document::new_markdown_default_curated(text);
+        let lints = group
+            .organized_lints(&document)
+            .remove("UseTitleCase")
+            .unwrap();
+
+        assert_eq!(lints.len(), 1);
+        assert_eq!(
+            lints[0].suggestions,
+            [Suggestion::ReplaceWith(
+                "### **We Want to Hear from You!".chars().collect()
+            )]
+        );
+    }
 
     create_test_pool!(
         LintGroup,

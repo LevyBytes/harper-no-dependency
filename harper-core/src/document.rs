@@ -156,6 +156,7 @@ impl Document {
     fn apply_fixups(&mut self) {
         self.condense_spaces();
         self.condense_newlines();
+        self.condense_line_breaks();
         self.newlines_to_breaks();
         self.condense_dotted_initialisms();
         self.condense_number_suffixes();
@@ -217,6 +218,34 @@ impl Document {
                 }
             }
         }
+    }
+
+    /// Makes one token of a line break and the spaces next to it, such as the indentation of the
+    /// next line. Then one token of whitespace is between two words, whether or not a line ends there.
+    /// A line that holds only spaces counts as an empty one.
+    fn condense_line_breaks(&mut self) {
+        let lines = |kind: &TokenKind| match kind {
+            TokenKind::Newline(count) => *count,
+            _ => 0,
+        };
+
+        let mut condensed: Vec<Token> = Vec::with_capacity(self.tokens.len());
+
+        for token in std::mem::take(&mut self.tokens) {
+            if let Some(last) = condensed.last_mut()
+                && last.kind.is_whitespace()
+                && token.kind.is_whitespace()
+                && last.span.end == token.span.start
+                && lines(&last.kind) + lines(&token.kind) > 0
+            {
+                last.kind = TokenKind::Newline(lines(&last.kind) + lines(&token.kind));
+                last.span.end = token.span.end;
+            } else {
+                condensed.push(token);
+            }
+        }
+
+        self.tokens = condensed;
     }
 
     /// Convert all sets of newlines greater than 2 to paragraph breaks.
@@ -363,6 +392,95 @@ impl Document {
 
     pub fn get_span_content(&self, span: &Span<char>) -> &[char] {
         span.get_content(&self.source)
+    }
+
+    /// For each token, whether its line starts with `>`, the mark of a quotation in Markdown and
+    /// in mail. A line that goes on with a quotation without the mark is not counted.
+    pub fn block_quoted(&self) -> Vec<bool> {
+        let starts_quoted = |line: usize| {
+            self.source[line..]
+                .iter()
+                .find(|c| !matches!(c, ' ' | '\t'))
+                == Some(&'>')
+        };
+        let mut quoted = starts_quoted(0);
+        let mut read_until = 0;
+
+        self.tokens
+            .iter()
+            .map(|token| {
+                let start = token.span.start.min(self.source.len());
+                for at in read_until..start {
+                    if self.source[at] == '\n' {
+                        quoted = starts_quoted(at + 1);
+                    }
+                }
+                read_until = read_until.max(start);
+                quoted
+            })
+            .collect()
+    }
+
+    /// The markup inside a span: each stretch that no token covers, with the text of tokens on
+    /// both sides of it, as "chalk **full" holds `**`. A replacement for the span that was made
+    /// from its tokens would take such markup away with the words.
+    ///
+    /// Spaces and line breaks that a parser left out are not markup, and they are not part of
+    /// what is returned. Neither is the mark at the start of a continued line, such as the `>`
+    /// of a quotation or the `//` of a comment: it goes with the line break before it.
+    pub fn markup_inside(&self, span: Span<char>) -> Vec<&[char]> {
+        let first = self
+            .tokens
+            .partition_point(|token| token.span.end <= span.start);
+        let mut covered_until: Option<usize> = None;
+        let mut markup = Vec::new();
+
+        for token in &self.tokens[first..] {
+            if token.span.start >= span.end {
+                break;
+            }
+            if token.span.is_empty() {
+                continue;
+            }
+
+            let start = token.span.start.max(span.start);
+            if let Some(until) = covered_until
+                && until < start
+            {
+                // Only white space is between the start of the line and the stretch.
+                let mut starts_line = self.source[..until]
+                    .iter()
+                    .rev()
+                    .find(|c| **c == '\n' || !c.is_whitespace())
+                    .is_none_or(|c| *c == '\n');
+
+                let mut at = until;
+                while at < start {
+                    if self.source[at].is_whitespace() {
+                        starts_line |= self.source[at] == '\n';
+                        at += 1;
+                        continue;
+                    }
+                    let end = self.source[at..start]
+                        .iter()
+                        .position(|c| c.is_whitespace())
+                        .map_or(start, |i| at + i);
+                    // A mark that starts a line has a space after it. `**` before a word has not.
+                    // The `>` of a quotation needs no space.
+                    let stands_alone = self.source.get(end).is_none_or(|c| c.is_whitespace())
+                        || self.source[at..end].iter().all(|c| *c == '>');
+                    if !(starts_line && stands_alone) {
+                        markup.push(&self.source[at..end]);
+                        starts_line = false;
+                    }
+                    at = end;
+                }
+            }
+            covered_until =
+                Some(covered_until.map_or(token.span.end, |until| until.max(token.span.end)));
+        }
+
+        markup
     }
 
     pub fn get_span_content_str(&self, span: &Span<char>) -> String {
@@ -954,6 +1072,91 @@ mod tests {
     use super::Document;
     use crate::TokenStringExt;
     use crate::{Span, parsers::MarkdownOptions};
+
+    #[test]
+    fn tells_markup_inside_a_span_from_spaces() {
+        let text = "We are chalk **full** of [many errors](https://example.com) now.\nThe end.";
+        let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+        let span_of = |part: &str| {
+            let start = text.find(part).unwrap();
+            Span::new(start, start + part.len())
+        };
+
+        let markup = |part: &str| -> Vec<String> {
+            document
+                .markup_inside(span_of(part))
+                .into_iter()
+                .map(String::from_iter)
+                .collect()
+        };
+
+        assert_eq!(markup("chalk **full"), ["**"]);
+        assert_eq!(markup("full** of"), ["**"]);
+        assert_eq!(
+            markup("full** of [many errors](https://example.com) now"),
+            ["**", "[", "](https://example.com)"]
+        );
+        assert!(markup("We are chalk").is_empty());
+        assert!(markup("many errors").is_empty());
+        assert!(markup("now.\nThe end").is_empty());
+        // Markup alone, or at one end of the span, is what a rule that reads characters chose.
+        assert!(markup("https://example.com").is_empty());
+        assert!(markup("**full").is_empty());
+        assert!(document.markup_inside(Span::empty(3)).is_empty());
+
+        let plain = Document::new_plain_english_curated(text);
+        assert!(plain.markup_inside(span_of("chalk **full")).is_empty());
+    }
+
+    #[test]
+    fn tells_the_lines_of_a_block_quotation() {
+        let text = "Before it.\n\n> A quoted line\n> and one more.\n\n  > Indented.\n\nAfter > it.";
+        let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+        let quoted = document.block_quoted();
+
+        let words: Vec<(String, bool)> = document
+            .get_tokens()
+            .iter()
+            .zip(quoted)
+            .filter(|(token, _)| token.kind.is_word())
+            .map(|(token, quoted)| (document.get_span_content_str(&token.span), quoted))
+            .collect();
+        let quoted_words: Vec<&str> = words
+            .iter()
+            .filter(|(_, quoted)| *quoted)
+            .map(|(word, _)| word.as_str())
+            .collect();
+        assert_eq!(
+            quoted_words,
+            ["A", "quoted", "line", "and", "one", "more", "Indented"]
+        );
+    }
+
+    #[test]
+    fn the_mark_of_a_continued_line_is_not_markup_inside_a_span() {
+        for (text, expected) in [
+            ("> We are chalk\n> full of errors.", vec![]),
+            ("> > We are chalk\n> > full of errors.", vec![]),
+            ("> We are chalk\n>full of errors.", vec![]),
+            (">We are chalk\n>>full of errors.", vec![]),
+            ("We are chalk\n**full** of errors.", vec!["**"]),
+            ("> We are chalk\n> **full** of errors.", vec!["**"]),
+            (
+                "We are chalk\n[full](https://example.com) of errors.",
+                vec!["["],
+            ),
+        ] {
+            let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+            let start = text.find("chalk").unwrap();
+            let end = text.find("full").unwrap() + 4;
+            let markup: Vec<String> = document
+                .markup_inside(Span::new(start, end))
+                .into_iter()
+                .map(String::from_iter)
+                .collect();
+            assert_eq!(markup, expected, "{text}");
+        }
+    }
 
     fn assert_condensed_contractions(text: &str, final_tok_count: usize) {
         let document = Document::new_plain_english_curated(text);

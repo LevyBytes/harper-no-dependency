@@ -455,7 +455,6 @@ fn corrects_definite_article() {
 }
 
 #[test]
-#[ignore = "Title case capitalization problem causes this one to fail too."]
 fn corrects_definite_articles_title_case() {
     assert_suggestion_result(
         "01 Definitive Articles: De or Het. Before starting more complicated topics in Dutch grammar, you should be aware of the articles.",
@@ -1312,7 +1311,6 @@ fn corrects_grind_to_halt() {
 }
 
 #[test]
-#[ignore = "Fails due to how replace_with_matched_case works"]
 fn corrects_grind_to_halt_title_case() {
     assert_suggestion_result(
         "Smart Search Tools Cause System to Grind to Halt",
@@ -2271,7 +2269,6 @@ fn fix_objective_pronoun() {
 }
 
 #[test]
-#[ignore = "Fails due to #3741"]
 fn fix_objective_pronoun_title_case() {
     assert_suggestion_result(
         "Objective Pronouns Examples of Subjects and Objects in a Sentence",

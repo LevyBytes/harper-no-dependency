@@ -7108,6 +7108,159 @@
 					]
 				}
 			}
+		},
+		{
+			"Group": {
+				"label": "AI Writing Patterns",
+				"description": "Flags the habits of text that a language model wrote and nobody edited: stock words, filler, announcements and a few sentence shapes. Off by default.",
+				"child": {
+					"settings": [
+						{
+							"Bool": {
+								"name": "SlopContrast",
+								"state": false,
+								"label": "Slop Contrast"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopDashes",
+								"state": false,
+								"label": "Slop Dashes"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopFiction",
+								"state": false,
+								"label": "Slop Fiction"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopFillerPhrases",
+								"state": false,
+								"label": "Slop Filler Phrases"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopIntensifiers",
+								"state": false,
+								"label": "Slop Intensifiers"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopJargon",
+								"state": false,
+								"label": "Slop Jargon"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopOpeners",
+								"state": false,
+								"label": "Slop Openers"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopPuffery",
+								"state": false,
+								"label": "Slop Puffery"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopRestatement",
+								"state": false,
+								"label": "Slop Restatement"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopSelfAnsweredQuestion",
+								"state": false,
+								"label": "Slop Self Answered Question"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopSignposts",
+								"state": false,
+								"label": "Slop Signposts"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopTrailingAnalysis",
+								"state": false,
+								"label": "Slop Trailing Analysis"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopVagueAttribution",
+								"state": false,
+								"label": "Slop Vague Attribution"
+							}
+						},
+						{
+							"Bool": {
+								"name": "SlopWords",
+								"state": false,
+								"label": "Slop Words"
+							}
+						}
+					]
+				}
+			}
+		},
+		{
+			"Group": {
+				"label": "Mark Cleanup",
+				"description": "Flags marks that a tool left in a text and a reader does not see: invisible characters, unusual spaces, look-alike letters and leftovers of a chatbot. Off by default.",
+				"child": {
+					"settings": [
+						{
+							"Bool": {
+								"name": "MarkChatbotResidue",
+								"state": false,
+								"label": "Mark Chatbot Residue"
+							}
+						},
+						{
+							"Bool": {
+								"name": "MarkInvisibleCharacters",
+								"state": false,
+								"label": "Mark Invisible Characters"
+							}
+						},
+						{
+							"Bool": {
+								"name": "MarkLookalikeLetters",
+								"state": false,
+								"label": "Mark Lookalike Letters"
+							}
+						},
+						{
+							"Bool": {
+								"name": "MarkOddSpaces",
+								"state": false,
+								"label": "Mark Odd Spaces"
+							}
+						},
+						{
+							"Bool": {
+								"name": "MarkWordChoice",
+								"state": false,
+								"label": "Mark Word Choice"
+							}
+						}
+					]
+				}
+			}
 		}
 	]
 }

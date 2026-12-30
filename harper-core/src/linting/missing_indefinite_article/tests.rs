@@ -1,5 +1,5 @@
 use super::*;
-use crate::linting::tests::{assert_no_lints, assert_suggestion_result};
+use crate::linting::tests::{assert_lint_count, assert_no_lints, assert_suggestion_result};
 
 mod coverage_gaps {
     use super::*;
@@ -1412,4 +1412,74 @@ fn allows_exchange() {
         "There has been exchange of ideas.",
         MissingIndefiniteArticle::new(Dialect::American),
     );
+}
+
+#[test]
+fn checks_a_phrase_of_more_than_forty_tokens() {
+    // 45, 47 and 41 tokens from "good" to "request".
+    for (text, fixed) in [
+        (
+            "We made good kind smart funny brave calm gentle honest patient polite quiet careful cheerful clever friendly generous humble loyal modest thoughtful sincere request.",
+            "We made a good kind smart funny brave calm gentle honest patient polite quiet careful cheerful clever friendly generous humble loyal modest thoughtful sincere request.",
+        ),
+        (
+            "The intern made good kind smart funny brave calm gentle honest patient polite quiet careful cheerful clever friendly generous humble loyal modest thoughtful sincere decent request.",
+            "The intern made a good kind smart funny brave calm gentle honest patient polite quiet careful cheerful clever friendly generous humble loyal modest thoughtful sincere decent request.",
+        ),
+        (
+            "The intern made good kind smart funny brave calm gentle honest patient polite quiet careful cheerful clever friendly generous humble loyal modest thoughtful request.",
+            "The intern made a good kind smart funny brave calm gentle honest patient polite quiet careful cheerful clever friendly generous humble loyal modest thoughtful request.",
+        ),
+    ] {
+        assert_lint_count(text, MissingIndefiniteArticle::new(Dialect::American), 1);
+        assert_suggestion_result(
+            text,
+            MissingIndefiniteArticle::new(Dialect::American),
+            fixed,
+        );
+        assert_no_lints(fixed, MissingIndefiniteArticle::new(Dialect::American));
+    }
+}
+
+#[test]
+fn checks_a_long_run_of_one_modifier() {
+    let modifiers = "bright ".repeat(30);
+    assert_suggestion_result(
+        &format!("The cyclist has {modifiers}bicycle."),
+        MissingIndefiniteArticle::new(Dialect::American),
+        &format!("The cyclist has a {modifiers}bicycle."),
+    );
+}
+
+#[test]
+fn asks_for_no_article_inside_a_phrase_past_the_allowance() {
+    // The nouns at the start use up what the sentence may spend on long phrases.
+    let text = format!(
+        "{}questions are listed, and she has a {}broken blue bicycle.",
+        "essay ".repeat(100),
+        "bright ".repeat(30),
+    );
+    assert_no_lints(&text, MissingIndefiniteArticle::new(Dialect::American));
+}
+
+#[test]
+fn flags_before_a_long_tail_with_its_own_article() {
+    let text = format!(
+        "The cyclist has bright yellow bicycle and a {}helmet.",
+        "bright ".repeat(21)
+    );
+    assert_lint_count(&text, MissingIndefiniteArticle::new(Dialect::American), 1);
+}
+
+#[test]
+fn allows_a_shared_head_after_a_long_tail() {
+    for text in [
+        format!(
+            "The exam consists of short answer and {}questions.",
+            "essay ".repeat(21)
+        ),
+        format!("The route has bus and {}routes.", "train ".repeat(30)),
+    ] {
+        assert_no_lints(&text, MissingIndefiniteArticle::new(Dialect::American));
+    }
 }
