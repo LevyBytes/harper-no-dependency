@@ -122,6 +122,17 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
             let word = &document.get_tokens()[word_index];
             let word_chars = document.get_span_content(&word.span);
 
+            // The suffix of Node.js is a product name, not the word "js" to spell.
+            if word_chars.eq_any_ignore_ascii_case_str(&["js"])
+                && word_index >= 2
+                && document.get_tokens()[word_index - 1].kind.is_period()
+                && document.get_tokens()[word_index - 2]
+                    .get_ch(document.get_source())
+                    .eq_any_ignore_ascii_case_str(&["node"])
+            {
+                continue;
+            }
+
             if is_informal_laughter(word_chars) {
                 continue;
             }
@@ -146,10 +157,19 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
                     .take(Self::MAX_SUGGESTIONS)
                     .collect();
 
-            // If the misspelled word is capitalized, capitalize the results too.
-            if let Some(mis_f) = word_chars.first()
-                && mis_f.is_uppercase()
+            // An all-caps misspelling needs an all-caps suggestion. Previously only
+            // its first letter was capitalized, so COLOUR could be offered as Color.
+            if word_chars.iter().any(|c| c.is_alphabetic())
+                && word_chars
+                    .iter()
+                    .all(|c| !c.is_alphabetic() || c.is_uppercase())
             {
+                for suggestion in &mut possibilities {
+                    for letter in suggestion.iter_mut() {
+                        letter.make_ascii_uppercase();
+                    }
+                }
+            } else if word_chars.first().is_some_and(|c| c.is_uppercase()) {
                 for sug_f in possibilities.iter_mut().filter_map(|w| {
                     // Skip words that have uppercase chars in any position except the first.
                     // (For words with specific capitalization, like 'macOS')
@@ -731,7 +751,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_colour_for_color_titlecase() {
         assert_suggestion_result(
             "Color",
@@ -742,13 +761,11 @@ mod tests {
 
     // all-caps
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_color_for_colour_all_caps() {
         assert_suggestion_result("COLOUR", test_linter(), "COLOR");
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_colour_for_color_all_caps() {
         assert_suggestion_result(
             "COLOR",
@@ -786,13 +803,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_realize_for_realise_titlecase() {
         assert_suggestion_result("Realise", test_linter(), "Realize");
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
+    #[ignore = "both spellings are acceptable in UK, AU, and IN despite popular opinion"]
     fn suggest_realise_for_realize_all_caps() {
         assert_suggestion_result(
             "REALIZE",
@@ -802,7 +818,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_realize_for_realise_all_caps() {
         assert_suggestion_result("REALISE", test_linter(), "REALIZE");
     }
@@ -837,7 +852,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_defense_for_defence_all_caps() {
         assert_suggestion_result(
             "DEFENSE",
@@ -847,7 +861,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_defence_for_defense_all_caps() {
         assert_suggestion_result("DEFENCE", test_linter(), "DEFENSE");
     }
@@ -877,13 +890,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_skeptic_for_sceptic_titlecase() {
         assert_suggestion_result("Sceptic", test_linter(), "Skeptic");
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_skeptic_for_sceptic_all_caps() {
         assert_suggestion_result(
             "SKEPTIC",
@@ -893,7 +904,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_sceptic_for_skeptic_all_caps() {
         assert_suggestion_result("SCEPTIC", test_linter(), "SKEPTIC");
     }
@@ -920,7 +930,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_centimetre_for_centimeter_titlecase() {
         assert_suggestion_result(
             "Centimeter",
@@ -930,13 +939,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_centimeter_for_centimetre_all_caps() {
         assert_suggestion_result("CENTIMETRE", test_linter(), "CENTIMETER");
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_centimetre_for_centimeter_all_caps() {
         assert_suggestion_result(
             "CENTIMETER",
@@ -967,7 +974,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_traveller_for_traveler_titlecase() {
         assert_suggestion_result(
             "Traveler",
@@ -977,13 +983,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_traveler_for_traveller_all_caps() {
         assert_suggestion_result("TRAVELLER", test_linter(), "TRAVELER");
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_traveller_for_traveler_all_caps() {
         assert_suggestion_result(
             "TRAVELER",
@@ -1014,7 +1018,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_grey_for_gray_in_non_american_titlecase() {
         assert_suggestion_result(
             "I've Got a Gray Cat.",
@@ -1033,7 +1036,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_grey_for_gray_in_non_american_all_caps() {
         assert_suggestion_result(
             "GRAY",
@@ -1043,7 +1045,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn suggest_gray_for_grey_in_american_all_caps() {
         assert_suggestion_result("GREY", test_linter(), "GRAY");
     }
@@ -1061,7 +1062,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn fix_cheif_and_recieved_titlecase() {
         assert_suggestion_result(
             "The Cheif Recieved a Letter.",
@@ -1071,12 +1071,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known failure due to bug"]
     fn fix_cheif_and_recieved_all_caps() {
         assert_suggestion_result(
             "THE CHEIF RECIEVED A LETTER.",
             SpellCheck::new(FstDictionary::curated(), Dialect::British),
-            "THE CHEIF RECEIVED A LETTER.",
+            "THE CHIEF RECEIVED A LETTER.",
         );
     }
 

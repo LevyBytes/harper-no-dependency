@@ -1,0 +1,11 @@
+expr main <(yesterday i go to), go>
+
+let message "With `yesterday`, standard past tense uses `went`."
+let description "Corrects `yesterday I go to` in ordinary past-tense prose."
+let kind "Grammar"
+let becomes "went"
+let strategy "MatchCase"
+
+test "Yesterday I go to the market." "Yesterday I went to the market."
+test "Yesterday I went to the market." "Yesterday I went to the market."
+test "Tomorrow I go to the market." "Tomorrow I go to the market."

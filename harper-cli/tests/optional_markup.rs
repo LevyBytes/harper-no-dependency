@@ -1,0 +1,59 @@
+use std::fs;
+use std::process::Command;
+
+use harper_tempdir::tempdir;
+
+#[test]
+fn html_anchor_tracking_is_removed_without_changing_other_attributes() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("page.html");
+    let before = "<a title='A > B' href=\"https://example.com/?id=4&amp;utm_source=openai\" class='link'>Read it</a>\n";
+    fs::write(&path, before).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harper-cli"))
+        .args([
+            "--no-color",
+            "lint",
+            "--only",
+            "MarkChatbotResidue",
+            "--fix",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "<a title='A > B' href=\"https://example.com/?id=4\" class='link'>Read it</a>\n"
+    );
+}
+
+#[test]
+fn unmarked_quotation_continuation_is_preserved() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("quote.md");
+    let before = "> She said so.\nMaybe that helps.\n\nMaybe we can improve it.\n";
+    fs::write(&path, before).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harper-cli"))
+        .args(["--no-color", "lint", "--only", "MarkWordChoice", "--fix"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let changed = fs::read_to_string(&path).unwrap();
+    assert!(
+        changed.starts_with("> She said so.\nMaybe that helps.\n\n"),
+        "{changed}"
+    );
+    assert_ne!(
+        changed, before,
+        "the nonquoted text should still be eligible"
+    );
+}

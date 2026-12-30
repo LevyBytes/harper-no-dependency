@@ -675,3 +675,65 @@ fn only_the_newest_text_gets_diagnostics() {
     peer.send(json!({"jsonrpc": "2.0", "method": "exit"}));
     peer.sees_the_end();
 }
+
+#[test]
+fn code_actions_follow_a_preceding_change() {
+    let folder = tempdir().unwrap();
+    let settings = settings(folder.path(), 0);
+    let mut peer = start_with(|client| Backend::new(client, Config::default()));
+    peer.request(
+        1,
+        "initialize",
+        json!({"capabilities": {"workspace": {"workspaceEdit": {"documentChanges": true}}}}),
+    );
+
+    let uri = "untitled:Untitled-2";
+    let filler = "This sentence fills the document. ".repeat(400);
+    let before = format!("The errorz is here. {filler}");
+    change(
+        &mut peer,
+        &settings,
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "markdown", "version": 1, "text": before}}),
+    );
+    assert!(found(peer.receive()) > 0);
+
+    let after = format!("Some more words come first. The errorz is here. {filler}");
+    let position = after.find("errorz").unwrap() as i32;
+    change(
+        &mut peer,
+        &settings,
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": after}]}),
+    );
+    let point = json!({"line": 0, "character": position + 1});
+    peer.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction",
+        "params": {"textDocument": {"uri": uri}, "range": {"start": point, "end": point}, "context": {"diagnostics": []}}
+    }));
+
+    let response = loop {
+        let message = peer.receive();
+        if message["id"] == 2 {
+            break message;
+        }
+        assert_eq!(message["method"], "textDocument/publishDiagnostics");
+    };
+    let actions = response["result"].as_array().unwrap();
+    let positions: Vec<i64> = actions
+        .iter()
+        .filter_map(|action| action.get("edit"))
+        .flat_map(|edit| {
+            let change = &edit["documentChanges"][0];
+            assert_eq!(change["textDocument"]["uri"], uri);
+            assert_eq!(change["textDocument"]["version"], 2);
+            change["edits"].as_array().unwrap()
+        })
+        .map(|edit| edit["range"]["start"]["character"].as_i64().unwrap())
+        .collect();
+    assert!(
+        !positions.is_empty(),
+        "no text edits were offered: {response}"
+    );
+    assert!(positions.iter().all(|&at| at == i64::from(position)));
+}

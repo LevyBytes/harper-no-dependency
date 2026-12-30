@@ -1088,6 +1088,7 @@ impl LintGroup {
 
     pub fn organized_lints(&mut self, document: &Document) -> BTreeMap<String, Vec<Lint>> {
         let mut results = BTreeMap::new();
+        let config_hash = self.hasher_builder.hash_one(&self.config);
 
         // Normal linters
         for (key, linter) in &mut self.linters {
@@ -1117,7 +1118,6 @@ impl LintGroup {
             };
 
             let chunk_chars = document.get_span_content(&chunk_span);
-            let config_hash = self.hasher_builder.hash_one(&self.config);
             let char_hash = self.hasher_builder.hash_one(chunk_chars);
             let cache_key = (char_hash, config_hash);
 
@@ -1150,7 +1150,6 @@ impl LintGroup {
             };
 
             let sentence_chars = document.get_span_content(&sentence_span);
-            let config_hash = self.hasher_builder.hash_one(&self.config);
             let char_hash = self.hasher_builder.hash_one(sentence_chars);
             let cache_key = (char_hash, config_hash);
 
@@ -1245,6 +1244,34 @@ mod tests {
     use crate::spell::{FstDictionary, MutableDictionary};
     use crate::weir::WeirLinter;
     use crate::{Dialect, Document, linting::Linter};
+
+    #[test]
+    fn cached_expr_lints_follow_configuration_changes() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        group.set_all_rules_to(Some(false));
+        for (rule, text) in [
+            ("WrongNegative", "This is unvisible."),
+            ("ThereIsAgreement", "There is men."),
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            group.config.set_rule_enabled(rule, true);
+            assert!(
+                group
+                    .organized_lints(&document)
+                    .get(rule)
+                    .is_some_and(|lints| !lints.is_empty()),
+                "{rule} did not run"
+            );
+            group.config.set_rule_enabled(rule, false);
+            assert!(
+                group
+                    .organized_lints(&document)
+                    .get(rule)
+                    .is_none_or(Vec::is_empty),
+                "{rule} used an old cache entry"
+            );
+        }
+    }
 
     #[test]
     fn a_fix_that_would_replace_markup_is_left_out() {

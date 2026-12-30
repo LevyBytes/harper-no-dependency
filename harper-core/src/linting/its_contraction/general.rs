@@ -86,6 +86,17 @@ impl General {
         let modifier_lower = modifier_text.to_ascii_lowercase();
         let next_kind = toks.get(4).map(|tok| tok.kind.clone());
 
+        // A hash algorithm followed by its bit count is a noun phrase. Its short
+        // all-caps name can be tagged as a verb, but "its SHA-256" is possessive.
+        if modifier_text == "SHA"
+            && toks.get(3).is_some_and(|tok| tok.kind.is_hyphen())
+            && toks
+                .get(4)
+                .is_some_and(|tok| tok.kind.as_number().is_some())
+        {
+            return None;
+        }
+
         if preceding_word(source, offender.span.start).as_deref() == Some("at")
             && matches!(
                 modifier_text.as_str(),

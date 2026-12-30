@@ -1,0 +1,11 @@
+expr main <(loose the attitude), loose>
+
+let message "Use `lose` when asking someone to stop showing an attitude."
+let description "Corrects `loose the attitude` to `lose the attitude`."
+let kind "Usage"
+let becomes "lose"
+let strategy "MatchCase"
+
+test "Please loose the attitude." "Please lose the attitude."
+test "Please lose the attitude." "Please lose the attitude."
+test "The dog is loose in the yard." "The dog is loose in the yard."

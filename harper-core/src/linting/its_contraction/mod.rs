@@ -20,6 +20,12 @@ mod tests {
     create_test_pool!(ItsContraction, ItsContraction, ItsContraction::default());
 
     #[test]
+    fn allows_hash_algorithm_as_possession() {
+        assert_no_lints("The program prints its SHA-256.", test_linter());
+        assert_no_lints("The program prints its SHA-512 hash.", test_linter());
+    }
+
+    #[test]
     fn fix_had() {
         assert_suggestion_result(
             "Its had an enormous effect.",

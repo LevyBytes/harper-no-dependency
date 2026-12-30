@@ -9,6 +9,10 @@ const NEGATIVE_PREFIXES: &[&str] = &["anti", "de", "dis", "dys", "il", "im", "in
 
 fn looks_negative_but_oov(token: &Token, source: &[char]) -> bool {
     token.kind.is_oov()
+        && !token
+            .get_ch(source)
+            .iter()
+            .all(|c| !c.is_alphabetic() || c.is_uppercase())
         && token
             .get_ch(source)
             .starts_with_any_ignore_ascii_case_str(NEGATIVE_PREFIXES)
@@ -202,6 +206,14 @@ mod tests {
     fn dont_flag_deprecations() {
         assert_no_lints(
             "The release notes list all deprecations in this version.",
+            WrongNegative::new(FstDictionary::curated()),
+        );
+    }
+
+    #[test]
+    fn dont_change_uppercase_initialisms() {
+        assert_no_lints(
+            "INP is a metric.",
             WrongNegative::new(FstDictionary::curated()),
         );
     }

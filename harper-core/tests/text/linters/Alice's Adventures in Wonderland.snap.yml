@@ -950,7 +950,7 @@ Message: |
 Suggest:
   - Replace with: “WI”
   - Replace with: “AZ”
-  - Replace with: “We”
+  - Replace with: “WE”
 
 
 
@@ -3156,15 +3156,15 @@ Suggest:
 
 
 
-Lint:    Spelling (63 priority)
+Lint:    Spelling (32 priority)
 Message: |
     2490 | > beautiful Soup? Beau—ootiful Soo—oop! Beau—ootiful Soo—oop! Soo—oop of the
     2491 | > e—e—evening, Beautiful, beauti—FUL SOUP!”
          |                                  ^~~ Did you mean to spell `FUL` this way?
 Suggest:
-  - Replace with: “Full”
-  - Replace with: “Fuel”
-  - Replace with: “Fun”
+  - Replace with: “FULL”
+  - Replace with: “FUEL”
+  - Replace with: “FUN”
 
 
 

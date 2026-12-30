@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 use std::ffi::OsStr;
+use std::path::Path;
 
 use harper_args::{Value, text};
 
 pub mod single_input;
-use single_input::SingleInput;
+use single_input::{FileInput, SingleInput};
 
 pub mod multi_input;
 use multi_input::MultiInput;
@@ -60,9 +61,53 @@ impl Value for AnyInput {
         let value = text(value)?;
         Ok(match MultiInput::try_parse_string(value) {
             Ok(input) => Self::Multi(input),
-            Err(_) => Self::Single(SingleInput::parse_string(value)),
+            Err(_) => {
+                let input = SingleInput::parse_string(value);
+                if matches!(input, SingleInput::Text(_)) && looks_like_file(value) {
+                    Self::Single(FileInput::from_path_unchecked(Path::new(value)).into())
+                } else {
+                    Self::Single(input)
+                }
+            }
         })
     }
+}
+
+/// A bare word can be text or a missing file. Keep that ambiguity as text, but do not
+/// silently lint a path with a recognizable file suffix or an explicit path prefix.
+fn looks_like_file(value: &str) -> bool {
+    if value.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let path = Path::new(value);
+    if path.is_absolute()
+        || value.starts_with("./")
+        || value.starts_with("../")
+        || value.starts_with(".\\")
+        || value.starts_with("..\\")
+        || value.contains('\\')
+    {
+        return true;
+    }
+    let extension = path.extension().and_then(OsStr::to_str);
+    matches!(
+        extension,
+        Some(
+            "md" | "markdown"
+                | "txt"
+                | "html"
+                | "htm"
+                | "qmd"
+                | "rmd"
+                | "rs"
+                | "py"
+                | "tex"
+                | "typ"
+                | "adoc"
+                | "org"
+                | "ink"
+        )
+    )
 }
 
 /// For a command that only accepts one source, such as a file, and not a directory.

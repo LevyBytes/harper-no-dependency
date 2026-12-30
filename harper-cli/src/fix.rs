@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
+#[cfg(windows)]
+use std::os::windows::fs::FileTimesExt;
 use std::path::Path;
 
 use harper_core::{
@@ -49,7 +51,8 @@ fn replace_file_with(
     put_in_place: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let path = std::fs::canonicalize(path)?;
-    let permissions = std::fs::metadata(&path)?.permissions();
+    let metadata = std::fs::metadata(&path)?;
+    let permissions = metadata.permissions();
     if permissions.readonly() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -77,8 +80,15 @@ fn replace_file_with(
 
     // The closure owns the new file, so it is closed before it is moved or removed.
     let target = &path;
+    #[cfg(windows)]
+    let temporary_path = &temporary;
     let result = (move || {
         write(&mut file)?;
+        #[cfg(windows)]
+        {
+            harper_os::copy_alternate_streams(target, temporary_path)?;
+            file.set_times(std::fs::FileTimes::new().set_created(metadata.created()?))?;
+        }
         // The new file takes what the old one has, before it takes its place: its owner and
         // group, then its access list, since a folder can give its new files a list of its
         // own, and then its permissions, which a change of owner can clear.
@@ -246,6 +256,26 @@ mod tests {
 
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the new text");
         assert_eq!(names_in(root.path()), ["note.md"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keeps_creation_time_and_named_streams() {
+        let root = harper_tempdir::tempdir().unwrap();
+        let file = root.path().join("note.md");
+        std::fs::write(&file, "the old text").unwrap();
+        let stream = format!("{}:user-note", file.display());
+        std::fs::write(&stream, b"stream content").unwrap();
+        let created = std::fs::metadata(&file).unwrap().created().unwrap();
+
+        replace_file(&file, |out| out.write_all(b"the new text")).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the new text");
+        assert_eq!(std::fs::read(&stream).unwrap(), b"stream content");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().created().unwrap(),
+            created
+        );
     }
 
     #[test]

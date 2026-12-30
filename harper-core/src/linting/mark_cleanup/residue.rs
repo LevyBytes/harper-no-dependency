@@ -294,6 +294,86 @@ fn markdown_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, us
     addresses
 }
 
+/// Find href values of opening HTML anchor tags in markup that the document parser left
+/// outside text tokens. Stop at ordinary source code instead of interpreting its strings
+/// as HTML. Quoted attribute values may contain a `>`.
+fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut addresses = Vec::new();
+    let mut at = from;
+    while at < to {
+        while at < to && source[at].is_whitespace() {
+            at += 1;
+        }
+        if source.get(at) != Some(&'<') {
+            break;
+        }
+        at += 1;
+        let anchor = source.get(at).is_some_and(|c| c.eq_ignore_ascii_case(&'a'))
+            && source
+                .get(at + 1)
+                .is_some_and(|c| c.is_whitespace() || matches!(c, '>' | '/'));
+        if anchor {
+            at += 1;
+        }
+        while at < to {
+            if source[at] == '>' {
+                at += 1;
+                break;
+            }
+            if source[at].is_whitespace() || source[at] == '/' {
+                at += 1;
+                continue;
+            }
+            let name_start = at;
+            while at < to
+                && (source[at].is_ascii_alphanumeric() || matches!(source[at], '-' | '_' | ':'))
+            {
+                at += 1;
+            }
+            if at == name_start {
+                at += 1;
+                continue;
+            }
+            let is_href = anchor
+                && source[name_start..at]
+                    .iter()
+                    .copied()
+                    .map(|c| c.to_ascii_lowercase())
+                    .eq("href".chars());
+            while at < to && source[at].is_whitespace() {
+                at += 1;
+            }
+            if source.get(at) != Some(&'=') {
+                continue;
+            }
+            at += 1;
+            while at < to && source[at].is_whitespace() {
+                at += 1;
+            }
+            let quote = source.get(at).copied().filter(|c| matches!(c, '\'' | '"'));
+            if quote.is_some() {
+                at += 1;
+            }
+            let start = at;
+            while at < to
+                && match quote {
+                    Some(quote) => source[at] != quote,
+                    None => !source[at].is_whitespace() && source[at] != '>',
+                }
+            {
+                at += 1;
+            }
+            if is_href && at > start {
+                addresses.push((start, at));
+            }
+            if quote.is_some() && at < to {
+                at += 1;
+            }
+        }
+    }
+    addresses
+}
+
 /// What Markdown puts around its links where no token holds it: emphasis, brackets, and the
 /// marks of quotations, lists, headings and tables.
 const MARKDOWN_MARKS: &str = "*_~[]()>#-+|.0123456789";
@@ -370,7 +450,10 @@ impl Linter for MarkChatbotResidue {
 
             // No token holds the address of a Markdown link, which is where its parameters are.
             if read_until < span.start {
-                for (start, end) in markdown_addresses(source, read_until, span.start) {
+                for (start, end) in markdown_addresses(source, read_until, span.start)
+                    .into_iter()
+                    .chain(html_href_addresses(source, read_until, span.start))
+                {
                     let mut address = Address::default();
                     for at in start..end {
                         if at >= covered_until
@@ -389,6 +472,18 @@ impl Linter for MarkChatbotResidue {
 
             // Code is one token that no rule reads.
             if is_unlintable && span.len() > 1 {
+                for (start, end) in html_href_addresses(source, span.start, span.end) {
+                    let mut address = Address::default();
+                    for at in start..end {
+                        if at >= covered_until
+                            && let Some(leftover) = link_parameter(source, at, true, address)
+                        {
+                            covered_until = leftover.1;
+                            found(leftover);
+                        }
+                        address.see(source[at], at);
+                    }
+                }
                 address = Address::default();
                 continue;
             }

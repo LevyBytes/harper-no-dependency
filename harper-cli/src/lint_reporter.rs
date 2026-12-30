@@ -42,19 +42,22 @@ pub fn single_input_report(
     // Compact mode: one line per lint, GCC/grep-style
     if matches!(report_mode, ReportStyle::Compact) {
         let source_chars = doc.get_source();
-        for (rule_name, lints) in named_lints {
-            for lint in lints {
-                let (line, col) = char_index_to_line_col(source_chars, lint.span.start);
-                println!(
-                    "{}:{}:{}: {}::{}: {}",
-                    input.plain_path(),
-                    line,
-                    col,
-                    lint.lint_kind,
-                    rule_name,
-                    lint.message
-                );
-            }
+        let mut findings: Vec<_> = named_lints
+            .iter()
+            .flat_map(|(rule, lints)| lints.iter().map(move |lint| (rule, lint)))
+            .collect();
+        findings.sort_by_key(|(rule, lint)| (lint.span.start, lint.span.end, *rule));
+        for (rule_name, lint) in findings {
+            let (line, col) = char_index_to_line_col(source_chars, lint.span.start);
+            println!(
+                "{}:{}:{}: {}::{}: {}",
+                input.plain_path(),
+                line,
+                col,
+                lint.lint_kind,
+                rule_name,
+                lint.message
+            );
         }
         return;
     }

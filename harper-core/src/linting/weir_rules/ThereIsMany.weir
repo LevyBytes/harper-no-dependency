@@ -1,0 +1,11 @@
+expr main <(there is many ![a, an]), is>
+
+let message "A plural amount after `there` usually takes `are`."
+let description "Corrects `there is many` while leaving `there is many a` alone."
+let kind "Agreement"
+let becomes "are"
+let strategy "MatchCase"
+
+test "There is many reasons to stay." "There are many reasons to stay."
+test "There is many a reason to stay." "There is many a reason to stay."
+test "There are many reasons to stay." "There are many reasons to stay."

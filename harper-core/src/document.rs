@@ -394,16 +394,33 @@ impl Document {
         span.get_content(&self.source)
     }
 
-    /// For each token, whether its line starts with `>`, the mark of a quotation in Markdown and
-    /// in mail. A line that goes on with a quotation without the mark is not counted.
+    /// For each token, whether its line belongs to a quotation in Markdown or mail. A
+    /// paragraph line after `>` can continue the quotation without repeating the mark.
     pub fn block_quoted(&self) -> Vec<bool> {
-        let starts_quoted = |line: usize| {
-            self.source[line..]
+        let line_state = |line: usize, was_quoted: bool| {
+            let end = self.source[line..]
                 .iter()
-                .find(|c| !matches!(c, ' ' | '\t'))
-                == Some(&'>')
+                .position(|c| *c == '\n')
+                .map_or(self.source.len(), |length| line + length);
+            let content = self.source[line..end]
+                .iter()
+                .skip_while(|c| matches!(c, ' ' | '\t'))
+                .copied()
+                .collect::<Vec<_>>();
+            if content.first() == Some(&'>') {
+                true
+            } else if content.is_empty()
+                || content.starts_with(&['#', ' '])
+                || content.starts_with(&['-', ' '])
+                || content.starts_with(&['*', ' '])
+                || content.starts_with(&['`', '`', '`'])
+            {
+                false
+            } else {
+                was_quoted
+            }
         };
-        let mut quoted = starts_quoted(0);
+        let mut quoted = line_state(0, false);
         let mut read_until = 0;
 
         self.tokens
@@ -412,7 +429,7 @@ impl Document {
                 let start = token.span.start.min(self.source.len());
                 for at in read_until..start {
                     if self.source[at] == '\n' {
-                        quoted = starts_quoted(at + 1);
+                        quoted = line_state(at + 1, quoted);
                     }
                 }
                 read_until = read_until.max(start);
@@ -1129,6 +1146,29 @@ mod tests {
         assert_eq!(
             quoted_words,
             ["A", "quoted", "line", "and", "one", "more", "Indented"]
+        );
+    }
+
+    #[test]
+    fn a_lazy_line_continues_a_block_quotation() {
+        let text = "> She said so.\nMaybe that helps.\n\nAfter the quote.";
+        let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+        let words: Vec<_> = document
+            .get_tokens()
+            .iter()
+            .zip(document.block_quoted())
+            .filter(|(token, _)| token.kind.is_word())
+            .map(|(token, quoted)| (document.get_span_content_str(&token.span), quoted))
+            .collect();
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "Maybe" && *quoted)
+        );
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "After" && !quoted)
         );
     }
 

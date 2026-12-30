@@ -16,6 +16,7 @@ pub struct DocumentState {
     pub language_id: Option<String>,
     pub ignored_lints: IgnoredLints,
     pub uri: Uri,
+    pub version: Option<i32>,
 }
 
 impl DocumentState {
@@ -51,6 +52,7 @@ impl DocumentState {
         &mut self,
         range: Range,
         code_action_config: &CodeActionConfig,
+        versioned: bool,
     ) -> Vec<CodeActionOrCommand> {
         let temp = self.linter.config.clone();
         self.linter.config.fill_with_curated();
@@ -73,7 +75,13 @@ impl DocumentState {
             .into_iter()
             .filter(|lint| lint.span.overlaps_with(span))
             .flat_map(|lint| {
-                lint_to_code_actions(&lint, &self.uri, &self.document, code_action_config)
+                lint_to_code_actions(
+                    &lint,
+                    &self.uri,
+                    &self.document,
+                    code_action_config,
+                    versioned.then_some(self.version).flatten(),
+                )
             })
             .collect();
 
@@ -108,6 +116,7 @@ impl Default for DocumentState {
             language_id: Default::default(),
             ignored_lints: Default::default(),
             uri: "https://example.net".parse().unwrap(),
+            version: None,
         }
     }
 }
@@ -138,7 +147,7 @@ mod tests {
             );
 
             let actions =
-                state.generate_code_actions(Range::default(), &CodeActionConfig::default());
+                state.generate_code_actions(Range::default(), &CodeActionConfig::default(), false);
             let expected = is_offered.then(|| {
                 CodeActionOrCommand::Command(Command::new(
                     "Open URL".to_string(),

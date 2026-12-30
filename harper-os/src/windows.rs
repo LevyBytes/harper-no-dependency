@@ -148,6 +148,87 @@ unsafe extern "system" {
         template: *mut c_void,
     ) -> *mut c_void;
 
+    fn FindFirstStreamW(
+        file: *const u16,
+        level: u32,
+        data: *mut StreamData,
+        flags: u32,
+    ) -> *mut c_void;
+    fn FindNextStreamW(search: *mut c_void, data: *mut StreamData) -> i32;
+    fn FindClose(search: *mut c_void) -> i32;
+
+}
+
+#[repr(C)]
+struct StreamData {
+    _size: i64,
+    name: [u16; 296],
+}
+
+struct StreamSearch(*mut c_void);
+
+impl Drop for StreamSearch {
+    fn drop(&mut self) {
+        // SAFETY: this is the search handle returned by FindFirstStreamW.
+        unsafe { FindClose(self.0) };
+    }
+}
+
+/// Copy every named data stream before replacing a file. The unnamed stream is the main
+/// content, which the caller has already written. Failure leaves the original untouched.
+pub fn copy_alternate_streams(from: &Path, to: &Path) -> io::Result<()> {
+    let path = wide(from)?;
+    let mut data = StreamData {
+        _size: 0,
+        name: [0; 296],
+    };
+    // SAFETY: `path` ends in zero and `data` has the documented layout and room.
+    let handle = unsafe { FindFirstStreamW(path.as_ptr(), 0, &mut data, 0) };
+    if handle == (-1isize as *mut c_void) {
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(38) {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                error.kind(),
+                format!("listing file streams: {error}"),
+            ))
+        };
+    }
+    let _search = StreamSearch(handle);
+    loop {
+        let length = data
+            .name
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(data.name.len());
+        let name = OsString::from_wide(&data.name[..length]);
+        if name != "::$DATA" {
+            let mut old_stream = from.as_os_str().to_os_string();
+            old_stream.push(&name);
+            let mut new_stream = to.as_os_str().to_os_string();
+            new_stream.push(&name);
+            let mut old_stream = std::fs::File::open(PathBuf::from(old_stream))?;
+            let mut new_stream = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(PathBuf::from(new_stream))?;
+            io::copy(&mut old_stream, &mut new_stream)?;
+            new_stream.sync_all()?;
+        }
+        // SAFETY: the search handle remains open and `data` has room for the next result.
+        if unsafe { FindNextStreamW(handle, &mut data) } == 0 {
+            let error = io::Error::last_os_error();
+            return if error.raw_os_error() == Some(38) {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    error.kind(),
+                    format!("continuing file stream list: {error}"),
+                ))
+            };
+        }
+    }
 }
 
 /// The path as Windows takes it, with a zero at its end.

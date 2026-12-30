@@ -1168,6 +1168,7 @@ mod tests {
     fn leaves_block_quotations_alone() {
         assert_lint_count("> Maybe that helps.", MarkWordChoice, 0);
         assert_lint_count("> She said so.\n> Maybe that helps.\n", MarkWordChoice, 0);
+        assert_lint_count("> She said so.\nMaybe that helps.\n", MarkWordChoice, 0);
         assert_eq!(
             reworded("> She said so.\n\nMaybe that helps."),
             "> She said so.\n\nPerhaps that helps."

@@ -1,0 +1,11 @@
+expr main <([the, a] list of NOUN are), are>
+
+let message "The subject `list` is singular, so use `is`."
+let description "Checks `a/the list of ... are` for agreement with the singular head."
+let kind "Agreement"
+let becomes "is"
+let strategy "MatchCase"
+
+test "The list of items are on the table." "The list of items is on the table."
+test "The lists of items are on the table." "The lists of items are on the table."
+test "The list of items is on the table." "The list of items is on the table."

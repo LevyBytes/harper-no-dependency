@@ -1717,6 +1717,7 @@ Caesar/ONSg
 Cage/Og
 Cagney/Og
 Cahokia/Og
+Cai/Og
 Caiaphas/Og
 Cain/OgS
 Cairo/Og
@@ -3853,6 +3854,7 @@ Gangtok/Og
 Gansu/Og
 Gantry/g
 Ganymede/ONg
+Gao/Og
 Gap/Og
 Garbo/g
 Garcia/Og
@@ -4817,6 +4819,7 @@ IMNSHO/
 IMO/NO
 IN/ON4              # US state (Indiana)
 ING/g
+INP/NO              # Interaction to Next Paint
 INRI
 INS/NO
 IO                  # input output

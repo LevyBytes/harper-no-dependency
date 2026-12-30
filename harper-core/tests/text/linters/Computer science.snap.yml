@@ -178,9 +178,9 @@ Message: |
          |                                                   ^~~~~ Did you mean to spell `ENIAC` this way?
       84 | to refer to the machines rather than their human predecessors. As it became
 Suggest:
-  - Replace with: “Epic”
-  - Replace with: “Enact”
-  - Replace with: “Denial”
+  - Replace with: “EPIC”
+  - Replace with: “ENACT”
+  - Replace with: “DENIAL”
 
 
 
@@ -683,7 +683,7 @@ Message: |
 Suggest:
   - Replace with: “WI”
   - Replace with: “WC”
-  - Replace with: “We”
+  - Replace with: “WE”
 
 
 
@@ -769,9 +769,9 @@ Message: |
      216 | that they are theory, abstraction (modeling), and design. Amnon H. Eden
          |                                                                 ^~ Did you mean to spell `H.` this way?
 Suggest:
-  - Replace with: “He”
+  - Replace with: “HE”
   - Replace with: “HUD”
-  - Replace with: “Hun”
+  - Replace with: “HUN”
 
 
 
@@ -785,15 +785,15 @@ Suggest:
 
 
 
-Lint:    Spelling (63 priority)
+Lint:    Spelling (32 priority)
 Message: |
      231 | implementing computing systems in hardware and software. CSAB, formerly called
          |                                                          ^~~~ Did you mean to spell `CSAB` this way?
      232 | Computing Sciences Accreditation Board—which is made up of representatives of
 Suggest:
-  - Replace with: “Crab”
-  - Replace with: “Club”
-  - Replace with: “Cab”
+  - Replace with: “CRAB”
+  - Replace with: “CLUB”
+  - Replace with: “CAB”
 
 
 
@@ -846,7 +846,7 @@ Message: |
 Suggest:
   - Replace with: “CSS”
   - Replace with: “CSV”
-  - Replace with: “Clay”
+  - Replace with: “CLAY”
 
 
 

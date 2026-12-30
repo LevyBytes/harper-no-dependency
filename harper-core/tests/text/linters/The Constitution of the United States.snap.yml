@@ -51,8 +51,8 @@ Message: |
          |             ^~ Did you mean to spell `I.` this way?
 Suggest:
   - Replace with: “I”
-  - Replace with: “Id”
-  - Replace with: “If”
+  - Replace with: “ID”
+  - Replace with: “IF”
 
 
 
@@ -1685,9 +1685,9 @@ Message: |
      663 | ## Article. V.
          |             ^~ Did you mean to spell `V.` this way?
 Suggest:
-  - Replace with: “Vi”
+  - Replace with: “VI”
   - Replace with: “VA”
-  - Replace with: “Vb”
+  - Replace with: “VB”
 
 
 

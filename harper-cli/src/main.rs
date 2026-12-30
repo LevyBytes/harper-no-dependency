@@ -67,6 +67,9 @@ enum Args {
         /// The text or file you wish to grammar check. If not provided, it will be read from
         /// standard input.
         inputs: Vec<AnyInput>,
+        /// Read this exact path as a file, even if it does not exist yet. May be repeated.
+        #[arg(long)]
+        file: Vec<PathBuf>,
         /// Whether to merely print out the number of errors encountered,
         /// without further details. Only valid with the default output format.
         #[arg(short, long, conflicts_with = "format")]
@@ -309,7 +312,8 @@ fn main() -> harper_error::Result<()> {
 
     match cli.command {
         Args::Lint {
-            inputs,
+            mut inputs,
+            file,
             count,
             ignore,
             only,
@@ -327,6 +331,11 @@ fn main() -> harper_error::Result<()> {
             seed,
             no_parallel,
         } => {
+            inputs.extend(file.into_iter().map(|path| {
+                AnyInput::from(SingleInput::from(
+                    crate::input::single_input::FileInput::from_path_unchecked(&path),
+                ))
+            }));
             let dialect = parse_dialect(&dialect_str)
                 .map_err(|e| message!("Invalid dialect '{}': {}", dialect_str, e))?;
 

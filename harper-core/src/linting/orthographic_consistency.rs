@@ -66,6 +66,17 @@ impl ExprLinter for OrthographicConsistency {
 
         let chars = word.get_ch(source);
 
+        // In Node.js, `js` is part of the product name, not the initials JS.
+        if chars == ['j', 's']
+            && word.span.start >= 5
+            && source[word.span.start - 5..word.span.start]
+                .iter()
+                .collect::<String>()
+                .eq_ignore_ascii_case("node.")
+        {
+            return None;
+        }
+
         if self.dict.contains_exact_word(chars) {
             // Exit if the dictionary contains the exact word.
             return None;
@@ -184,9 +195,18 @@ mod tests {
         assert_good_and_bad_suggestions, assert_lint_count, assert_no_lints,
         assert_suggestion_result,
     };
+
     use crate::spell::FstDictionary;
 
     use super::OrthographicConsistency;
+
+    #[test]
+    fn surname_casing_is_not_an_initialism() {
+        assert_no_lints(
+            "Cai and Gao wrote the paper.",
+            OrthographicConsistency::default(),
+        );
+    }
 
     fn curated_linter() -> LintGroup {
         LintGroup::new_curated(FstDictionary::curated(), Dialect::American)

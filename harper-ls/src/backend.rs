@@ -58,6 +58,7 @@ pub struct Backend {
     config: Arc<RwLock<Config>>,
     stats: Arc<RwLock<Stats>>,
     doc_state: Arc<Mutex<HashMap<Uri, DocumentState>>>,
+    supports_document_changes: Arc<AtomicBool>,
     /// Every thread that waits to publish the diagnostics of a document. It stops when its sender
     /// is dropped.
     pending_diagnostics: Arc<Mutex<HashMap<Uri, Sender<()>>>>,
@@ -71,6 +72,7 @@ impl Backend {
             stats: Arc::new(RwLock::new(Stats::new())),
             config: Arc::new(RwLock::new(config)),
             doc_state: Arc::new(Mutex::new(HashMap::new())),
+            supports_document_changes: Arc::new(AtomicBool::new(false)),
             pending_diagnostics: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -425,7 +427,8 @@ impl Backend {
             return Ok(Vec::new());
         };
 
-        Ok(doc_state.generate_code_actions(range, &code_action_config))
+        let versioned = self.supports_document_changes.load(Ordering::Relaxed);
+        Ok(doc_state.generate_code_actions(range, &code_action_config, versioned))
     }
 
     fn publish_diagnostics(&self, uri: &Uri) {
@@ -519,6 +522,16 @@ impl Backend {
 
 impl LanguageServer for Backend {
     fn initialize(&self, params: InitializeParams) -> JsonResult<InitializeResult> {
+        let versioned = params
+            .capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.get("workspace"))
+            .and_then(|workspace| workspace.get("workspaceEdit"))
+            .and_then(|edits| edits.get("documentChanges"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        self.supports_document_changes
+            .store(versioned, Ordering::Relaxed);
         // Set on every attempt, so a cancelled attempt's root does not outlast a retry.
         let root = params
             .workspace_folders
@@ -599,13 +612,21 @@ impl LanguageServer for Backend {
     }
 
     fn did_open(&self, params: DidOpenTextDocumentParams) {
-        self.update_document(
+        let updated = self.update_document(
             &params.text_document.uri,
             &params.text_document.text,
             Some(&params.text_document.language_id),
-        )
-        .map_err(|err| error!("{err}"))
-        .err();
+        );
+        if let Err(err) = updated {
+            error!("{err}");
+        } else if let Some(document) = self
+            .doc_state
+            .lock()
+            .unwrap()
+            .get_mut(&params.text_document.uri)
+        {
+            document.version = Some(params.text_document.version);
+        }
 
         self.publish_diagnostics_immediately(&params.text_document.uri);
     }
@@ -615,8 +636,16 @@ impl LanguageServer for Backend {
             return;
         };
 
-        if let Err(err) = self.update_document(&params.text_document.uri, &last.text, None) {
-            error!("{err}")
+        let updated = self.update_document(&params.text_document.uri, &last.text, None);
+        if let Err(err) = updated {
+            error!("{err}");
+        } else if let Some(document) = self
+            .doc_state
+            .lock()
+            .unwrap()
+            .get_mut(&params.text_document.uri)
+        {
+            document.version = Some(params.text_document.version);
         }
 
         let delay_ms = self.config.read().unwrap().diagnostic_delay_ms;
