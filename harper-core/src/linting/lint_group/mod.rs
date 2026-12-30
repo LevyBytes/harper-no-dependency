@@ -506,43 +506,29 @@ impl LintGroup {
     /// Merge the contents of another [`LintGroup`] into this one.
     pub fn merge_from(&mut self, other: LintGroup) {
         self.config.merge_from(other.config);
-
-        if let Some((conflicting_key, _)) = other.linters.iter().find(|(k, _)| self.contains_key(k))
-        {
-            if self.clashing_linter_names.is_none() {
-                self.clashing_linter_names = Some(vec![conflicting_key.clone()]);
-            } else if let Some(clashing_names) = &mut self.clashing_linter_names {
-                clashing_names.push(conflicting_key.clone());
-            }
+        for (name, linter) in other.linters {
+            self.remove_for_replacement(&name);
+            self.linters.insert(name, linter);
         }
-        self.linters.extend(other.linters);
-
-        if let Some((conflicting_key, _)) = other
-            .chunk_expr_linters
-            .iter()
-            .find(|(k, _)| self.contains_key(k))
-        {
-            if self.clashing_linter_names.is_none() {
-                self.clashing_linter_names = Some(vec![conflicting_key.clone()]);
-            } else if let Some(clashing_names) = &mut self.clashing_linter_names {
-                clashing_names.push(conflicting_key.clone());
-            }
+        for (name, linter) in other.chunk_expr_linters {
+            self.remove_for_replacement(&name);
+            self.chunk_expr_linters.insert(name, linter);
         }
-        self.chunk_expr_linters.extend(other.chunk_expr_linters);
-
-        if let Some((conflicting_key, _)) = other
-            .sentence_expr_linters
-            .iter()
-            .find(|(k, _)| self.contains_key(k))
-        {
-            if self.clashing_linter_names.is_none() {
-                self.clashing_linter_names = Some(vec![conflicting_key.clone()]);
-            } else if let Some(clashing_names) = &mut self.clashing_linter_names {
-                clashing_names.push(conflicting_key.clone());
-            }
+        for (name, linter) in other.sentence_expr_linters {
+            self.remove_for_replacement(&name);
+            self.sentence_expr_linters.insert(name, linter);
         }
-        self.sentence_expr_linters
-            .extend(other.sentence_expr_linters);
+    }
+
+    fn remove_for_replacement(&mut self, name: &str) {
+        let existed = self.linters.remove(name).is_some()
+            | self.chunk_expr_linters.remove(name).is_some()
+            | self.sentence_expr_linters.remove(name).is_some();
+        if existed {
+            self.clashing_linter_names
+                .get_or_insert_with(Vec::new)
+                .push(name.to_owned());
+        }
     }
 
     pub fn iter_keys(&self) -> impl Iterator<Item = &str> {
@@ -1329,6 +1315,34 @@ mod tests {
                     "{text}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_pack_replaces_an_uncached_curated_rule_by_name() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        let mut pack = LintGroup::empty();
+        let replacement = WeirLinter::new(
+            "expr main <(purple elephant), purple>\nlet message \"Prefer blue\"\nlet description \"Only checks purple elephant\"\nlet kind \"WordChoice\"\nlet becomes \"blue\"\nlet strategy \"MatchCase\"",
+        )
+        .unwrap()
+        .into_chunk_linter()
+        .ok()
+        .unwrap();
+        pack.add_chunk_expr_linter("TheMy", replacement);
+        pack.config.set_rule_enabled("TheMy", true);
+        group.merge_from(pack);
+
+        for (text, expected) in [
+            ("Your the best person.", 0),
+            ("The purple elephant is here.", 1),
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let count = group
+                .organized_lints(&document)
+                .get("TheMy")
+                .map_or(0, Vec::len);
+            assert_eq!(count, expected, "{text}");
         }
     }
 

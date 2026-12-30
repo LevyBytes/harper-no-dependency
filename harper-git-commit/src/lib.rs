@@ -23,6 +23,10 @@ impl Default for GitCommitParser {
 }
 
 impl Parser for GitCommitParser {
+    fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
+        self.inner.html_reset_positions(source)
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         self.parse_with_html_ranges(source).0
     }

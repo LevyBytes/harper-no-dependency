@@ -749,6 +749,23 @@ pub mod tests {
     }
 
     #[test]
+    fn a_filtered_anchor_uses_the_declared_sentence_scope() {
+        let source = r#"
+            expr main <(foo bar), (^foo)>
+            let message "Use baz."
+            let description "Test filtered sentence anchors."
+            let kind "WordChoice"
+            let becomes "baz"
+            let strategy "MatchCase"
+            let scope "Sentence"
+
+            test "foo bar." "baz bar."
+            test "Earlier foo bar." "Earlier foo bar."
+        "#;
+        assert_passes_all(&mut WeirLinter::new(source).unwrap());
+    }
+
+    #[test]
     fn invalid_scope_errors() {
         let source = r#"
             expr main one

@@ -61,7 +61,18 @@ impl Parser for JavaDoc {
             token.span.push_by(actual.start);
         }
 
-        super::jsdoc::mark_inline_tags(&mut tokens);
+        let inline_tags = super::jsdoc::mark_inline_tags(&mut tokens);
+        let mut html_ranges = Vec::new();
+        let mut at = actual.start;
+        for tag in inline_tags {
+            if at < tag.start {
+                html_ranges.push(Span::new(at, tag.start));
+            }
+            at = at.max(tag.end);
+        }
+        if at < actual.end {
+            html_ranges.push(Span::new(at, actual.end));
+        }
 
         // Mark @tags as unlintable
         for i in 3..tokens.len() {
@@ -78,6 +89,6 @@ impl Parser for JavaDoc {
             }
         }
 
-        (tokens, vec![actual])
+        (tokens, html_ranges)
     }
 }

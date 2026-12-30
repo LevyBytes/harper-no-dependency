@@ -45,11 +45,12 @@ impl Expr for Filter {
         for step in self.steps.iter().skip(1) {
             let mut found = false;
 
-            for i in 0..result.len() {
-                let step_res = step.run(i, result.get_content(tokens), source);
-
-                if let Some(step) = step_res {
-                    result = step.pushed_by(result.start);
+            for cursor in result.start..result.end {
+                if let Some(step) = step.run(cursor, tokens, source)
+                    && step.start >= result.start
+                    && step.end <= result.end
+                {
+                    result = step;
                     found = true;
                     break;
                 }
@@ -61,5 +62,32 @@ impl Expr for Filter {
         }
 
         Some(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Filter;
+    use crate::Document;
+    use crate::expr::{AnchorStart, Expr, ExprExt, SequenceExpr};
+
+    #[test]
+    fn an_anchor_inside_a_filter_uses_the_original_token_boundary() {
+        let filter = Filter::new([
+            Box::new(SequenceExpr::word_seq(&["foo", "bar"])) as Box<dyn Expr>,
+            Box::new(
+                SequenceExpr::default()
+                    .then(AnchorStart)
+                    .then_any_capitalization_of("foo"),
+            ),
+        ]);
+        for (text, expected) in [("foo bar.", 1), ("Earlier foo bar.", 0)] {
+            let document = Document::new_plain_english_curated(text);
+            assert_eq!(
+                filter.iter_matches_in_doc(&document).count(),
+                expected,
+                "{text}"
+            );
+        }
     }
 }

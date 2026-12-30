@@ -42,6 +42,11 @@ impl LiterateHaskellParser {
 }
 
 impl Parser for LiterateHaskellParser {
+    fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
+        Mask::new(LiterateHaskellMasker::text_only(), self.inner.clone())
+            .html_reset_positions(source)
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         self.parse_with_html_ranges(source).0
     }

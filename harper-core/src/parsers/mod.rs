@@ -25,6 +25,7 @@ pub enum MarkupFormat {
     PlainText,
     Markdown,
     Html,
+    IsolatedHtml,
 }
 
 pub trait Parser: LSend {
@@ -33,6 +34,11 @@ pub trait Parser: LSend {
     /// Return HTML spans found while parsing, when the parser understands markup.
     fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         (self.parse(source), Vec::new())
+    }
+
+    /// Positions where live HTML state must restart between masked source regions.
+    fn html_reset_positions(&self, _source: &[char]) -> Vec<usize> {
+        Vec::new()
     }
 
     fn markup_format(&self) -> MarkupFormat {
@@ -52,6 +58,10 @@ macro_rules! impl_parser_for_pointer {
 
             fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
                 (**self).parse_with_html_ranges(source)
+            }
+
+            fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
+                (**self).html_reset_positions(source)
             }
 
             fn markup_format(&self) -> MarkupFormat {

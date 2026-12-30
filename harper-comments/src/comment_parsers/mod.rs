@@ -36,6 +36,37 @@ fn is_comment_character(c: char) -> bool {
     matches!(c, '#' | '-' | '/' | '*' | '!')
 }
 
+/// Track Markdown fences across comment lines, which are parsed separately for tokens.
+#[derive(Default)]
+struct FenceState {
+    open: Option<(char, usize)>,
+}
+
+impl FenceState {
+    /// Whether this line belongs to a fence, including its opening and closing marks.
+    fn protects(&mut self, line: &[char]) -> bool {
+        let content = without_initiators(line).get_content(line);
+        let marker = content.first().copied();
+        let count = marker.map_or(0, |marker| {
+            content.iter().take_while(|c| **c == marker).count()
+        });
+        if let Some((open, length)) = self.open {
+            if marker == Some(open)
+                && count >= length
+                && content[count..].iter().all(|c| c.is_whitespace())
+            {
+                self.open = None;
+            }
+            return true;
+        }
+        if matches!(marker, Some('`' | '~')) && count >= 3 {
+            self.open = Some((marker.unwrap(), count));
+            return true;
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::without_initiators;

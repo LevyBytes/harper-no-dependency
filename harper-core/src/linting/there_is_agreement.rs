@@ -215,7 +215,8 @@ fn get_irregular_singular(plural: &[char]) -> Option<Vec<char>> {
         .map(|s| s.chars().collect())
 }
 
-fn noun_suggestion(
+fn noun_suggestion<D: Dictionary>(
+    dict: &D,
     replacement: Vec<char>,
     template: &[char],
     original_noun: &[char],
@@ -225,6 +226,9 @@ fn noun_suggestion(
     // The acronym stays capitalized, while the regular plural suffix is lowercase.
     if original_noun.len() > 1
         && original_noun.iter().all(|c| c.is_ascii_uppercase())
+        && dict
+            .get_correct_capitalization_of(original_noun)
+            .is_some_and(|canonical| canonical.iter().all(|c| c.is_ascii_uppercase()))
         && new_noun.len() == original_noun.len() + 1
         && new_noun[..original_noun.len()]
             .iter()
@@ -333,7 +337,7 @@ fn handle_statement<D: Dictionary>(
         .into_iter()
         .zip(new_nouns.iter())
         .map(|(replacement, (noun, _))| {
-            noun_suggestion(replacement, replacement_template, orig_noun, noun)
+            noun_suggestion(dict, replacement, replacement_template, orig_noun, noun)
         })
         .collect();
 
@@ -500,7 +504,7 @@ fn handle_question<D: Dictionary>(
         .into_iter()
         .zip(new_nouns.iter())
         .map(|(replacement, (noun, _))| {
-            noun_suggestion(replacement, replacement_template, orig_noun, noun)
+            noun_suggestion(dict, replacement, replacement_template, orig_noun, noun)
         })
         .collect::<Vec<_>>();
 
@@ -545,6 +549,22 @@ mod tests {
             test_linter(),
             &["Are there URLs?"],
             &["Is there a URL?", "Is there an URL?"],
+        );
+    }
+
+    #[test]
+    fn uppercase_ordinary_nouns_keep_uppercase_plural_suffixes() {
+        assert_good_and_bad_suggestions(
+            "THERE ARE CAR.",
+            test_linter(),
+            &["THERE ARE CARS."],
+            &["THERE ARE CARs."],
+        );
+        assert_good_and_bad_suggestions(
+            "ARE THERE CAR?",
+            test_linter(),
+            &["ARE THERE CARS?"],
+            &["ARE THERE CARs?"],
         );
     }
 

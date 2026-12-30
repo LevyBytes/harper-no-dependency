@@ -4,7 +4,7 @@ use harper_core::Token;
 use harper_core::parsers::{MarkdownOptions, Parser};
 
 use super::jsdoc::JsDoc;
-use super::without_initiators;
+use super::{FenceState, without_initiators};
 
 #[derive(Clone)]
 pub struct Solidity {
@@ -29,11 +29,15 @@ impl Parser for Solidity {
     fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         let mut tokens = Vec::new();
         let mut html_ranges = Vec::new();
+        let mut fence = FenceState::default();
+        let mut inline_tag_open = false;
 
         let mut chars_traversed = 0;
 
         for line in source.split(|c| *c == '\n') {
-            let (mut new_tokens, new_ranges) = parse_line(line, self.inner.clone());
+            let protected = fence.protects(line);
+            let (mut new_tokens, mut new_ranges) = parse_line(line, self.inner.clone());
+            super::jsdoc::retain_outside_inline_tags(line, &mut new_ranges, &mut inline_tag_open);
 
             if chars_traversed + line.len() < source.len() {
                 new_tokens.push(Token::new(
@@ -45,10 +49,12 @@ impl Parser for Solidity {
             new_tokens
                 .iter_mut()
                 .for_each(|t| t.span.push_by(chars_traversed));
-            html_ranges.extend(new_ranges.into_iter().map(|mut range| {
-                range.push_by(chars_traversed);
-                range
-            }));
+            if !protected {
+                html_ranges.extend(new_ranges.into_iter().map(|mut range| {
+                    range.push_by(chars_traversed);
+                    range
+                }));
+            }
 
             chars_traversed += line.len() + 1;
             tokens.append(&mut new_tokens);

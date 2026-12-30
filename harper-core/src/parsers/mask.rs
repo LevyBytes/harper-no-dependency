@@ -27,6 +27,23 @@ where
     M: Masker,
     P: Parser,
 {
+    fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
+        let mask = self.masker.create_mask(source);
+        let mut positions = Vec::new();
+        for (index, (span, content)) in mask.iter_allowed(source).enumerate() {
+            if index > 0 {
+                positions.push(span.start);
+            }
+            positions.extend(
+                self.parser
+                    .html_reset_positions(content)
+                    .into_iter()
+                    .map(|position| span.start + position),
+            );
+        }
+        positions
+    }
+
     fn markup_format(&self) -> super::MarkupFormat {
         self.parser.markup_format()
     }

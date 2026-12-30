@@ -3,7 +3,7 @@ use harper_core::Span;
 use harper_core::Token;
 use harper_core::parsers::{Markdown, MarkdownOptions, Parser};
 
-use super::without_initiators;
+use super::{FenceState, without_initiators};
 
 #[derive(Clone)]
 pub struct Lua {
@@ -28,10 +28,12 @@ impl Parser for Lua {
     fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         let mut tokens = Vec::new();
         let mut html_ranges = Vec::new();
+        let mut fence = FenceState::default();
 
         let mut chars_traversed = 0;
 
         for line in source.split(|c| *c == '\n') {
+            let protected = fence.protects(line);
             if starts_with_prefix(line) {
                 tokens.push(Token::new(
                     Span::empty(chars_traversed),
@@ -53,10 +55,12 @@ impl Parser for Lua {
             new_tokens
                 .iter_mut()
                 .for_each(|t| t.span.push_by(chars_traversed));
-            html_ranges.extend(new_ranges.into_iter().map(|mut range| {
-                range.push_by(chars_traversed);
-                range
-            }));
+            if !protected {
+                html_ranges.extend(new_ranges.into_iter().map(|mut range| {
+                    range.push_by(chars_traversed);
+                    range
+                }));
+            }
 
             chars_traversed += line.len() + 1;
             tokens.append(&mut new_tokens);

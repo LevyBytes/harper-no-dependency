@@ -20,8 +20,15 @@ impl<D: Dictionary> IsolateEnglish<D> {
 }
 
 impl<D: Dictionary> Parser for IsolateEnglish<D> {
+    fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
+        self.inner.html_reset_positions(source)
+    }
+
     fn markup_format(&self) -> super::MarkupFormat {
-        self.inner.markup_format()
+        match self.inner.markup_format() {
+            super::MarkupFormat::Html => super::MarkupFormat::IsolatedHtml,
+            format => format,
+        }
     }
 
     fn parse(&self, source: &[char]) -> Vec<Token> {

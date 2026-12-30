@@ -20,6 +20,7 @@ pub struct Document {
     tokens: Vec<Token>,
     markup_format: MarkupFormat,
     html_ranges: Vec<Span<char>>,
+    html_reset_positions: Vec<usize>,
 }
 
 impl Default for Document {
@@ -75,12 +76,19 @@ impl Document {
         dictionary: &impl Dictionary,
     ) -> Self {
         let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
+        let mut html_reset_positions = if html_ranges.len() > 1 {
+            parser.html_reset_positions(&source)
+        } else {
+            Vec::new()
+        };
+        html_reset_positions.sort_unstable();
 
         let mut document = Self {
             source,
             tokens,
             markup_format: parser.markup_format(),
             html_ranges,
+            html_reset_positions,
         };
         document.parse(dictionary);
 
@@ -107,11 +115,18 @@ impl Document {
     pub(crate) fn new_basic_tokenize(text: &str, parser: &impl Parser) -> Self {
         let source: Lrc<_> = text.chars().collect();
         let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
+        let mut html_reset_positions = if html_ranges.len() > 1 {
+            parser.html_reset_positions(&source)
+        } else {
+            Vec::new()
+        };
+        html_reset_positions.sort_unstable();
         let mut document = Self {
             source,
             tokens,
             markup_format: parser.markup_format(),
             html_ranges,
+            html_reset_positions,
         };
         document.apply_fixups();
         document
@@ -559,6 +574,10 @@ impl Document {
 
     pub(crate) fn html_ranges(&self) -> &[Span<char>] {
         &self.html_ranges
+    }
+
+    pub(crate) fn html_reset_positions(&self) -> &[usize] {
+        &self.html_reset_positions
     }
 
     pub fn get_tokens(&self) -> &[Token] {

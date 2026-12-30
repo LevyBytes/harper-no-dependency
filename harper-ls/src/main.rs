@@ -58,13 +58,24 @@ mod markup_tests {
     use harper_core::{
         Dialect, Document,
         linting::LintGroup,
-        parsers::{MarkdownOptions, Parser},
+        parsers::{IsolateEnglish, MarkdownOptions, Parser},
         spell::FstDictionary,
     };
     use harper_git_commit::GitCommitParser;
     use harper_html::HtmlParser;
     use harper_jjdescription::JJDescriptionParser;
     use harper_literate_haskell::LiterateHaskellParser;
+
+    fn residue_count(text: &str, parser: &impl Parser) -> usize {
+        let document = Document::new_curated(text, parser);
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        group.set_all_rules_to(Some(false));
+        group.config.set_rule_enabled("MarkChatbotResidue", true);
+        group
+            .organized_lints(&document)
+            .get("MarkChatbotResidue")
+            .map_or(0, Vec::len)
+    }
 
     #[test]
     fn masked_markup_parsers_keep_live_html_links() {
@@ -164,6 +175,8 @@ mod markup_tests {
             "<a data.href=\"https://example.com/?utm_source=openai\">Docs</a>",
             "<a caféhref=\"https://example.com/?utm_source=openai\">Docs</a>",
             "<svg><![CDATA[<a href=\"https://example.com/?utm_source=openai\">]]></svg>",
+            "<pre><!-- </pre> --><a href=\"https://example.com/?utm_source=openai\">Docs</a></pre>",
+            "<code><code>inner</code><a href=\"https://example.com/?utm_source=openai\">Docs</a></code>",
         ] {
             let document = Document::new_curated(text, &HtmlParser::default());
             let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
@@ -177,5 +190,53 @@ mod markup_tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn comment_markup_keeps_inline_tags_fences_and_raw_containers() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        let cases = [
+            ("java", format!("/** {{@code {link}}} */")),
+            ("javascript", format!("/** {{@code {link}}} */")),
+            (
+                "javascript",
+                format!("/**\n * {{@code\n * {link}\n * }}\n */"),
+            ),
+            (
+                "javascript",
+                format!("/**\n * ```html\n * {link}\n * ```\n */"),
+            ),
+            ("rust", format!("/// <script>\n/// {link}\n/// </script>")),
+            (
+                "rust",
+                format!("/// ````html\n/// ```\n/// {link}\n/// ````"),
+            ),
+            ("lua", format!("-- ```html\n-- {link}\n-- ```")),
+            ("solidity", format!("// ```html\n// {link}\n// ```")),
+            ("solidity", format!("/* {{@code\n * {link}\n * }} */")),
+        ];
+        for (language, text) in cases {
+            let parser =
+                CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
+            assert_eq!(residue_count(&text, &parser), 0, "{language}: {text}");
+        }
+        let separate_comments = format!("/// <script>\nlet x = 1;\n/// {link}");
+        let parser =
+            CommentParser::new_from_language_id("rust", MarkdownOptions::default()).unwrap();
+        assert_eq!(residue_count(&separate_comments, &parser), 1);
+        let same_line = format!("/* <script> */ let x = 1; /* {link} */");
+        assert_eq!(residue_count(&same_line, &parser), 1);
+    }
+
+    #[test]
+    fn language_isolation_filters_html_links_by_their_text() {
+        let tracked = "https://example.com/?utm_source=openai";
+        let spanish = format!("<a href=\"{tracked}\">Este enlace debería quedar sin cambios</a>");
+        let english =
+            format!("<a href=\"{tracked}\">Read these project notes and usage details</a>");
+        let parser = IsolateEnglish::new(Box::new(HtmlParser::default()), FstDictionary::curated());
+        assert_eq!(residue_count(&spanish, &parser), 0);
+        assert_eq!(residue_count(&english, &parser), 1);
+        assert_eq!(residue_count(&format!("{spanish}\n{english}"), &parser), 1);
     }
 }

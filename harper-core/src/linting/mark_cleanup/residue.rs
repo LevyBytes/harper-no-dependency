@@ -400,98 +400,157 @@ fn html_tag_end(source: &[char], from: usize, to: usize) -> Option<usize> {
     None
 }
 
-/// Scan one complete HTML region. Comments and raw-text elements can cross
-/// parser event or token boundaries, so this state must not restart per token.
-fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
-    let mut addresses = Vec::new();
-    let mut at = from;
-    let mut raw_element: Option<String> = None;
-    while at < to {
-        if source[at] != '<' {
-            at += 1;
-            continue;
+#[derive(Clone, Copy)]
+struct HtmlAddress {
+    start: usize,
+    end: usize,
+    content_start: usize,
+    content_end: Option<usize>,
+}
+
+#[derive(Default)]
+struct HtmlScanState {
+    raw_element: Option<String>,
+    containers: Vec<String>,
+    in_comment: bool,
+    in_cdata: bool,
+    open_anchor: Vec<usize>,
+    addresses: Vec<HtmlAddress>,
+}
+
+impl HtmlScanState {
+    fn reset(&mut self) {
+        self.raw_element = None;
+        self.containers.clear();
+        self.in_comment = false;
+        self.in_cdata = false;
+        self.open_anchor.clear();
+    }
+
+    fn close_anchor(&mut self, at: usize) {
+        for index in self.open_anchor.drain(..) {
+            self.addresses[index].content_end = Some(at);
         }
-        if let Some(name) = raw_element.as_deref() {
-            let start = at + 2;
-            let end = start + name.len();
-            if source.get(at + 1) == Some(&'/')
-                && source.get(start..end).is_some_and(|letters| {
-                    letters
+    }
+
+    /// Scan only markup that the document parser identified as live HTML.
+    /// Protection and open anchors survive intervening text and comment prefixes.
+    fn scan(&mut self, source: &[char], from: usize, to: usize) {
+        let mut at = from;
+        while at < to {
+            if self.in_comment {
+                if at + 3 <= to && source[at..at + 3] == ['-', '-', '>'] {
+                    self.in_comment = false;
+                    at += 3;
+                } else {
+                    at += 1;
+                }
+                continue;
+            }
+            if self.in_cdata {
+                if at + 3 <= to && source[at..at + 3] == [']', ']', '>'] {
+                    self.in_cdata = false;
+                    at += 3;
+                } else {
+                    at += 1;
+                }
+                continue;
+            }
+            if source[at] != '<' {
+                at += 1;
+                continue;
+            }
+            if let Some(name) = self.raw_element.as_deref() {
+                let start = at + 2;
+                let end = start + name.len();
+                if source.get(at + 1) == Some(&'/')
+                    && end < to
+                    && source[start..end]
                         .iter()
                         .copied()
                         .map(|c| c.to_ascii_lowercase())
                         .eq(name.chars())
-                })
-                && source
-                    .get(end)
-                    .is_some_and(|c| c.is_whitespace() || *c == '>')
-                && let Some(after) = html_tag_end(source, end, to)
+                    && (source[end].is_whitespace() || source[end] == '>')
+                    && let Some(after) = html_tag_end(source, end, to)
+                {
+                    self.raw_element = None;
+                    at = after;
+                } else {
+                    at += 1;
+                }
+                continue;
+            }
+            if at + 4 <= to && source[at..at + 4] == ['<', '!', '-', '-'] {
+                self.in_comment = true;
+                at += 4;
+                continue;
+            }
+            if at + 9 <= to && source[at..at + 9] == ['<', '!', '[', 'C', 'D', 'A', 'T', 'A', '['] {
+                self.in_cdata = true;
+                at += 9;
+                continue;
+            }
+            let mut name_start = at + 1;
+            let closing = source.get(name_start) == Some(&'/');
+            if closing {
+                name_start += 1;
+            }
+            let mut name_end = name_start;
+            while name_end < to
+                && (source[name_end].is_ascii_alphanumeric()
+                    || matches!(source[name_end], '-' | ':'))
             {
-                raw_element = None;
-                at = after;
-            } else {
-                at += 1;
+                name_end += 1;
             }
-            continue;
-        }
-        if source.get(at..at + 4) == Some(&['<', '!', '-', '-']) {
-            at += 4;
-            while at + 2 < to && source[at..at + 3] != ['-', '-', '>'] {
+            if name_end == name_start {
                 at += 1;
+                continue;
             }
-            if at + 2 >= to {
+            let name: String = source[name_start..name_end]
+                .iter()
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            let Some(after) = html_tag_end(source, name_end, to) else {
                 break;
+            };
+            let code_container = matches!(name.as_str(), "pre" | "code" | "kbd" | "samp");
+            let raw_text = matches!(name.as_str(), "script" | "style" | "textarea" | "title");
+            if closing {
+                if self.containers.last().is_some_and(|open| open == &name) {
+                    self.containers.pop();
+                } else if self.containers.is_empty() && name == "a" {
+                    self.close_anchor(at);
+                }
+            } else if raw_text {
+                self.raw_element = Some(name);
+            } else if code_container {
+                self.containers.push(name);
+            } else if self.containers.is_empty() && name == "a" {
+                self.close_anchor(at);
+                for (start, end) in html_href_addresses_in_tag(source, at, after) {
+                    self.open_anchor.push(self.addresses.len());
+                    self.addresses.push(HtmlAddress {
+                        start,
+                        end,
+                        content_start: after,
+                        content_end: None,
+                    });
+                }
             }
-            at += 3;
-            continue;
+            at = after;
         }
-        if source.get(at..at + 9) == Some(&['<', '!', '[', 'C', 'D', 'A', 'T', 'A', '[']) {
-            at += 9;
-            while at + 2 < to && source[at..at + 3] != [']', ']', '>'] {
-                at += 1;
-            }
-            if at + 2 >= to {
-                break;
-            }
-            at += 3;
-            continue;
-        }
-        let mut name_start = at + 1;
-        let closing = source.get(name_start) == Some(&'/');
-        if closing {
-            name_start += 1;
-        }
-        let mut name_end = name_start;
-        while name_end < to
-            && (source[name_end].is_ascii_alphanumeric() || matches!(source[name_end], '-' | ':'))
-        {
-            name_end += 1;
-        }
-        if name_end == name_start {
-            at += 1;
-            continue;
-        }
-        let name: String = source[name_start..name_end]
-            .iter()
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
-        let Some(after) = html_tag_end(source, name_end, to) else {
-            break;
-        };
-        if !closing && name == "a" {
-            addresses.extend(html_href_addresses_in_tag(source, at, after));
-        }
-        if !closing
-            && matches!(
-                name.as_str(),
-                "script" | "style" | "textarea" | "title" | "pre" | "code" | "kbd" | "samp"
-            )
-        {
-            raw_element = Some(name);
-        }
-        at = after;
     }
-    addresses
+}
+
+#[cfg(test)]
+fn html_href_addresses(source: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut scanner = HtmlScanState::default();
+    scanner.scan(source, from, to);
+    scanner
+        .addresses
+        .into_iter()
+        .map(|address| (address.start, address.end))
+        .collect()
 }
 
 /// Use the parser that made the document to identify HTML regions. Markdown
@@ -504,7 +563,10 @@ fn html_markup_ranges(document: &Document) -> Vec<(usize, usize)> {
     if !source.contains(&'<') {
         return Vec::new();
     }
-    if document.markup_format() == MarkupFormat::Html {
+    if matches!(
+        document.markup_format(),
+        MarkupFormat::Html | MarkupFormat::IsolatedHtml
+    ) {
         return vec![(0, source.len())];
     }
     let mut ranges: Vec<(usize, usize)> = document
@@ -637,21 +699,46 @@ impl Linter for MarkChatbotResidue {
             }
         }
 
-        // HTML constructs can cross token boundaries. Scan each complete markup
-        // region once, after the ordinary text and Markdown link passes.
-        let mut html_covered_until = 0;
+        // HTML constructs cross parser events and comment prefixes, but a mask's
+        // next allowed chunk starts an unrelated HTML region.
+        let parser_breaks = document.html_reset_positions();
+        let mut html_scanner = HtmlScanState::default();
+        let mut last_end = 0;
         for (from, to) in html_ranges {
-            for (start, end) in html_href_addresses(source, from, to) {
-                let mut address = Address::default();
-                for at in start..end {
-                    if at >= html_covered_until
-                        && let Some(leftover) = link_parameter(source, at, true, address)
-                    {
-                        html_covered_until = leftover.1;
-                        found(leftover);
-                    }
-                    address.see(source[at], at);
+            if last_end > 0 {
+                let next_break = parser_breaks.partition_point(|at| *at < last_end);
+                if parser_breaks.get(next_break).is_some_and(|at| *at <= from) {
+                    html_scanner.reset();
                 }
+            }
+            html_scanner.scan(source, from, to);
+            last_end = to;
+        }
+
+        let mut html_covered_until = 0;
+        for link in html_scanner.addresses {
+            if document.markup_format() == crate::parsers::MarkupFormat::IsolatedHtml {
+                let Some(content_end) = link.content_end else {
+                    continue;
+                };
+                let first = tokens.partition_point(|token| token.span.end <= link.content_start);
+                if !tokens[first..]
+                    .iter()
+                    .take_while(|token| token.span.start < content_end)
+                    .any(|token| token.kind.is_word() && token.span.end <= content_end)
+                {
+                    continue;
+                }
+            }
+            let mut address = Address::default();
+            for at in link.start..link.end {
+                if at >= html_covered_until
+                    && let Some(leftover) = link_parameter(source, at, true, address)
+                {
+                    html_covered_until = leftover.1;
+                    found(leftover);
+                }
+                address.see(source[at], at);
             }
         }
         drop(found);
@@ -797,6 +884,27 @@ mod tests {
             )),
             format!("<a data.href=\"{tracking}\" href=\"https://example.com/\">Docs</a>")
         );
+    }
+
+    #[test]
+    fn html_code_containers_ignore_comments_and_nested_closing_tags() {
+        for text in [
+            "<pre><!-- </pre> --><a href=\"https://example.com/?utm_source=openai\">Docs</a></pre>",
+            "<code><code>inner</code><a href=\"https://example.com/?utm_source=openai\">Docs</a></code>",
+        ] {
+            let source: Vec<char> = text.chars().collect();
+            assert!(
+                html_href_addresses(&source, 0, source.len()).is_empty(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_html_code_protection_survives_intervening_markdown_text() {
+        let text =
+            "<code>example <a href=\"https://example.com/?utm_source=openai\">Docs</a></code>";
+        assert_eq!(cleaned_markdown(text), text);
     }
 
     #[test]

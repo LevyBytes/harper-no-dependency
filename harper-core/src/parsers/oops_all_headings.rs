@@ -14,6 +14,10 @@ impl<P: Parser + 'static> OopsAllHeadings<P> {
 }
 
 impl<P: Parser + 'static> Parser for OopsAllHeadings<P> {
+    fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
+        self.inner.html_reset_positions(source)
+    }
+
     fn markup_format(&self) -> super::MarkupFormat {
         self.inner.markup_format()
     }
