@@ -63,16 +63,37 @@ impl ExprLinter for TheMy {
             return None;
         }
 
-        let suggestions = vec![
+        let starts_sentence = source[..span.start]
+            .iter()
+            .rev()
+            .find(|c| !c.is_whitespace())
+            .is_none_or(|c| matches!(c, '.' | '!' | '?'));
+        let contraction = starts_sentence
+            && first_word_string.eq_ignore_ascii_case("your")
+            && source[span.end..].starts_with(&[' ', 'b', 'e', 's', 't'])
+            && source
+                .get(span.end + 5)
+                .is_none_or(|next| !next.is_alphabetic());
+        let mut suggestions = vec![
             Suggestion::replace_with_match_case(possessive.to_vec(), span_content),
             Suggestion::replace_with_match_case("the".chars().collect(), span_content),
         ];
+        if contraction {
+            suggestions.insert(
+                0,
+                Suggestion::replace_with_match_case_str("you're the", span_content),
+            );
+        }
 
         Some(Lint {
             span,
             lint_kind: LintKind::Repetition,
             suggestions,
-            message: "Use either the definite article 'the' or the possessive. Using both together is ungrammatical in English.".to_owned(),
+            message: if contraction {
+                "Did you mean `you're the`?".to_owned()
+            } else {
+                "Use either the definite article 'the' or the possessive. Using both together is ungrammatical in English.".to_owned()
+            },
             priority: 127,
         })
     }
@@ -86,6 +107,33 @@ impl ExprLinter for TheMy {
 mod tests {
     use super::TheMy;
     use crate::linting::tests::{assert_lint_count, assert_suggestion_result};
+
+    #[test]
+    fn your_the_best_prefers_the_contraction() {
+        let document =
+            crate::Document::new_plain_english_curated("Your the best person for the job.");
+        let mut linter = TheMy::default();
+        let lints = crate::linting::Linter::lint(&mut linter, &document);
+        assert_eq!(lints.len(), 1);
+        assert_eq!(
+            lints[0].suggestions[0].to_string(),
+            "Replace with: “You're the”"
+        );
+        assert_suggestion_result(
+            "Your the best person for the job.",
+            TheMy::default(),
+            "You're the best person for the job.",
+        );
+    }
+
+    #[test]
+    fn your_the_best_in_an_object_phrase_prefers_possessive() {
+        assert_suggestion_result(
+            "I read your the best-selling book.",
+            TheMy::default(),
+            "I read your best-selling book.",
+        );
+    }
 
     #[test]
     fn correct_the_my_atomic_lowercase() {

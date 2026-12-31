@@ -23,7 +23,10 @@ pub fn starts_with_vowel(word: &[char], dialect: Dialect) -> Option<InitialSound
         return None;
     }
 
-    if matches!(word, ['L', 'E', 'D'] | ['S', 'Q', 'L'] | ['U', 'R', 'L']) {
+    if matches!(
+        word,
+        ['L', 'E', 'D'] | ['S', 'Q', 'L'] | ['U', 'R', 'L'] | ['S', 'H', 'A']
+    ) {
         return Some(InitialSound::Either);
     }
 
@@ -63,6 +66,11 @@ pub fn starts_with_vowel(word: &[char], dialect: Dialect) -> Option<InitialSound
 
     let word = to_lower_word(word);
     let word = word.as_ref();
+
+    // Architecture names such as x64 and x86 begin with the spoken letter X.
+    if matches!(word, ['x', digit, ..] if digit.is_ascii_digit()) {
+        return Some(InitialSound::Vowel);
+    }
 
     if matches!(word, ['u', 'b', 'i', ..]) {
         return Some(InitialSound::Either);

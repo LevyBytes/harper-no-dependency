@@ -3869,6 +3869,13 @@
 						},
 						{
 							"Bool": {
+								"name": "ISeen",
+								"state": true,
+								"label": "I Seen"
+							}
+						},
+						{
+							"Bool": {
 								"name": "IfWouldve",
 								"state": true,
 								"label": "If Wouldve"
@@ -3960,6 +3967,13 @@
 						},
 						{
 							"Bool": {
+								"name": "ListOfAre",
+								"state": true,
+								"label": "List Of Are"
+							}
+						},
+						{
+							"Bool": {
 								"name": "LookInto",
 								"state": true,
 								"label": "Look Into"
@@ -3970,6 +3984,13 @@
 								"name": "MassNouns",
 								"state": true,
 								"label": "Mass Nouns"
+							}
+						},
+						{
+							"Bool": {
+								"name": "MeAndHimWent",
+								"state": true,
+								"label": "Me And Him Went"
 							}
 						},
 						{
@@ -4295,6 +4316,13 @@
 						},
 						{
 							"Bool": {
+								"name": "ThereIsMany",
+								"state": true,
+								"label": "There Is Many"
+							}
+						},
+						{
+							"Bool": {
 								"name": "ThereMissingIsClause",
 								"state": true,
 								"label": "There Missing Is Clause"
@@ -4417,6 +4445,13 @@
 								"name": "WrongNegative",
 								"state": true,
 								"label": "Wrong Negative"
+							}
+						},
+						{
+							"Bool": {
+								"name": "YesterdayIGo",
+								"state": true,
+								"label": "Yesterday I Go"
 							}
 						}
 					]
@@ -5586,6 +5621,13 @@
 						},
 						{
 							"Bool": {
+								"name": "LessFriends",
+								"state": true,
+								"label": "Less Friends"
+							}
+						},
+						{
+							"Bool": {
 								"name": "LessWorse",
 								"state": true,
 								"label": "Less Worse"
@@ -5666,6 +5708,13 @@
 								"name": "LookingForwardTo",
 								"state": true,
 								"label": "Looking Forward To"
+							}
+						},
+						{
+							"Bool": {
+								"name": "LooseTheAttitude",
+								"state": true,
+								"label": "Loose The Attitude"
 							}
 						},
 						{

@@ -10,12 +10,15 @@ use harper_core::{Lrc, Token};
 
 pub struct DocumentState {
     pub document: Document,
+    /// The editor's complete buffer, including documents too large to lint.
+    pub source_text: String,
     pub ident_dict: Lrc<MutableDictionary>,
     pub dict: Lrc<MergedDictionary>,
     pub linter: LintGroup,
     pub language_id: Option<String>,
     pub ignored_lints: IgnoredLints,
     pub uri: Uri,
+    pub version: Option<i32>,
 }
 
 impl DocumentState {
@@ -51,6 +54,7 @@ impl DocumentState {
         &mut self,
         range: Range,
         code_action_config: &CodeActionConfig,
+        versioned: bool,
     ) -> Vec<CodeActionOrCommand> {
         let temp = self.linter.config.clone();
         self.linter.config.fill_with_curated();
@@ -73,7 +77,13 @@ impl DocumentState {
             .into_iter()
             .filter(|lint| lint.span.overlaps_with(span))
             .flat_map(|lint| {
-                lint_to_code_actions(&lint, &self.uri, &self.document, code_action_config)
+                lint_to_code_actions(
+                    &lint,
+                    &self.uri,
+                    &self.document,
+                    code_action_config,
+                    versioned.then_some(self.version).flatten(),
+                )
             })
             .collect();
 
@@ -102,12 +112,14 @@ impl Default for DocumentState {
     fn default() -> Self {
         Self {
             document: Default::default(),
+            source_text: String::new(),
             ident_dict: Default::default(),
             dict: Default::default(),
             linter: Default::default(),
             language_id: Default::default(),
             ignored_lints: Default::default(),
             uri: "https://example.net".parse().unwrap(),
+            version: None,
         }
     }
 }
@@ -138,7 +150,7 @@ mod tests {
             );
 
             let actions =
-                state.generate_code_actions(Range::default(), &CodeActionConfig::default());
+                state.generate_code_actions(Range::default(), &CodeActionConfig::default(), false);
             let expected = is_offered.then(|| {
                 CodeActionOrCommand::Command(Command::new(
                     "Open URL".to_string(),

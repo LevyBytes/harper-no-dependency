@@ -71,15 +71,19 @@ impl Weirpack {
 
         for (name, rule) in &self.rules {
             let linter = WeirLinter::new(rule)?;
-            match linter.into_sentence_linter() {
-                Ok(linter) => group.add_sentence_expr_linter(name, linter),
-                Err(linter) => group.add_chunk_expr_linter(
-                    name,
-                    linter
-                        .into_chunk_linter()
-                        .unwrap_or_else(|_| unreachable!()),
-                ),
-            };
+            if linter.uses_external_context() {
+                group.add(name, linter);
+            } else {
+                match linter.into_sentence_linter() {
+                    Ok(linter) => group.add_sentence_expr_linter(name, linter),
+                    Err(linter) => group.add_chunk_expr_linter(
+                        name,
+                        linter
+                            .into_chunk_linter()
+                            .unwrap_or_else(|_| unreachable!()),
+                    ),
+                };
+            }
             group.config.set_rule_enabled(name, true);
         }
 

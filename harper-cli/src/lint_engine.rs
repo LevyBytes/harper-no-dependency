@@ -67,11 +67,13 @@ pub fn lint_one_input(
             let dict_path = file_dict(file_dict_path, file.path());
             if let Ok(file_dictionary) = load_dict(&dict_path) {
                 merged_dictionary.add_dictionary(Arc::new(file_dictionary));
-                eprintln!(
-                    "{}: Note: Using per-file dictionary: {}",
-                    current.format_path(),
-                    dict_path.display()
-                );
+                if !lint_options.quiet {
+                    eprintln!(
+                        "{}: Note: Using per-file dictionary: {}",
+                        current.format_path(),
+                        dict_path.display()
+                    );
+                }
             }
         }
 

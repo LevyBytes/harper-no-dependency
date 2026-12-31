@@ -2,7 +2,7 @@ use harper_core::Lrc;
 use harper_core::parsers::{Markdown, MarkdownOptions, Parser};
 use harper_core::{Span, Token};
 
-use super::without_initiators;
+use super::{FenceState, add_html_comment_closers, without_initiators};
 
 /// A comment parser that strips starting `/` and `*` characters.
 ///
@@ -27,22 +27,23 @@ impl Unit {
 
 impl Parser for Unit {
     fn parse(&self, source: &[char]) -> Vec<Token> {
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         let mut tokens = Vec::new();
+        let mut html_ranges = Vec::new();
 
         let mut chars_traversed = 0;
-        let mut in_code_fence = false;
+        let mut fence = FenceState::default();
 
         for line in source.split(|c| *c == '\n') {
-            if line_is_code_fence(line) {
-                in_code_fence = !in_code_fence;
-            }
-
-            if in_code_fence {
+            if fence.protects(line) {
                 chars_traversed += line.len() + 1;
                 continue;
             }
 
-            let mut new_tokens = parse_line(line, self.inner.clone());
+            let (mut new_tokens, new_ranges) = parse_line(line, self.inner.clone());
 
             if chars_traversed + line.len() < source.len() {
                 new_tokens.push(Token::new(
@@ -54,36 +55,37 @@ impl Parser for Unit {
             new_tokens
                 .iter_mut()
                 .for_each(|t| t.span.push_by(chars_traversed));
+            html_ranges.extend(new_ranges.into_iter().map(|mut range| {
+                range.push_by(chars_traversed);
+                range
+            }));
 
             chars_traversed += line.len() + 1;
             tokens.append(&mut new_tokens);
         }
 
-        tokens
+        (tokens, html_ranges)
     }
 }
 
-fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> Vec<Token> {
+fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> (Vec<Token>, Vec<Span<char>>) {
     let actual = without_initiators(source);
 
     if actual.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
     let source = actual.get_content(source);
 
-    let mut new_tokens = parser.parse(source);
+    let (mut new_tokens, mut html_ranges) = parser.parse_with_html_ranges(source);
+    add_html_comment_closers(source, &new_tokens, &mut html_ranges);
 
     new_tokens
         .iter_mut()
         .for_each(|t| t.span.push_by(actual.start));
+    for range in &mut html_ranges {
+        range.push_by(actual.start);
+    }
 
-    new_tokens
-}
-
-fn line_is_code_fence(source: &[char]) -> bool {
-    let actual = without_initiators(source);
-    let actual_chars = actual.get_content(source);
-
-    matches!(actual_chars, ['`', '`', '`', ..])
+    (new_tokens, html_ranges)
 }

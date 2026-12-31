@@ -6,7 +6,7 @@ use harper_brill::{Chunker, Tagger, brill_tagger, neural_chunker};
 use harper_collections::IterExt;
 
 use crate::expr::{Expr, ExprExt, FirstMatchOf, Repeating, SequenceExpr};
-use crate::parsers::{Markdown, MarkdownOptions, Parser, PlainEnglish};
+use crate::parsers::{Markdown, MarkdownOptions, MarkupFormat, Parser, PlainEnglish};
 use crate::punctuation::Punctuation;
 use crate::spell::{Dictionary, FstDictionary};
 use crate::vec_ext::VecExt;
@@ -18,6 +18,10 @@ use crate::{OrdinalSuffix, Span};
 pub struct Document {
     source: Lrc<[char]>,
     tokens: Vec<Token>,
+    markup_format: MarkupFormat,
+    html_ranges: Vec<Span<char>>,
+    html_edit_ranges: Option<Vec<Span<char>>>,
+    html_reset_positions: Vec<usize>,
 }
 
 impl Default for Document {
@@ -72,9 +76,17 @@ impl Document {
         parser: &impl Parser,
         dictionary: &impl Dictionary,
     ) -> Self {
-        let tokens = parser.parse(&source);
+        let mut parsed = parser.parse_with_html_context(&source);
+        parsed.html_reset_positions.sort_unstable();
 
-        let mut document = Self { source, tokens };
+        let mut document = Self {
+            source,
+            tokens: parsed.tokens,
+            markup_format: parser.markup_format(),
+            html_ranges: parsed.html_ranges,
+            html_edit_ranges: parsed.html_edit_ranges,
+            html_reset_positions: parsed.html_reset_positions,
+        };
         document.parse(dictionary);
 
         document
@@ -99,8 +111,16 @@ impl Document {
     /// efficient if you don't need that information.
     pub(crate) fn new_basic_tokenize(text: &str, parser: &impl Parser) -> Self {
         let source: Lrc<_> = text.chars().collect();
-        let tokens = parser.parse(&source);
-        let mut document = Self { source, tokens };
+        let mut parsed = parser.parse_with_html_context(&source);
+        parsed.html_reset_positions.sort_unstable();
+        let mut document = Self {
+            source,
+            tokens: parsed.tokens,
+            markup_format: parser.markup_format(),
+            html_ranges: parsed.html_ranges,
+            html_edit_ranges: parsed.html_edit_ranges,
+            html_reset_positions: parsed.html_reset_positions,
+        };
         document.apply_fixups();
         document
     }
@@ -394,29 +414,106 @@ impl Document {
         span.get_content(&self.source)
     }
 
-    /// For each token, whether its line starts with `>`, the mark of a quotation in Markdown and
-    /// in mail. A line that goes on with a quotation without the mark is not counted.
+    /// For each token, whether its line belongs to a quotation in Markdown or mail. A
+    /// paragraph line after `>` can continue the quotation without repeating the mark.
     pub fn block_quoted(&self) -> Vec<bool> {
-        let starts_quoted = |line: usize| {
-            self.source[line..]
-                .iter()
-                .find(|c| !matches!(c, ' ' | '\t'))
-                == Some(&'>')
-        };
-        let mut quoted = starts_quoted(0);
-        let mut read_until = 0;
+        use harper_markdown::{Event, Tag};
 
+        if self.markup_format == MarkupFormat::PlainText {
+            let mut ranges = Vec::new();
+            let mut start = 0;
+            let mut quoted = false;
+            while start < self.source.len() {
+                let end = self.source[start..]
+                    .iter()
+                    .position(|c| *c == '\n')
+                    .map_or(self.source.len(), |offset| start + offset + 1);
+                let line = &self.source[start..end];
+                let content = line
+                    .iter()
+                    .copied()
+                    .skip_while(|c| matches!(c, ' ' | '\t'))
+                    .collect::<Vec<_>>();
+                if content.iter().all(|c| c.is_whitespace()) {
+                    quoted = false;
+                } else if content.first() == Some(&'>') {
+                    quoted = true;
+                }
+                if quoted {
+                    ranges.push((start, end));
+                }
+                start = end;
+            }
+            return self
+                .tokens
+                .iter()
+                .map(|token| {
+                    let index = ranges.partition_point(|(start, _)| *start <= token.span.start);
+                    index > 0 && token.span.start < ranges[index - 1].1
+                })
+                .collect();
+        }
+
+        let text: String = self.source.iter().collect();
+        let mut byte_offsets: Vec<_> = text.char_indices().map(|(byte, _)| byte).collect();
+        byte_offsets.push(text.len());
+        let mut ranges = Vec::new();
+        let mut depth = 0;
+        for (event, range) in harper_markdown::parse(&text) {
+            match event {
+                Event::Start(Tag::BlockQuote) => {
+                    if depth == 0 {
+                        ranges.push((
+                            byte_offsets.binary_search(&range.start).unwrap(),
+                            byte_offsets.binary_search(&range.end).unwrap(),
+                        ));
+                    }
+                    depth += 1;
+                }
+                Event::End(Tag::BlockQuote) => depth -= 1,
+                _ => {}
+            }
+        }
+        if self.markup_format == MarkupFormat::Other {
+            let mut start = 0;
+            while start < self.source.len() {
+                let end = self.source[start..]
+                    .iter()
+                    .position(|c| *c == '\n')
+                    .map_or(self.source.len(), |offset| start + offset + 1);
+                let mut at = start;
+                while at < end && matches!(self.source[at], ' ' | '\t') {
+                    at += 1;
+                }
+                while at < end && matches!(self.source[at], '/' | '*' | '#' | '-' | '!') {
+                    at += 1;
+                }
+                while at < end && matches!(self.source[at], ' ' | '\t') {
+                    at += 1;
+                }
+                if at < end && self.source[at] == '>' {
+                    ranges.push((start, end));
+                }
+                start = end;
+            }
+            ranges.sort_unstable();
+            let mut merged: Vec<(usize, usize)> = Vec::new();
+            for (start, end) in ranges {
+                if let Some(last) = merged.last_mut()
+                    && start <= last.1
+                {
+                    last.1 = last.1.max(end);
+                } else {
+                    merged.push((start, end));
+                }
+            }
+            ranges = merged;
+        }
         self.tokens
             .iter()
             .map(|token| {
-                let start = token.span.start.min(self.source.len());
-                for at in read_until..start {
-                    if self.source[at] == '\n' {
-                        quoted = starts_quoted(at + 1);
-                    }
-                }
-                read_until = read_until.max(start);
-                quoted
+                let index = ranges.partition_point(|(start, _)| *start <= token.span.start);
+                index > 0 && token.span.start < ranges[index - 1].1
             })
             .collect()
     }
@@ -497,6 +594,22 @@ impl Document {
 
     pub fn get_source(&self) -> &[char] {
         &self.source
+    }
+
+    pub(crate) fn markup_format(&self) -> MarkupFormat {
+        self.markup_format
+    }
+
+    pub(crate) fn html_ranges(&self) -> &[Span<char>] {
+        &self.html_ranges
+    }
+
+    pub(crate) fn html_edit_ranges(&self) -> Option<&[Span<char>]> {
+        self.html_edit_ranges.as_deref()
+    }
+
+    pub(crate) fn html_reset_positions(&self) -> &[usize] {
+        &self.html_reset_positions
     }
 
     pub fn get_tokens(&self) -> &[Token] {
@@ -1130,6 +1243,77 @@ mod tests {
             quoted_words,
             ["A", "quoted", "line", "and", "one", "more", "Indented"]
         );
+    }
+
+    #[test]
+    fn plain_text_keeps_indented_mail_quotations() {
+        let text = "Before it.\n\n    > Quoted mail.\n    > More quoted mail.\n\nAfter it.";
+        let document = Document::new_plain_english_curated(text);
+        let words: Vec<_> = document
+            .get_tokens()
+            .iter()
+            .zip(document.block_quoted())
+            .filter(|(token, _)| token.kind.is_word())
+            .map(|(token, quoted)| (document.get_span_content_str(&token.span), quoted))
+            .collect();
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "Quoted" && *quoted)
+        );
+        assert!(words.iter().any(|(word, quoted)| word == "More" && *quoted));
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "After" && !quoted)
+        );
+    }
+
+    #[test]
+    fn a_lazy_line_continues_a_block_quotation() {
+        let text = "> She said so.\nMaybe that helps.\n\nAfter the quote.";
+        let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+        let words: Vec<_> = document
+            .get_tokens()
+            .iter()
+            .zip(document.block_quoted())
+            .filter(|(token, _)| token.kind.is_word())
+            .map(|(token, quoted)| (document.get_span_content_str(&token.span), quoted))
+            .collect();
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "Maybe" && *quoted)
+        );
+        assert!(
+            words
+                .iter()
+                .any(|(word, quoted)| word == "After" && !quoted)
+        );
+    }
+
+    #[test]
+    fn new_markdown_blocks_end_a_quotation() {
+        for text in [
+            "> She said so.\r\n\r\nMaybe that helps.",
+            "> She said so.\n+ Maybe that helps.",
+            "> She said so.\n1. Maybe that helps.",
+            "> She said so.\n---\nMaybe that helps.",
+            "> She said so.\n##\tMaybe that helps.",
+        ] {
+            let document = Document::new_markdown_curated(text, MarkdownOptions::default());
+            assert!(
+                document
+                    .get_tokens()
+                    .iter()
+                    .zip(document.block_quoted())
+                    .any(
+                        |(token, quoted)| document.get_span_content_str(&token.span) == "Maybe"
+                            && !quoted
+                    ),
+                "{text}"
+            );
+        }
     }
 
     #[test]

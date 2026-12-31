@@ -215,6 +215,36 @@ fn get_irregular_singular(plural: &[char]) -> Option<Vec<char>> {
         .map(|s| s.chars().collect())
 }
 
+fn noun_suggestion<D: Dictionary>(
+    dict: &D,
+    replacement: Vec<char>,
+    template: &[char],
+    original_noun: &[char],
+    new_noun: &[char],
+) -> Suggestion {
+    let mut suggestion = Suggestion::replace_with_match_case(replacement, template);
+    // The acronym stays capitalized, while the regular plural suffix is lowercase.
+    if original_noun.len() > 1
+        && original_noun.iter().all(|c| c.is_ascii_uppercase())
+        && dict
+            .get_correct_capitalization_of(original_noun)
+            .is_some_and(|canonical| canonical.iter().all(|c| c.is_ascii_uppercase()))
+        && new_noun.len() == original_noun.len() + 1
+        && new_noun[..original_noun.len()]
+            .iter()
+            .zip(original_noun)
+            .all(|(new, old)| new.eq_ignore_ascii_case(old))
+        && new_noun
+            .last()
+            .is_some_and(|c| c.eq_ignore_ascii_case(&'s'))
+        && let Suggestion::ReplaceWith(ref mut value) = suggestion
+        && let Some(last) = value.last_mut()
+    {
+        *last = 's';
+    }
+    suggestion
+}
+
 fn handle_statement<D: Dictionary>(
     toks: &[Token],
     src: &[char],
@@ -260,26 +290,26 @@ fn handle_statement<D: Dictionary>(
     // When PluralBeSingularNoun we need to look up the right
     // indefinite article for the original noun
     // and insert it before the noun (with a space between)
-    let mut replacement_value: Vec<char> = new_be.to_vec();
-
-    // Only add article and space for singular nouns
-    if matches!(mismatch_type, PluralBeSingularNoun) {
-        // get the indefinite article for the orig_noun
-        let article = match starts_with_vowel(orig_noun, Dialect::American) {
-            Some(InitialSound::Vowel) => &['a', 'n'][..],
-            Some(InitialSound::Consonant) => &['a'][..],
-            // TODO InitialSound::Either needs to return an array of ["a", "an"]
-            _ => &['\u{1F170}', '\u{fe0f}', '\u{1F170}', '\u{fe0f}'][..],
-        };
-        replacement_value.extend(&[' ']);
-        replacement_value.extend(article.iter());
-    }
-
-    replacement_value.push(' ');
-    replacement_value.extend(orig_noun.iter());
-
-    let be_suggestion =
-        Suggestion::replace_with_match_case(replacement_value, replacement_template);
+    let article = if matches!(mismatch_type, PluralBeSingularNoun) {
+        match starts_with_vowel(orig_noun, Dialect::American) {
+            Some(InitialSound::Vowel) => Some(&['a', 'n'][..]),
+            Some(InitialSound::Consonant) => Some(&['a'][..]),
+            // Either pronunciation is possible, so omit only the article-dependent fix.
+            _ => None,
+        }
+    } else {
+        Some(&[][..])
+    };
+    let be_suggestion = article.map(|article| {
+        let mut replacement_value: Vec<char> = new_be.to_vec();
+        if !article.is_empty() {
+            replacement_value.push(' ');
+            replacement_value.extend(article);
+        }
+        replacement_value.push(' ');
+        replacement_value.extend(orig_noun);
+        Suggestion::replace_with_match_case(replacement_value, replacement_template)
+    });
 
     // fix 2 = change noun to match the form of "be"
     //         - could be multiple
@@ -304,16 +334,17 @@ fn handle_statement<D: Dictionary>(
         .collect::<Vec<Vec<char>>>();
 
     let noun_suggestions: Vec<Suggestion> = article_noun_pairs
-        .iter()
-        .map(|sug_repl_value| {
-            Suggestion::replace_with_match_case(sug_repl_value.to_vec(), replacement_template)
+        .into_iter()
+        .zip(new_nouns.iter())
+        .map(|(replacement, (noun, _))| {
+            noun_suggestion(dict, replacement, replacement_template, orig_noun, noun)
         })
         .collect();
 
     Some(Lint {
         span: toks[2..=4].span()?,
         message: "There is disagreement in number between the verb and the noun.".to_owned(),
-        suggestions: [vec![be_suggestion], noun_suggestions].concat(),
+        suggestions: be_suggestion.into_iter().chain(noun_suggestions).collect(),
         lint_kind: LintKind::Agreement,
         ..Default::default()
     })
@@ -420,29 +451,30 @@ fn handle_question<D: Dictionary>(
     //         - suggestion is "corrected be" + "there" + noun
     let new_be = get_new_be(orig_be);
 
-    let mut replacement_value: Vec<char> = new_be
-        .iter()
-        .chain(&[' ', 't', 'h', 'e', 'r', 'e'])
-        .copied()
-        .collect();
-
-    // Only add article and space for singular nouns
-    if matches!(mismatch_type, PluralBeSingularNoun) {
-        let article = match starts_with_vowel(orig_noun, Dialect::American) {
-            Some(InitialSound::Vowel) => &['a', 'n'][..],
-            Some(InitialSound::Consonant) => &['a'][..],
-            // TODO InitialSound::Either needs to return an array of ["a", "an"]
-            _ => &['\u{1F170}', '\u{fe0f}', '\u{1F170}', '\u{fe0f}'][..],
-        };
-        replacement_value.extend(&[' ']);
-        replacement_value.extend(article.iter());
-    }
-
-    replacement_value.extend(&[' ']);
-    replacement_value.extend(orig_noun.iter());
-
-    let be_suggestion =
-        Suggestion::replace_with_match_case(replacement_value, replacement_template);
+    let article = if matches!(mismatch_type, PluralBeSingularNoun) {
+        match starts_with_vowel(orig_noun, Dialect::American) {
+            Some(InitialSound::Vowel) => Some(&['a', 'n'][..]),
+            Some(InitialSound::Consonant) => Some(&['a'][..]),
+            // Either pronunciation is possible, so omit only the article-dependent fix.
+            _ => None,
+        }
+    } else {
+        Some(&[][..])
+    };
+    let be_suggestion = article.map(|article| {
+        let mut replacement_value: Vec<char> = new_be
+            .iter()
+            .chain(&[' ', 't', 'h', 'e', 'r', 'e'])
+            .copied()
+            .collect();
+        if !article.is_empty() {
+            replacement_value.push(' ');
+            replacement_value.extend(article);
+        }
+        replacement_value.push(' ');
+        replacement_value.extend(orig_noun);
+        Suggestion::replace_with_match_case(replacement_value, replacement_template)
+    });
 
     // fix 2
     let new_nouns = get_new_nouns(dict, orig_noun, &mismatch_type);
@@ -469,16 +501,17 @@ fn handle_question<D: Dictionary>(
         .collect::<Vec<_>>();
 
     let noun_suggestions = article_noun_pairs
-        .iter()
-        .map(|replacement_value| {
-            Suggestion::replace_with_match_case(replacement_value.to_vec(), replacement_template)
+        .into_iter()
+        .zip(new_nouns.iter())
+        .map(|(replacement, (noun, _))| {
+            noun_suggestion(dict, replacement, replacement_template, orig_noun, noun)
         })
         .collect::<Vec<_>>();
 
     Some(Lint {
         span: toks[0..=4].span()?,
         lint_kind: LintKind::Agreement,
-        suggestions: [vec![be_suggestion], noun_suggestions].concat(),
+        suggestions: be_suggestion.into_iter().chain(noun_suggestions).collect(),
         message: "There is disagreement in number between the verb and the noun.".to_owned(),
         ..Default::default()
     })
@@ -502,6 +535,38 @@ mod tests {
         ThereIsAgreement<Arc<FstDictionary>>,
         ThereIsAgreement::new(FstDictionary::curated())
     );
+
+    #[test]
+    fn ambiguous_initialisms_keep_plural_suggestions_without_guessing_an_article() {
+        assert_good_and_bad_suggestions(
+            "There are URL.",
+            test_linter(),
+            &["There are URLs."],
+            &["There is a URL.", "There is an URL."],
+        );
+        assert_good_and_bad_suggestions(
+            "Are there URL?",
+            test_linter(),
+            &["Are there URLs?"],
+            &["Is there a URL?", "Is there an URL?"],
+        );
+    }
+
+    #[test]
+    fn uppercase_ordinary_nouns_keep_uppercase_plural_suffixes() {
+        assert_good_and_bad_suggestions(
+            "THERE ARE CAR.",
+            test_linter(),
+            &["THERE ARE CARS."],
+            &["THERE ARE CARs."],
+        );
+        assert_good_and_bad_suggestions(
+            "ARE THERE CAR?",
+            test_linter(),
+            &["ARE THERE CARS?"],
+            &["ARE THERE CARs?"],
+        );
+    }
 
     // basic functionality
 

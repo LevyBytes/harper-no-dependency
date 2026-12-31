@@ -2,9 +2,9 @@ use std::path::Path;
 
 use crate::comment_parsers;
 use comment_parsers::{Go, JavaDoc, JsDoc, Lua, Solidity, Unit};
-use harper_core::Token;
-use harper_core::parsers::{self, MarkdownOptions, Parser};
+use harper_core::parsers::{self, MarkdownOptions, Parsed, Parser};
 use harper_core::spell::MutableDictionary;
+use harper_core::{Span, Token};
 
 use crate::languages::language;
 use crate::masker::CommentMasker;
@@ -91,7 +91,16 @@ impl CommentParser {
 
 impl Parser for CommentParser {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        self.inner.parse(source)
+        self.parse_with_html_context(source).tokens
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        self.inner.parse_with_html_context(source)
     }
 }
 

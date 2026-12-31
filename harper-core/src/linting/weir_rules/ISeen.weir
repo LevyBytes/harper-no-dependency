@@ -1,0 +1,14 @@
+expr main <(^i seen [that, the, a, this, those, these, it, him, her, them, movie, film]), seen>
+
+let message "In standard past tense, use `saw` after `I` without an auxiliary verb."
+let description "Corrects `I seen` before a direct object in standard prose."
+let kind "Grammar"
+let becomes "saw"
+let strategy "MatchCase"
+let scope "Sentence"
+
+test "I seen that movie last week." "I saw that movie last week."
+test "I have seen that movie last week." "I have seen that movie last week."
+test "I seen as a witness was clear." "I seen as a witness was clear."
+test "Have I seen that movie before?" "Have I seen that movie before?"
+test "Was I seen that night?" "Was I seen that night?"

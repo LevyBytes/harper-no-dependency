@@ -9,26 +9,6 @@ Suggest:
 
 
 
-Lint:    Spelling (63 priority)
-Message: |
-       3 | BY F. SCOTT FITZGERALD
-         |       ^~~~~ Did you mean to spell `SCOTT` this way?
-Suggest:
-  - Replace with: “Scott”
-  - Replace with: “Scout”
-  - Replace with: “Stout”
-
-
-
-Lint:    Spelling (63 priority)
-Message: |
-       3 | BY F. SCOTT FITZGERALD
-         |             ^~~~~~~~~~ Did you mean `Fitzgerald`?
-Suggest:
-  - Replace with: “Fitzgerald”
-
-
-
 Lint:    Spelling (32 priority)
 Message: |
       10 | “Whenever you feel like criticising any one,” he told me, “just remember that
@@ -759,7 +739,7 @@ Message: |
      664 | it, you perceive, after a moment, the eyes of Doctor T. J. Eckleburg. The eyes
          |                                                      ^~ Did you mean to spell `T.` this way?
 Suggest:
-  - Replace with: “To”
+  - Replace with: “TO”
   - Replace with: “AZ”
   - Replace with: “TV”
 
@@ -772,7 +752,7 @@ Message: |
 Suggest:
   - Replace with: “JP”
   - Replace with: “JS”
-  - Replace with: “Jo”
+  - Replace with: “JO”
 
 
 
@@ -793,7 +773,7 @@ Message: |
      665 | of Doctor T. J. Eckleburg are blue and gigantic—their retinas are one yard high.
          |           ^~ Did you mean to spell `T.` this way?
 Suggest:
-  - Replace with: “To”
+  - Replace with: “TO”
   - Replace with: “AZ”
   - Replace with: “TV”
 
@@ -880,7 +860,7 @@ Message: |
      699 | garage—Repairs. George B. Wilson. Cars bought and sold.—and I followed Tom
          |                        ^~ Did you mean to spell `B.` this way?
 Suggest:
-  - Replace with: “Be”
+  - Replace with: “BE”
   - Replace with: “BO”
   - Replace with: “BA”
 
@@ -965,7 +945,7 @@ Message: |
      784 | We backed up to a gray old man who bore an absurd resemblance to John D.
          |                                                                       ^~ Did you mean to spell `D.` this way?
 Suggest:
-  - Replace with: “Dr”
+  - Replace with: “DR”
   - Replace with: “DJ”
   - Replace with: “DM”
 
@@ -1131,7 +1111,7 @@ Message: |
      990 | B. Wilson at the Gasoline Pump,’ or something like that.”
          | ^~ Did you mean to spell `B.` this way?
 Suggest:
-  - Replace with: “Be”
+  - Replace with: “BE”
   - Replace with: “BO”
   - Replace with: “BIA”
 
@@ -2288,7 +2268,7 @@ Message: |
     1862 | The Dancies came, too, and S. B. Whitebait, who was well over sixty, and Maurice
          |                            ^~ Did you mean to spell `S.` this way?
 Suggest:
-  - Replace with: “So”
+  - Replace with: “SO”
   - Replace with: “SA”
   - Replace with: “SE”
 
@@ -2301,7 +2281,7 @@ Message: |
 Suggest:
   - Replace with: “BB”
   - Replace with: “BR”
-  - Replace with: “Be”
+  - Replace with: “BE”
 
 
 
@@ -2392,7 +2372,7 @@ Message: |
     1868 | Excellence, and Eckhaust and Clyde Cohen and Don S. Schwartze (the son) and
          |                                                  ^~ Did you mean to spell `S.` this way?
 Suggest:
-  - Replace with: “So”
+  - Replace with: “SO”
   - Replace with: “SA”
   - Replace with: “SE”
 
@@ -2439,7 +2419,7 @@ Message: |
     1870 | Catlips and the Bembergs and G. Earl Muldoon, brother to that Muldoon who
          |                              ^~ Did you mean to spell `G.` this way?
 Suggest:
-  - Replace with: “Go”
+  - Replace with: “GO”
   - Replace with: “GI”
   - Replace with: “GU”
 
@@ -2528,7 +2508,7 @@ Message: |
     1872 | and James B. (“Rot-Gut”) Ferret and the De Jongs and Ernest Lilly—they came to
          |           ^~ Did you mean to spell `B.` this way?
 Suggest:
-  - Replace with: “Be”
+  - Replace with: “BE”
   - Replace with: “BO”
   - Replace with: “BB”
 
@@ -2691,7 +2671,7 @@ Message: |
     1881 | Scullys and S. W. Belcher and the Smirkes and the young Quinns, divorced now,
          |             ^~ Did you mean to spell `S.` this way?
 Suggest:
-  - Replace with: “So”
+  - Replace with: “SO”
   - Replace with: “SA”
   - Replace with: “SK”
 
@@ -2703,7 +2683,7 @@ Message: |
          |                ^~ Did you mean to spell `W.` this way?
 Suggest:
   - Replace with: “WI”
-  - Replace with: “We”
+  - Replace with: “WE”
   - Replace with: “WC”
 
 
@@ -2749,7 +2729,7 @@ Message: |
     1882 | and Henry L. Palmetto, who killed himself by jumping in front of a subway train
          |           ^~ Did you mean to spell `L.` this way?
 Suggest:
-  - Replace with: “Lt”
+  - Replace with: “LT”
   - Replace with: “LAN”
   - Replace with: “LP”
 
@@ -2877,7 +2857,7 @@ Message: |
 Suggest:
   - Replace with: “PE”
   - Replace with: “PO”
-  - Replace with: “Pi”
+  - Replace with: “PI”
 
 
 
@@ -4108,8 +4088,8 @@ Message: |
          |                                   ^~~~ Did you mean to spell `Gatz` this way?
 Suggest:
   - Replace with: “Gate”
+  - Replace with: “Gao”
   - Replace with: “Got”
-  - Replace with: “Gave”
 
 
 
@@ -4120,7 +4100,7 @@ Message: |
 Suggest:
   - Replace with: “Gate”
   - Replace with: “Got”
-  - Replace with: “Gave”
+  - Replace with: “Gao”
 
 
 
@@ -4144,7 +4124,7 @@ Message: |
 Suggest:
   - Replace with: “Got”
   - Replace with: “Gave”
-  - Replace with: “Gate”
+  - Replace with: “Gao”
 
 
 
@@ -4902,8 +4882,8 @@ Message: |
     3874 | while in silence. Then as Doctor T. J. Eckleburg’s faded eyes came into sight
          |                                  ^~ Did you mean to spell `T.` this way?
 Suggest:
-  - Replace with: “To”
-  - Replace with: “Tu”
+  - Replace with: “TO”
+  - Replace with: “TU”
   - Replace with: “AZ”
 
 
@@ -4981,7 +4961,7 @@ Message: |
          |                                                    ^~ Did you mean to spell `T.` this way?
 Suggest:
   - Replace with: “AZ”
-  - Replace with: “To”
+  - Replace with: “TO”
   - Replace with: “TV”
 
 
@@ -6516,7 +6496,7 @@ Message: |
     5156 | of Doctor T. J. Eckleburg, which had just emerged, pale and enormous, from the
          |           ^~ Did you mean to spell `T.` this way?
 Suggest:
-  - Replace with: “To”
+  - Replace with: “TO”
   - Replace with: “AZ”
   - Replace with: “TV”
 
@@ -6925,8 +6905,8 @@ Message: |
     5353 | from a town in Minnesota. It said only that the sender was leaving immediately
 Suggest:
   - Replace with: “Got”
+  - Replace with: “Gao”
   - Replace with: “Gave”
-  - Replace with: “Gate”
 
 
 
@@ -7030,7 +7010,7 @@ Message: |
          |                                                               ^~ Did you mean to spell `J.` this way?
 Suggest:
   - Replace with: “JP”
-  - Replace with: “Joe”
+  - Replace with: “JOE”
   - Replace with: “JD”
 
 
@@ -7060,7 +7040,7 @@ Message: |
     5455 | and I’m sort of helpless without them. My address is care of B. F.———”
          |                                                              ^~ Did you mean to spell `B.` this way?
 Suggest:
-  - Replace with: “Be”
+  - Replace with: “BE”
   - Replace with: “BIA”
   - Replace with: “BO”
 

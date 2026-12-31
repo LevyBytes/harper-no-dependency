@@ -49,7 +49,7 @@ Message: |
 Suggest:
   - Replace with: “EC”
   - Replace with: “EV”
-  - Replace with: “Esq”
+  - Replace with: “ESQ”
 
 
 
@@ -98,14 +98,14 @@ Suggest:
 
 
 
-Lint:    Spelling (63 priority)
+Lint:    Spelling (32 priority)
 Message: |
       49 | tags. For example, NN for singular common nouns, NNS for plural common nouns, NP
          |                    ^~ Did you mean to spell `NN` this way?
 Suggest:
-  - Replace with: “Non”
+  - Replace with: “NON”
   - Replace with: “NZ”
-  - Replace with: “No”
+  - Replace with: “NO”
 
 
 
@@ -238,9 +238,9 @@ Message: |
       87 | developed at Brown University by Henry Kučera and W. Nelson Francis, in the
          |                                                   ^~ Did you mean to spell `W.` this way?
 Suggest:
-  - Replace with: “Wu”
+  - Replace with: “WU”
   - Replace with: “WI”
-  - Replace with: “We”
+  - Replace with: “WE”
 
 
 
@@ -273,9 +273,9 @@ Message: |
      105 | later part-of-speech tagging systems, such as CLAWS and VOLSUNGA. However, by
          |                                                         ^~~~~~~~ Did you mean to spell `VOLSUNGA` this way?
 Suggest:
-  - Replace with: “Voluntary”
-  - Replace with: “Volume”
-  - Replace with: “Voltage”
+  - Replace with: “VOLUNTARY”
+  - Replace with: “VOLUME”
+  - Replace with: “VOLTAGE”
 
 
 
@@ -586,12 +586,12 @@ Suggest:
 
 
 
-Lint:    Spelling (63 priority)
+Lint:    Spelling (32 priority)
 Message: |
      208 | tagging. Methods such as SVM, maximum entropy classifier, perceptron, and
          |                          ^~~ Did you mean to spell `SVM` this way?
 Suggest:
-  - Replace with: “Sum”
+  - Replace with: “SUM”
   - Replace with: “SUV”
   - Replace with: “STI”
 

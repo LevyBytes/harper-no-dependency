@@ -1,7 +1,7 @@
 use harper_comments::CommentParser;
 use harper_core::{
-    Lrc, Masker, Token,
-    parsers::{Markdown, MarkdownOptions, Mask, Parser},
+    Lrc, Masker, Span, Token,
+    parsers::{Markdown, MarkdownOptions, Mask, Parsed, Parser},
 };
 
 mod masker;
@@ -43,6 +43,16 @@ impl LiterateHaskellParser {
 
 impl Parser for LiterateHaskellParser {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        Mask::new(LiterateHaskellMasker::text_only(), self.inner.clone()).parse(source)
+        self.parse_with_html_context(source).tokens
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        Mask::new(LiterateHaskellMasker::text_only(), self.inner.clone())
+            .parse_with_html_context(source)
     }
 }

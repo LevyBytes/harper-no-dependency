@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use harper_collections::IterExt;
 
-use super::Parser;
+use super::{Parsed, Parser};
 use crate::expr::{ExprExt, SequenceExpr};
 use crate::spell::Dictionary;
 use crate::{Lrc, Span, Token, TokenKind, VecExt};
@@ -32,8 +32,22 @@ thread_local! {
 }
 
 impl Parser for CollapseIdentifiers {
+    fn markup_format(&self) -> super::MarkupFormat {
+        self.inner.markup_format()
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let mut tokens = self.inner.parse(source);
+        self.parse_with_html_context(source).tokens
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        let mut parsed = self.inner.parse_with_html_context(source);
+        let mut tokens = std::mem::take(&mut parsed.tokens);
 
         let mut to_remove = VecDeque::default();
 
@@ -54,7 +68,8 @@ impl Parser for CollapseIdentifiers {
 
         tokens.remove_indices(to_remove.into_iter().sorted().unique().collect());
 
-        tokens
+        parsed.tokens = tokens;
+        parsed
     }
 }
 

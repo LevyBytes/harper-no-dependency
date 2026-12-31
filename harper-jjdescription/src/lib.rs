@@ -1,7 +1,7 @@
 mod text;
 
-use harper_core::parsers::{self, Markdown, MarkdownOptions, Parser};
-use harper_core::{FindText, Token};
+use harper_core::parsers::{self, Markdown, MarkdownOptions, Parsed, Parser};
+use harper_core::{FindText, Span, Token};
 use text::text;
 
 pub struct JJDescriptionParser {
@@ -19,6 +19,15 @@ impl JJDescriptionParser {
 
 impl Parser for JJDescriptionParser {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        self.inner.parse(source)
+        self.parse_with_html_context(source).tokens
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        self.inner.parse_with_html_context(source)
     }
 }

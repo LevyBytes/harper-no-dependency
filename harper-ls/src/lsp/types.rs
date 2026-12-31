@@ -143,6 +143,8 @@ pub struct WorkspaceFolder {
 #[json(rename_all = "camelCase")]
 pub struct InitializeParams {
     #[json(default)]
+    pub capabilities: Option<Value>,
+    #[json(default)]
     pub workspace_folders: Option<Vec<WorkspaceFolder>>,
     #[json(default)]
     pub root_uri: Option<Uri>,

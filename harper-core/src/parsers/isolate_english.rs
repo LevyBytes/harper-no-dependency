@@ -1,4 +1,5 @@
-use super::{Parser, Token, TokenStringExt};
+use super::{Parsed, Parser, Token, TokenStringExt};
+use crate::Span;
 use crate::language_detection::is_likely_english;
 use crate::spell::Dictionary;
 
@@ -19,18 +20,67 @@ impl<D: Dictionary> IsolateEnglish<D> {
 }
 
 impl<D: Dictionary> Parser for IsolateEnglish<D> {
+    fn markup_format(&self) -> super::MarkupFormat {
+        match self.inner.markup_format() {
+            super::MarkupFormat::Html => super::MarkupFormat::IsolatedHtml,
+            format => format,
+        }
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let tokens = self.inner.parse(source);
+        self.parse_with_html_context(source).tokens
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        let mut parsed = self.inner.parse_with_html_context(source);
+        let tokens = std::mem::take(&mut parsed.tokens);
 
         let mut english_tokens: Vec<Token> = Vec::with_capacity(tokens.len());
+        let mut english_regions: Vec<Span<char>> = Vec::new();
+        let mut previous_end = 0;
 
         for chunk in tokens.iter_chunks() {
+            let end = chunk.last().map_or(previous_end, |token| token.span.end);
             if chunk.len() < 4 || is_likely_english(chunk, source, &self.dict) {
                 english_tokens.extend_from_slice(chunk);
+                english_regions.push(Span::new(previous_end, end));
             }
+            previous_end = end;
         }
 
-        english_tokens
+        if self.inner.markup_format() != super::MarkupFormat::Html {
+            let editable = parsed
+                .html_edit_ranges
+                .take()
+                .unwrap_or_else(|| parsed.html_ranges.clone());
+            let mut retained = Vec::new();
+            let mut region_index = 0;
+            for range in editable {
+                while region_index < english_regions.len()
+                    && english_regions[region_index].end <= range.start
+                {
+                    region_index += 1;
+                }
+                for region in &english_regions[region_index..] {
+                    if region.start >= range.end {
+                        break;
+                    }
+                    let start = range.start.max(region.start);
+                    let end = range.end.min(region.end);
+                    if start < end {
+                        retained.push(Span::new(start, end));
+                    }
+                }
+            }
+            parsed.html_edit_ranges = Some(retained);
+        }
+        parsed.tokens = english_tokens;
+        parsed
     }
 }
 
@@ -73,6 +123,20 @@ mod tests {
         assert_no_english(
             "En la mañana, como a dish de los huevos, un poquito of tocino, y a lot of leche.",
         );
+    }
+
+    #[test]
+    fn discarded_non_english_paragraph_has_no_live_html() {
+        use crate::parsers::{Markdown, Parser};
+
+        let source: Vec<char> = "En la mañana, como huevos y tocino, y un poquito de leche. <a href=\"https://example.com/?utm_source=openai\">Más</a>."
+            .chars()
+            .collect();
+        let parser = IsolateEnglish::new(Box::new(Markdown::default()), FstDictionary::curated());
+        let parsed = parser.parse_with_html_context(&source);
+        assert!(parsed.tokens.is_empty());
+        assert!(!parsed.html_ranges.is_empty());
+        assert!(parsed.html_edit_ranges.unwrap().is_empty());
     }
 
     #[test]

@@ -67,6 +67,9 @@ enum Args {
         /// The text or file you wish to grammar check. If not provided, it will be read from
         /// standard input.
         inputs: Vec<AnyInput>,
+        /// Read this exact path as a file, even if it does not exist yet. May be repeated.
+        #[arg(long)]
+        file: Vec<PathBuf>,
         /// Whether to merely print out the number of errors encountered,
         /// without further details. Only valid with the default output format.
         #[arg(short, long, conflicts_with = "format")]
@@ -300,7 +303,7 @@ enum Args {
 }
 
 fn main() -> harper_error::Result<()> {
-    let cli = Cli::parse();
+    let (cli, input_order) = Cli::parse_with_order();
 
     let color = !cli.no_color && std::env::var("NO_COLOR").is_err();
 
@@ -310,6 +313,7 @@ fn main() -> harper_error::Result<()> {
     match cli.command {
         Args::Lint {
             inputs,
+            file,
             count,
             ignore,
             only,
@@ -327,6 +331,20 @@ fn main() -> harper_error::Result<()> {
             seed,
             no_parallel,
         } => {
+            let mut positional = inputs.into_iter();
+            let mut files = file.into_iter();
+            let inputs = input_order
+                .into_iter()
+                .filter_map(|name| match name {
+                    "inputs" => positional.next(),
+                    "file" => files.next().map(|path| {
+                        AnyInput::from(SingleInput::from(
+                            crate::input::single_input::FileInput::from_path_unchecked(&path),
+                        ))
+                    }),
+                    _ => None,
+                })
+                .collect();
             let dialect = parse_dialect(&dialect_str)
                 .map_err(|e| message!("Invalid dialect '{}': {}", dialect_str, e))?;
 

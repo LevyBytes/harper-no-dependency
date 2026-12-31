@@ -1,3 +1,4 @@
+use harper_brill::UPOS;
 use harper_collections::IterExt;
 
 use crate::{
@@ -47,6 +48,21 @@ impl Linter for AnA {
 
                 // Capital letter 'A' might be a test grade rather than an article
                 if chars_first == ['A'] {
+                    // A label after a noun is not an article: "Chance A is available".
+                    if (second.kind.is_upos(UPOS::VERB) || second.kind.is_upos(UPOS::AUX))
+                        && chunk[..first_idx]
+                            .iter()
+                            .rev()
+                            .find(|token| token.kind.is_word())
+                            .is_some_and(|prev| {
+                                prev.get_ch(document.get_source())
+                                    .iter()
+                                    .collect::<String>()
+                                    .eq_ignore_ascii_case("chance")
+                            })
+                    {
+                        continue;
+                    }
                     // Check for range of test grades starting with "A-"
                     if second_idx == first_idx + 2
                         && chunk[first_idx + 1].kind.is_hyphen()
@@ -56,7 +72,10 @@ impl Linter for AnA {
                     }
 
                     // Check for an indefinite article before: "an A" or "a A"
-                    if let Some(prev) = document.get_next_word_from_offset(first_idx, -1)
+                    if let Some(prev) = chunk[..first_idx]
+                        .iter()
+                        .rev()
+                        .find(|token| token.kind.is_word())
                         && prev
                             .get_ch(document.get_source())
                             .eq_any_ignore_ascii_case_chars(&[&['a'], &['a', 'n']])
@@ -104,7 +123,7 @@ impl Linter for AnA {
                 {
                     InitialSound::Vowel => false,
                     InitialSound::Consonant => true,
-                    InitialSound::Either => return lints,
+                    InitialSound::Either => continue,
                 };
 
                 if a_an != should_be_a_an {
@@ -198,6 +217,31 @@ mod tests {
     #[test]
     fn allows_lowercase_vowels() {
         assert_lint_count("not an error", AnA::new(Dialect::American), 0);
+    }
+
+    #[test]
+    fn technical_names_and_labels() {
+        assert_no_lints("This is an x64 processor.", AnA::new(Dialect::American));
+        assert_no_lints("This is a SHA-256 hash.", AnA::new(Dialect::American));
+        assert_no_lints("Chance A is available.", AnA::new(Dialect::American));
+        assert_suggestion_result(
+            "BY CHANCE A ERROR OCCURRED.",
+            AnA::new(Dialect::American),
+            "BY CHANCE AN ERROR OCCURRED.",
+        );
+        assert_suggestion_result(
+            "This is a x64 processor.",
+            AnA::new(Dialect::American),
+            "This is an x64 processor.",
+        );
+    }
+
+    #[test]
+    fn grade_after_a_previous_sentence_is_not_an_article() {
+        assert_no_lints(
+            "The query passed. He got an A in class.",
+            AnA::new(Dialect::American),
+        );
     }
 
     #[test]

@@ -143,15 +143,24 @@ fn is_html_tag(html: &str, prefix: &str) -> bool {
 }
 
 impl Parser for Markdown {
+    fn markup_format(&self) -> super::MarkupFormat {
+        super::MarkupFormat::Markdown
+    }
+
     /// This implementation is quite gross to look at, but it works.
     /// If any issues arise, it would likely help to refactor this out first.
     fn parse(&self, source: &[char]) -> Vec<Token> {
+        self.parse_with_html_ranges(source).0
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
         let english_parser = PlainEnglish;
 
         let source_str: String = source.iter().collect();
         let md_events = harper_markdown::parse(&source_str);
 
         let mut tokens = Vec::new();
+        let mut html_ranges = Vec::new();
 
         // Build a mapping from the inner parser's byte-based indexing to Harper's char-based
         // indexing.
@@ -280,6 +289,7 @@ impl Parser for Markdown {
                 }
                 // TO-DO: Support via `harper-html`
                 harper_markdown::Event::Html(html) | harper_markdown::Event::InlineHtml(html) => {
+                    html_ranges.push(Span::new(span_start, span_end));
                     if ["<code", "<kbd", "<samp"]
                         .iter()
                         .any(|tag| is_html_tag(&html, tag))
@@ -316,7 +326,7 @@ impl Parser for Markdown {
         Self::remove_hidden_wikilink_tokens(&mut tokens);
         Self::remove_wikilink_brackets(&mut tokens);
 
-        tokens
+        (tokens, html_ranges)
     }
 }
 

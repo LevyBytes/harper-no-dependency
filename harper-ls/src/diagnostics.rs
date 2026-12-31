@@ -6,7 +6,7 @@ use crate::lsp::types::{
 };
 use harper_core::linting::{Lint, Suggestion};
 use harper_core::{CharStringExt, Document};
-use harper_json::Value;
+use harper_json::{Value, json};
 use harper_stats::RecordKind;
 
 use crate::config::{CodeActionConfig, DiagnosticSeverity};
@@ -32,6 +32,7 @@ pub fn lint_to_code_actions<'a>(
     uri: &'a Uri,
     document: &Document,
     config: &CodeActionConfig,
+    version: Option<i32>,
 ) -> Vec<CodeActionOrCommand> {
     let mut results = Vec::new();
     let source = document.get_source();
@@ -53,19 +54,24 @@ pub fn lint_to_code_actions<'a>(
                     }
                 };
 
+                let edit = TextEdit {
+                    range,
+                    new_text: replace_string,
+                };
+                let (changes, document_changes) = match version {
+                    Some(version) => (
+                        None,
+                        Some(json!([{"textDocument": {"uri": uri, "version": version}, "edits": [edit]}])),
+                    ),
+                    None => (Some(HashMap::from([(uri.clone(), vec![edit])])), None),
+                };
                 Some(CodeAction {
                     title: suggestion.to_string(),
                     kind: Some(CodeActionKind::QUICKFIX),
                     diagnostics: None,
                     edit: Some(WorkspaceEdit {
-                        changes: Some(HashMap::from([(
-                            uri.clone(),
-                            vec![TextEdit {
-                                range,
-                                new_text: replace_string,
-                            }],
-                        )])),
-                        document_changes: None,
+                        changes,
+                        document_changes,
                         change_annotations: None,
                     }),
                     command: Some(Command {
@@ -172,7 +178,13 @@ mod tests {
         };
         let uri = "file:///example.txt".parse().unwrap();
 
-        lint_to_code_actions(&lint, &uri, &document, &CodeActionConfig { force_stable })
+        lint_to_code_actions(
+            &lint,
+            &uri,
+            &document,
+            &CodeActionConfig { force_stable },
+            None,
+        )
     }
 
     fn quick_fixes(actions: &[CodeActionOrCommand]) -> Vec<&CodeAction> {
@@ -295,7 +307,8 @@ mod tests {
             ..Lint::default()
         };
 
-        let actions = lint_to_code_actions(&lint, &uri, &document, &CodeActionConfig::default());
+        let actions =
+            lint_to_code_actions(&lint, &uri, &document, &CodeActionConfig::default(), None);
         let quick_fixes: Vec<_> = actions
             .into_iter()
             .filter_map(|action| match action {

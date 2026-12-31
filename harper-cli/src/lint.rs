@@ -28,6 +28,7 @@ use crate::lint_engine::lint_one_input;
 /// Sync version of harper_dictionary_wordlist::load_dict.
 pub fn load_dict(path: &Path) -> harper_error::Result<MutableDictionary> {
     let str = fs::read_to_string(path)?;
+    let str = str.strip_prefix('\u{feff}').unwrap_or(&str);
 
     let mut dict = MutableDictionary::new();
     dict.extend_words(
@@ -287,14 +288,10 @@ pub fn lint(
         });
     }
 
-    if let Some(only) = only {
-        only.retain(|rule| {
-            if !config.has_rule(rule) {
-                eprintln!("Warning: Cannot enable unknown rule '{}'.", rule);
-                return false;
-            }
-            true
-        });
+    if let Some(only) = only
+        && let Some(rule) = only.iter().find(|rule| !config.has_rule(rule))
+    {
+        bail!("Unknown rule in `--only`: {rule}");
     }
 
     if let Some(ignore) = ignore {
@@ -321,10 +318,12 @@ pub fn lint(
         }
         Err(_) => "There is no",
     };
-    eprintln!(
-        "Note: {user_dict_msg} user dictionary at {}",
-        user_dict_path.display()
-    );
+    if !lint_options.quiet {
+        eprintln!(
+            "Note: {user_dict_msg} user dictionary at {}",
+            user_dict_path.display()
+        );
+    }
 
     // The lint stats for all files
     let mut all_lint_kinds: HashMap<LintKind, usize> = HashMap::default();
@@ -481,19 +480,23 @@ pub fn lint(
         }
     }
 
+    let mut problems = Vec::new();
+    if unread_inputs > 0 {
+        problems.push(format!(
+            "{unread_inputs} of {input_count} inputs could not be read"
+        ));
+    }
     if refused_weirpacks > 0 {
-        bail!(
-            "{}{refused_weirpacks} of {} Weirpacks could not be used",
-            if has_lints {
-                "Lints were found, and "
-            } else {
-                ""
-            },
+        problems.push(format!(
+            "{refused_weirpacks} of {} Weirpacks could not be used",
             weirpack_inputs.len()
-        );
+        ));
     }
     if has_lints {
-        bail!("Lints were found");
+        problems.insert(0, "Lints were found".to_owned());
+    }
+    if !problems.is_empty() {
+        bail!("{}", problems.join(", and "));
     }
 
     Ok(())

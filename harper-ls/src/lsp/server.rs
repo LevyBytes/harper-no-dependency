@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -245,6 +245,21 @@ struct Task {
 /// on until it is done.
 type Running = Arc<Mutex<HashMap<String, Task>>>;
 
+/// A request starts only after notifications received before it have updated the server.
+/// The reader continues reading while the notification worker reaches the barrier, so a
+/// notification that asks the client for configuration cannot deadlock with its reply.
+enum NotificationWork {
+    Notify(String, Option<Value>),
+    Barrier(Sender<()>),
+}
+
+struct Request {
+    method: String,
+    id: Value,
+    params: Option<Value>,
+    preceding_notifications: Option<Receiver<()>>,
+}
+
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
 
 /// Serves the protocol on `input` and `output` with the server `build` makes, until `exit` or
@@ -265,12 +280,19 @@ pub fn serve<S: LanguageServer>(
     let state = Arc::new(AtomicU8::new(UNINITIALIZED));
     let running: Running = Arc::new(Mutex::new(HashMap::new()));
 
-    let (notify, notifications) = mpsc::channel::<(String, Option<Value>)>();
+    let (notify, notifications) = mpsc::channel::<NotificationWork>();
     thread::spawn({
         let server = server.clone();
         move || {
-            for (method, params) in notifications {
-                handle_notification(&*server, &method, params);
+            for work in notifications {
+                match work {
+                    NotificationWork::Notify(method, params) => {
+                        handle_notification(&*server, &method, params);
+                    }
+                    NotificationWork::Barrier(ready) => {
+                        let _ = ready.send(());
+                    }
+                }
             }
         }
     });
@@ -306,15 +328,30 @@ pub fn serve<S: LanguageServer>(
             continue;
         }
         match (method, id) {
-            (Some(method), Some(id)) => handle_request(
-                &server,
-                &state,
-                &running,
-                &out,
-                method.to_owned(),
-                id,
-                params,
-            ),
+            (Some(method), Some(id)) => {
+                let preceding_notifications = if matches!(
+                    method,
+                    "textDocument/codeAction" | "workspace/executeCommand"
+                ) {
+                    let (ready, wait) = mpsc::channel();
+                    let _ = notify.send(NotificationWork::Barrier(ready));
+                    Some(wait)
+                } else {
+                    None
+                };
+                handle_request(
+                    &server,
+                    &state,
+                    &running,
+                    &out,
+                    Request {
+                        method: method.to_owned(),
+                        id,
+                        params,
+                        preceding_notifications,
+                    },
+                );
+            }
             (Some("exit"), None) => {
                 info!("exit notification received, stopping");
                 break;
@@ -340,7 +377,7 @@ pub fn serve<S: LanguageServer>(
             }
             (Some(method), None) => {
                 if state.load(Ordering::SeqCst) == INITIALIZED {
-                    let _ = notify.send((method.to_owned(), params));
+                    let _ = notify.send(NotificationWork::Notify(method.to_owned(), params));
                 }
             }
             (None, Some(id)) if incoming.get("result").is_some() => {
@@ -376,10 +413,14 @@ fn handle_request<S: LanguageServer>(
     state: &Arc<AtomicU8>,
     running: &Running,
     out: &Sender<Option<Value>>,
-    method: String,
-    id: Value,
-    params: Option<Value>,
+    request: Request,
 ) {
+    let Request {
+        method,
+        id,
+        params,
+        preceding_notifications,
+    } = request;
     let refuse = |out: &Sender<Option<Value>>, current: u8| {
         let error = if current <= INITIALIZING {
             Error::not_initialized()
@@ -452,6 +493,13 @@ fn handle_request<S: LanguageServer>(
     let (server, state) = (server.clone(), state.clone());
     let (running, out) = (running.clone(), out.clone());
     thread::spawn(move || {
+        if let Some(wait) = preceding_notifications {
+            // A cancelled request has already been answered by the reader. If the
+            // notification worker has ended, the request cannot safely use its state.
+            if !wait_for_notifications(&wait, &is_cancelled) {
+                return;
+            }
+        }
         if is_cancelled.load(Ordering::Relaxed) {
             return;
         }
@@ -490,6 +538,45 @@ fn handle_request<S: LanguageServer>(
             let _ = out.send(Some(response(id, outcome)));
         }
     });
+}
+
+fn wait_for_notifications(wait: &Receiver<()>, is_cancelled: &AtomicBool) -> bool {
+    loop {
+        if is_cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
+        match wait.recv_timeout(Duration::from_millis(25)) {
+            Ok(()) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod barrier_tests {
+    use super::wait_for_notifications;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn cancellation_releases_a_request_while_the_notification_is_blocked() {
+        let (barrier, wait) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let task_cancelled = cancelled.clone();
+        let (done, result) = mpsc::channel();
+        let task = thread::spawn(move || {
+            done.send(wait_for_notifications(&wait, &task_cancelled))
+                .unwrap();
+        });
+        assert!(result.recv_timeout(Duration::from_millis(50)).is_err());
+        cancelled.store(true, Ordering::Relaxed);
+        assert_eq!(result.recv_timeout(Duration::from_secs(1)), Ok(false));
+        task.join().unwrap();
+        drop(barrier);
+    }
 }
 
 fn handle_notification<S: LanguageServer>(server: &S, method: &str, params_value: Option<Value>) {

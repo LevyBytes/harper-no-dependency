@@ -201,6 +201,8 @@ For example:
 expr main PROG
 ```
 
+`PLURALNOUN` and `POSSESSIVENOUN` match words whose dictionary metadata marks them as plural and possessive nouns, respectively. They can distinguish a plural head noun from a plural possessor, as in `people's money` versus `people's voices`.
+
 ### Exceptions
 
 You can add exceptions to expressions by throwing an exclamation mark in front of any other expression.
@@ -230,6 +232,17 @@ expr main foo~( bar)
 ```
 
 This matches `foo`, `foo.`, and `foo baz` (matching only `foo`), while leaving `foo bar` untouched.
+
+### Start of a scope
+
+Prefix the first word of a pattern with `^` to match only the first word-like token of the current chunk or sentence. Do not put a space after `^`, because spaces in Weir patterns match text spaces.
+
+```plaintext
+expr main <(^me and him went), (me and him)>
+let scope "Sentence"
+```
+
+For a match that captures a later word, `let unlessbefore "more or"` suppresses the lint when that phrase immediately precedes the captured text, ignoring whitespace differences and letter case. The phrase must start at a word boundary. Use an array, such as `let unlessbefore ["more or", "much"]`, to exclude several phrases.
 
 ### Wildcards
 

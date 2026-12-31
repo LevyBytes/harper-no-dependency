@@ -1,0 +1,17 @@
+expr main <[(there is many ~(times as [much, many])~POSSESSIVENOUN![a, an, another]), (there is many POSSESSIVENOUN PLURALNOUN)], is>
+
+let message "A plural amount after `there` usually takes `are`."
+let description "Corrects `there is many` while leaving `there is many a` alone."
+let kind "Agreement"
+let becomes "are"
+let strategy "MatchCase"
+
+test "There is many reasons to stay." "There are many reasons to stay."
+test "There is many good reasons to stay." "There are many good reasons to stay."
+test "There is many a reason to stay." "There is many a reason to stay."
+test "There is many another reason to stay." "There is many another reason to stay."
+test "There is many times as much water in the tank." "There is many times as much water in the tank."
+test "There is many times as many people in the room." "There is many times as many people in the room."
+test "There is many people's money in that account." "There is many people's money in that account."
+test "There is many people's voices in the room." "There are many people's voices in the room."
+test "There are many reasons to stay." "There are many reasons to stay."

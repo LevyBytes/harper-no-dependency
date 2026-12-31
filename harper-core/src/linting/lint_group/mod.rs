@@ -506,43 +506,29 @@ impl LintGroup {
     /// Merge the contents of another [`LintGroup`] into this one.
     pub fn merge_from(&mut self, other: LintGroup) {
         self.config.merge_from(other.config);
-
-        if let Some((conflicting_key, _)) = other.linters.iter().find(|(k, _)| self.contains_key(k))
-        {
-            if self.clashing_linter_names.is_none() {
-                self.clashing_linter_names = Some(vec![conflicting_key.clone()]);
-            } else if let Some(clashing_names) = &mut self.clashing_linter_names {
-                clashing_names.push(conflicting_key.clone());
-            }
+        for (name, linter) in other.linters {
+            self.remove_for_replacement(&name);
+            self.linters.insert(name, linter);
         }
-        self.linters.extend(other.linters);
-
-        if let Some((conflicting_key, _)) = other
-            .chunk_expr_linters
-            .iter()
-            .find(|(k, _)| self.contains_key(k))
-        {
-            if self.clashing_linter_names.is_none() {
-                self.clashing_linter_names = Some(vec![conflicting_key.clone()]);
-            } else if let Some(clashing_names) = &mut self.clashing_linter_names {
-                clashing_names.push(conflicting_key.clone());
-            }
+        for (name, linter) in other.chunk_expr_linters {
+            self.remove_for_replacement(&name);
+            self.chunk_expr_linters.insert(name, linter);
         }
-        self.chunk_expr_linters.extend(other.chunk_expr_linters);
-
-        if let Some((conflicting_key, _)) = other
-            .sentence_expr_linters
-            .iter()
-            .find(|(k, _)| self.contains_key(k))
-        {
-            if self.clashing_linter_names.is_none() {
-                self.clashing_linter_names = Some(vec![conflicting_key.clone()]);
-            } else if let Some(clashing_names) = &mut self.clashing_linter_names {
-                clashing_names.push(conflicting_key.clone());
-            }
+        for (name, linter) in other.sentence_expr_linters {
+            self.remove_for_replacement(&name);
+            self.sentence_expr_linters.insert(name, linter);
         }
-        self.sentence_expr_linters
-            .extend(other.sentence_expr_linters);
+    }
+
+    fn remove_for_replacement(&mut self, name: &str) {
+        let existed = self.linters.remove(name).is_some()
+            | self.chunk_expr_linters.remove(name).is_some()
+            | self.sentence_expr_linters.remove(name).is_some();
+        if existed {
+            self.clashing_linter_names
+                .get_or_insert_with(Vec::new)
+                .push(name.to_owned());
+        }
     }
 
     pub fn iter_keys(&self) -> impl Iterator<Item = &str> {
@@ -970,7 +956,8 @@ impl LintGroup {
         insert_expr_rule!(ThatWhich);
         insert_expr_rule!(TheHowWhy);
         insert_expr_rule!(TheLastDays);
-        insert_expr_rule!(TheMy);
+        // The preferred fix depends on punctuation before the current chunk.
+        insert_struct_rule!(TheMy);
         insert_expr_rule!(ThePointFor);
         insert_expr_rule!(TheProperNounPossessive);
         insert_expr_rule!(Themself);
@@ -1088,6 +1075,7 @@ impl LintGroup {
 
     pub fn organized_lints(&mut self, document: &Document) -> BTreeMap<String, Vec<Lint>> {
         let mut results = BTreeMap::new();
+        let config_hash = self.hasher_builder.hash_one(&self.config);
 
         // Normal linters
         for (key, linter) in &mut self.linters {
@@ -1117,8 +1105,12 @@ impl LintGroup {
             };
 
             let chunk_chars = document.get_span_content(&chunk_span);
-            let config_hash = self.hasher_builder.hash_one(&self.config);
-            let char_hash = self.hasher_builder.hash_one(chunk_chars);
+            // Some chunk rules inspect adjacent source outside the chunk, such as
+            // OrthographicConsistency's Node.js exception. Cache that context too.
+            let source = document.get_source();
+            let before = &source[chunk_span.start.saturating_sub(5)..chunk_span.start];
+            let after = &source[chunk_span.end..source.len().min(chunk_span.end + 1)];
+            let char_hash = self.hasher_builder.hash_one((before, chunk_chars, after));
             let cache_key = (char_hash, config_hash);
 
             if let Some(hit) = self.chunk_expr_cache.get(&cache_key) {
@@ -1150,7 +1142,6 @@ impl LintGroup {
             };
 
             let sentence_chars = document.get_span_content(&sentence_span);
-            let config_hash = self.hasher_builder.hash_one(&self.config);
             let char_hash = self.hasher_builder.hash_one(sentence_chars);
             let cache_key = (char_hash, config_hash);
 
@@ -1245,6 +1236,134 @@ mod tests {
     use crate::spell::{FstDictionary, MutableDictionary};
     use crate::weir::WeirLinter;
     use crate::{Dialect, Document, linting::Linter};
+
+    #[test]
+    fn cached_expr_lints_follow_configuration_changes() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        group.set_all_rules_to(Some(false));
+        for (rule, text) in [
+            ("WrongNegative", "This is unvisible."),
+            ("ThereIsAgreement", "There is men."),
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            group.config.set_rule_enabled(rule, true);
+            assert!(
+                group
+                    .organized_lints(&document)
+                    .get(rule)
+                    .is_some_and(|lints| !lints.is_empty()),
+                "{rule} did not run"
+            );
+            group.config.set_rule_enabled(rule, false);
+            assert!(
+                group
+                    .organized_lints(&document)
+                    .get(rule)
+                    .is_none_or(Vec::is_empty),
+                "{rule} used an old cache entry"
+            );
+        }
+    }
+
+    #[test]
+    fn chunk_cache_keeps_node_js_context() {
+        for texts in [["js", "Node.js"], ["Node.js", "js"]] {
+            let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+            group.set_all_rules_to(Some(false));
+            group
+                .config
+                .set_rule_enabled("OrthographicConsistency", true);
+            for text in texts {
+                let document = Document::new_plain_english_curated(text);
+                let count = group
+                    .organized_lints(&document)
+                    .get("OrthographicConsistency")
+                    .map_or(0, Vec::len);
+                assert_eq!(count, usize::from(text == "js"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_my_prefers_the_first_fix_from_each_documents_context() {
+        for texts in [
+            [
+                "An earlier thought.\n\nYour the best person.",
+                "An earlier thought,\n\nYour the best person.",
+            ],
+            [
+                "An earlier thought,\n\nYour the best person.",
+                "An earlier thought.\n\nYour the best person.",
+            ],
+        ] {
+            let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+            group.set_all_rules_to(Some(false));
+            group.config.set_rule_enabled("TheMy", true);
+            for text in texts {
+                let document = Document::new_plain_english_curated(text);
+                let lints = group.organized_lints(&document).remove("TheMy").unwrap();
+                assert_eq!(lints.len(), 1, "{text}");
+                let first = &lints[0].suggestions[0];
+                let expected = if text.contains("thought.") {
+                    "You're the"
+                } else {
+                    "Your"
+                };
+                assert_eq!(
+                    first,
+                    &Suggestion::ReplaceWith(expected.chars().collect()),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_pack_replaces_an_uncached_curated_rule_by_name() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        let mut pack = LintGroup::empty();
+        let replacement = WeirLinter::new(
+            "expr main <(purple elephant), purple>\nlet message \"Prefer blue\"\nlet description \"Only checks purple elephant\"\nlet kind \"WordChoice\"\nlet becomes \"blue\"\nlet strategy \"MatchCase\"",
+        )
+        .unwrap()
+        .into_chunk_linter()
+        .ok()
+        .unwrap();
+        pack.add_chunk_expr_linter("TheMy", replacement);
+        pack.config.set_rule_enabled("TheMy", true);
+        group.merge_from(pack);
+
+        for (text, expected) in [
+            ("Your the best person.", 0),
+            ("The purple elephant is here.", 1),
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let count = group
+                .organized_lints(&document)
+                .get("TheMy")
+                .map_or(0, Vec::len);
+            assert_eq!(count, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn less_friends_context_is_stable_across_documents() {
+        let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
+        group.set_all_rules_to(Some(false));
+        group.config.set_rule_enabled("LessFriends", true);
+        for (text, expected) in [
+            ("I have less friends than you.", 1),
+            ("We are more or less friends.", 0),
+            ("I have less friends than you.", 1),
+        ] {
+            let document = Document::new_plain_english_curated(text);
+            let count = group
+                .organized_lints(&document)
+                .get("LessFriends")
+                .map_or(0, Vec::len);
+            assert_eq!(count, expected, "{text}");
+        }
+    }
 
     #[test]
     fn a_fix_that_would_replace_markup_is_left_out() {

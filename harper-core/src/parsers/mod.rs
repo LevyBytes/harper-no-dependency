@@ -16,10 +16,50 @@ pub use oops_all_headings::OopsAllHeadings;
 pub use org_mode::OrgMode;
 pub use plain_english::PlainEnglish;
 
-use crate::{LSend, Lrc, Token, TokenStringExt};
+use crate::{LSend, Lrc, Span, Token, TokenStringExt};
+
+/// The markup syntax that produced a document's tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkupFormat {
+    Other,
+    PlainText,
+    Markdown,
+    Html,
+    IsolatedHtml,
+}
+
+/// Tokens and the HTML regions discovered in the same parser pass.
+#[derive(Default)]
+pub struct Parsed {
+    pub tokens: Vec<Token>,
+    /// Regions whose tags affect HTML structure.
+    pub html_ranges: Vec<Span<char>>,
+    /// Regions where an HTML address may be edited. `None` means every structural region.
+    pub html_edit_ranges: Option<Vec<Span<char>>>,
+    /// A new masked source chunk starts fresh HTML state at each position.
+    pub html_reset_positions: Vec<usize>,
+}
 
 pub trait Parser: LSend {
     fn parse(&self, source: &[char]) -> Vec<Token>;
+
+    /// Return HTML spans found while parsing, when the parser understands markup.
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        (self.parse(source), Vec::new())
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        let (tokens, html_ranges) = self.parse_with_html_ranges(source);
+        Parsed {
+            tokens,
+            html_ranges,
+            ..Parsed::default()
+        }
+    }
+
+    fn markup_format(&self) -> MarkupFormat {
+        MarkupFormat::Other
+    }
 }
 
 macro_rules! impl_parser_for_pointer {
@@ -30,6 +70,18 @@ macro_rules! impl_parser_for_pointer {
         {
             fn parse(&self, source: &[char]) -> Vec<Token> {
                 (**self).parse(source)
+            }
+
+            fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+                (**self).parse_with_html_ranges(source)
+            }
+
+            fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+                (**self).parse_with_html_context(source)
+            }
+
+            fn markup_format(&self) -> MarkupFormat {
+                (**self).markup_format()
             }
         }
     )*};

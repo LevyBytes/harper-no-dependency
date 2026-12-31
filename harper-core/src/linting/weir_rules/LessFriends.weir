@@ -1,0 +1,17 @@
+expr main <([have, has, had] less friends), less>
+
+let message "For a count of friends, `fewer` is the usual choice."
+let description "Suggests `fewer friends` for a count of people."
+let kind "WordChoice"
+let becomes "fewer"
+let strategy "MatchCase"
+let unlessbefore ["more or", "much"]
+
+test "I have less friends than you." "I have fewer friends than you."
+test "I have fewer friends than you." "I have fewer friends than you."
+test "I feel less friendly today." "I feel less friendly today."
+test "We are more or less friends." "We are more or less friends."
+test "We are more  or less friends." "We are more  or less friends."
+test "We are (more or less friends)." "We are (more or less friends)."
+test "They are less friends than rivals." "They are less friends than rivals."
+test "They are not acquaintances, much less friends." "They are not acquaintances, much less friends."

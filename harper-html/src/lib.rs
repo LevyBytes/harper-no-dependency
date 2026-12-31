@@ -1,6 +1,6 @@
 mod text;
 
-use harper_core::parsers::{self, Parser, PlainEnglish};
+use harper_core::parsers::{self, MarkupFormat, Parser, PlainEnglish};
 use harper_core::{FindText, Token, TokenKind};
 use text::text;
 
@@ -18,6 +18,10 @@ impl Default for HtmlParser {
 }
 
 impl Parser for HtmlParser {
+    fn markup_format(&self) -> MarkupFormat {
+        MarkupFormat::Html
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         let mut tokens = self.inner.parse(source);
 

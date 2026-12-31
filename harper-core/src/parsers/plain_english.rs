@@ -8,6 +8,10 @@ use crate::lexing::{lex_english_token, lex_with};
 pub struct PlainEnglish;
 
 impl Parser for PlainEnglish {
+    fn markup_format(&self) -> super::MarkupFormat {
+        super::MarkupFormat::PlainText
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
         lex_with(source, lex_english_token)
     }

@@ -86,6 +86,27 @@ impl General {
         let modifier_lower = modifier_text.to_ascii_lowercase();
         let next_kind = toks.get(4).map(|tok| tok.kind.clone());
 
+        // A hash algorithm followed by its bit count can be a possessive noun
+        // phrase. Keep predicate readings such as "Its SHA-256, not MD5."
+        if modifier_text == "SHA"
+            && toks.get(3).is_some_and(|tok| tok.kind.is_hyphen())
+            && toks
+                .get(4)
+                .is_some_and(|tok| tok.kind.as_number().is_some())
+            && (preceding_token.is_some_and(|tok| tok.kind.is_verb() || tok.kind.is_preposition())
+                || toks
+                    .iter()
+                    .skip(5)
+                    .find(|tok| !tok.kind.is_whitespace())
+                    .is_some_and(|tok| {
+                        tok.kind.is_noun()
+                            || tok.kind.is_upos(UPOS::VERB)
+                            || tok.kind.is_upos(UPOS::AUX)
+                    }))
+        {
+            return None;
+        }
+
         if preceding_word(source, offender.span.start).as_deref() == Some("at")
             && matches!(
                 modifier_text.as_str(),

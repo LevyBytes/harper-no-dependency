@@ -1,6 +1,6 @@
 use crate::{Span, Token, TokenKind};
 
-use super::Parser;
+use super::{Parsed, Parser};
 
 /// A parser that wraps another, forcing the entirety of the document to be composed of headings.
 pub struct OopsAllHeadings<P: Parser + 'static> {
@@ -14,8 +14,22 @@ impl<P: Parser + 'static> OopsAllHeadings<P> {
 }
 
 impl<P: Parser + 'static> Parser for OopsAllHeadings<P> {
+    fn markup_format(&self) -> super::MarkupFormat {
+        self.inner.markup_format()
+    }
+
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let inner = self.inner.parse(source);
+        self.parse_with_html_context(source).tokens
+    }
+
+    fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        let mut parsed = self.inner.parse_with_html_context(source);
+        let inner = std::mem::take(&mut parsed.tokens);
         let mut output = Vec::with_capacity(inner.capacity());
 
         output.push(Token {
@@ -44,6 +58,7 @@ impl<P: Parser + 'static> Parser for OopsAllHeadings<P> {
             }
         }
 
-        output
+        parsed.tokens = output;
+        parsed
     }
 }
