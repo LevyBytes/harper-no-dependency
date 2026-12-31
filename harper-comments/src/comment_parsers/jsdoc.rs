@@ -131,6 +131,8 @@ fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> (Vec<Token>, Vec<Span
             )
         )
     }) {
+        let blocked_at = new_tokens[tag_start].span.start;
+        html_ranges.retain(|range| range.end <= blocked_at);
         for token in &mut new_tokens[tag_start..] {
             token.kind = TokenKind::Unlintable;
         }

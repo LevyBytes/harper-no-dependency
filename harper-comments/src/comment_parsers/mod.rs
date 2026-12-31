@@ -15,21 +15,33 @@ pub use unit::Unit;
 
 /// Get the span of a comment that doesn't include the comment openers and closers.
 fn without_initiators(source: &[char]) -> Span<char> {
-    // Skip over the comment start characters
-    let actual_start = source
+    let mut start = source.iter().take_while(|c| c.is_whitespace()).count();
+    let prefix = source[start..]
         .iter()
-        .position(|c| !is_comment_character(*c) && !c.is_whitespace())
-        .unwrap_or(source.len());
-
-    // Chop off the end
-    let actual_end = source.len()
-        - source
+        .take_while(|c| is_comment_character(**c))
+        .count();
+    start += prefix;
+    if prefix > 0 {
+        start += source[start..]
             .iter()
-            .rev()
-            .position(|c| !is_comment_character(*c) && !c.is_whitespace())
-            .unwrap_or(0);
+            .take_while(|c| c.is_whitespace())
+            .count();
+    }
 
-    Span::new(actual_start, actual_end)
+    // A language block comment can end in `*/`. Other trailing punctuation,
+    // including the `--` of an HTML comment, belongs to its content.
+    let mut end = source.len();
+    while end > start && source[end - 1].is_whitespace() {
+        end -= 1;
+    }
+    if end >= start + 2 && source[end - 2..end] == ['*', '/'] {
+        end -= 2;
+        while end > start && source[end - 1].is_whitespace() {
+            end -= 1;
+        }
+    }
+
+    Span::new(start.min(end), end)
 }
 
 fn is_comment_character(c: char) -> bool {
@@ -59,8 +71,11 @@ impl FenceState {
             }
             return true;
         }
-        if matches!(marker, Some('`' | '~')) && count >= 3 {
-            self.open = Some((marker.unwrap(), count));
+        if let Some(marker @ ('`' | '~')) = marker
+            && count >= 3
+            && (marker != '`' || !content[count..].contains(&'`'))
+        {
+            self.open = Some((marker, count));
             return true;
         }
         false
@@ -81,5 +96,35 @@ mod tests {
     fn cleans_empty_comment_with_whitespace() {
         let source: Vec<_> = "///   ".chars().collect();
         assert_eq!(without_initiators(&source).len(), 0);
+    }
+
+    #[test]
+    fn keeps_html_comment_markers_and_content_punctuation() {
+        for (text, expected) in [
+            ("/// <!--", "<!--"),
+            ("/// -->", "-->"),
+            ("/// - item", "- item"),
+            ("/* Example. */", "Example."),
+        ] {
+            let source: Vec<char> = text.chars().collect();
+            let actual: String = without_initiators(&source)
+                .get_content(&source)
+                .iter()
+                .collect();
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn inline_backtick_spans_do_not_open_fences() {
+        let mut fence = super::FenceState::default();
+        for text in [
+            "/// ```one```",
+            "/// ```two```",
+            "/// This is teh sentence.",
+        ] {
+            let line: Vec<char> = text.chars().collect();
+            assert!(!fence.protects(&line), "{text}");
+        }
     }
 }

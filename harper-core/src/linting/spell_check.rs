@@ -188,6 +188,10 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
             if word_chars.len() == 2
                 && let Some(canonical) = self.dictionary.get_correct_capitalization_of(word_chars)
                 && canonical.iter().all(|c| c.is_uppercase())
+                && self
+                    .dictionary
+                    .get_word_metadata(canonical)
+                    .is_some_and(|metadata| metadata.dialects.is_dialect_enabled(self.dialect))
             {
                 possibilities.push(canonical.into());
             }
@@ -314,6 +318,28 @@ mod tests {
                     if chars.as_slice() == word)
             }));
         }
+    }
+
+    #[test]
+    fn an_american_only_all_caps_word_stays_flagged_in_british_english() {
+        let mut custom = MutableDictionary::new();
+        custom.append_word_str(
+            "QZ",
+            DictWordMetadata {
+                dialects: DialectFlags::AMERICAN,
+                ..Default::default()
+            },
+        );
+        let mut dictionary = MergedDictionary::new();
+        dictionary.add_dictionary(Arc::new(custom));
+        let document = Document::new_plain_english("QZ", &dictionary);
+        let mut linter = SpellCheck::new(dictionary, Dialect::British);
+        let lints = linter.lint(&document);
+        assert_eq!(lints.len(), 1);
+        assert!(lints[0].suggestions.iter().all(|suggestion| {
+            !matches!(suggestion, crate::linting::Suggestion::ReplaceWith(chars)
+                if chars == &['Q', 'Z'])
+        }));
     }
 
     #[test]

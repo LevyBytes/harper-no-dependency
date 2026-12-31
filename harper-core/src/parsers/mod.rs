@@ -28,6 +28,18 @@ pub enum MarkupFormat {
     IsolatedHtml,
 }
 
+/// Tokens and the HTML regions discovered in the same parser pass.
+#[derive(Default)]
+pub struct Parsed {
+    pub tokens: Vec<Token>,
+    /// Regions whose tags affect HTML structure.
+    pub html_ranges: Vec<Span<char>>,
+    /// Regions where an HTML address may be edited. `None` means every structural region.
+    pub html_edit_ranges: Option<Vec<Span<char>>>,
+    /// A new masked source chunk starts fresh HTML state at each position.
+    pub html_reset_positions: Vec<usize>,
+}
+
 pub trait Parser: LSend {
     fn parse(&self, source: &[char]) -> Vec<Token>;
 
@@ -36,9 +48,13 @@ pub trait Parser: LSend {
         (self.parse(source), Vec::new())
     }
 
-    /// Positions where live HTML state must restart between masked source regions.
-    fn html_reset_positions(&self, _source: &[char]) -> Vec<usize> {
-        Vec::new()
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        let (tokens, html_ranges) = self.parse_with_html_ranges(source);
+        Parsed {
+            tokens,
+            html_ranges,
+            ..Parsed::default()
+        }
     }
 
     fn markup_format(&self) -> MarkupFormat {
@@ -60,8 +76,8 @@ macro_rules! impl_parser_for_pointer {
                 (**self).parse_with_html_ranges(source)
             }
 
-            fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
-                (**self).html_reset_positions(source)
+            fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+                (**self).parse_with_html_context(source)
             }
 
             fn markup_format(&self) -> MarkupFormat {

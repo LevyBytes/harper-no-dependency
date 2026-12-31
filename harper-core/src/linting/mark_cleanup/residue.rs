@@ -497,8 +497,8 @@ impl HtmlScanState {
             }
             let mut name_end = name_start;
             while name_end < to
-                && (source[name_end].is_ascii_alphanumeric()
-                    || matches!(source[name_end], '-' | ':'))
+                && !source[name_end].is_whitespace()
+                && !matches!(source[name_end], '/' | '>' | '<')
             {
                 name_end += 1;
             }
@@ -514,10 +514,20 @@ impl HtmlScanState {
                 break;
             };
             let code_container = matches!(name.as_str(), "pre" | "code" | "kbd" | "samp");
-            let raw_text = matches!(name.as_str(), "script" | "style" | "textarea" | "title");
+            let raw_text = matches!(
+                name.as_str(),
+                "script"
+                    | "style"
+                    | "textarea"
+                    | "title"
+                    | "xmp"
+                    | "iframe"
+                    | "noembed"
+                    | "noframes"
+            );
             if closing {
-                if self.containers.last().is_some_and(|open| open == &name) {
-                    self.containers.pop();
+                if let Some(index) = self.containers.iter().rposition(|open| open == &name) {
+                    self.containers.truncate(index);
                 } else if self.containers.is_empty() && name == "a" {
                     self.close_anchor(at);
                 }
@@ -717,6 +727,13 @@ impl Linter for MarkChatbotResidue {
 
         let mut html_covered_until = 0;
         for link in html_scanner.addresses {
+            if let Some(editable) = document.html_edit_ranges()
+                && !editable
+                    .iter()
+                    .any(|range| range.start <= link.start && link.end <= range.end)
+            {
+                continue;
+            }
             if document.markup_format() == crate::parsers::MarkupFormat::IsolatedHtml {
                 let Some(content_end) = link.content_end else {
                     continue;

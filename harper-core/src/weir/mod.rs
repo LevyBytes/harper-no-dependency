@@ -766,6 +766,21 @@ pub mod tests {
     }
 
     #[test]
+    fn a_filter_uses_the_shorter_alternative_that_fits_its_span() {
+        let source = r#"
+            expr main <(foo bar), [bar, (bar baz)]>
+            let message "Use qux."
+            let description "Test bounded filter alternatives."
+            let kind "WordChoice"
+            let becomes "qux"
+            let strategy "MatchCase"
+
+            test "foo bar baz" "foo qux baz"
+        "#;
+        assert_passes_all(&mut WeirLinter::new(source).unwrap());
+    }
+
+    #[test]
     fn invalid_scope_errors() {
         let source = r#"
             expr main one

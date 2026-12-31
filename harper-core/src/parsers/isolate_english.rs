@@ -1,4 +1,4 @@
-use super::{Parser, Token, TokenStringExt};
+use super::{Parsed, Parser, Token, TokenStringExt};
 use crate::Span;
 use crate::language_detection::is_likely_english;
 use crate::spell::Dictionary;
@@ -20,10 +20,6 @@ impl<D: Dictionary> IsolateEnglish<D> {
 }
 
 impl<D: Dictionary> Parser for IsolateEnglish<D> {
-    fn html_reset_positions(&self, source: &[char]) -> Vec<usize> {
-        self.inner.html_reset_positions(source)
-    }
-
     fn markup_format(&self) -> super::MarkupFormat {
         match self.inner.markup_format() {
             super::MarkupFormat::Html => super::MarkupFormat::IsolatedHtml,
@@ -32,11 +28,17 @@ impl<D: Dictionary> Parser for IsolateEnglish<D> {
     }
 
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        self.parse_with_html_ranges(source).0
+        self.parse_with_html_context(source).tokens
     }
 
     fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
-        let (tokens, mut html_ranges) = self.inner.parse_with_html_ranges(source);
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        let mut parsed = self.inner.parse_with_html_context(source);
+        let tokens = std::mem::take(&mut parsed.tokens);
 
         let mut english_tokens: Vec<Token> = Vec::with_capacity(tokens.len());
 
@@ -46,20 +48,26 @@ impl<D: Dictionary> Parser for IsolateEnglish<D> {
             }
         }
 
-        // HTML in a discarded paragraph must stay discarded as well.
-        let mut token_index = 0;
-        html_ranges.retain(|range| {
-            while token_index < english_tokens.len()
-                && english_tokens[token_index].span.end <= range.start
-            {
-                token_index += 1;
-            }
-            english_tokens
-                .get(token_index)
-                .is_some_and(|token| token.span.start <= range.start && range.end <= token.span.end)
-        });
-
-        (english_tokens, html_ranges)
+        if self.inner.markup_format() != super::MarkupFormat::Html {
+            let mut editable = parsed
+                .html_edit_ranges
+                .take()
+                .unwrap_or_else(|| parsed.html_ranges.clone());
+            let mut token_index = 0;
+            editable.retain(|range| {
+                while token_index < english_tokens.len()
+                    && english_tokens[token_index].span.end <= range.start
+                {
+                    token_index += 1;
+                }
+                english_tokens.get(token_index).is_some_and(|token| {
+                    token.span.start <= range.start && range.end <= token.span.end
+                })
+            });
+            parsed.html_edit_ranges = Some(editable);
+        }
+        parsed.tokens = english_tokens;
+        parsed
     }
 }
 
@@ -112,9 +120,10 @@ mod tests {
             .chars()
             .collect();
         let parser = IsolateEnglish::new(Box::new(Markdown::default()), FstDictionary::curated());
-        let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
-        assert!(tokens.is_empty());
-        assert!(html_ranges.is_empty());
+        let parsed = parser.parse_with_html_context(&source);
+        assert!(parsed.tokens.is_empty());
+        assert!(!parsed.html_ranges.is_empty());
+        assert!(parsed.html_edit_ranges.unwrap().is_empty());
     }
 
     #[test]

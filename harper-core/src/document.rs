@@ -20,6 +20,7 @@ pub struct Document {
     tokens: Vec<Token>,
     markup_format: MarkupFormat,
     html_ranges: Vec<Span<char>>,
+    html_edit_ranges: Option<Vec<Span<char>>>,
     html_reset_positions: Vec<usize>,
 }
 
@@ -75,20 +76,16 @@ impl Document {
         parser: &impl Parser,
         dictionary: &impl Dictionary,
     ) -> Self {
-        let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
-        let mut html_reset_positions = if html_ranges.len() > 1 {
-            parser.html_reset_positions(&source)
-        } else {
-            Vec::new()
-        };
-        html_reset_positions.sort_unstable();
+        let mut parsed = parser.parse_with_html_context(&source);
+        parsed.html_reset_positions.sort_unstable();
 
         let mut document = Self {
             source,
-            tokens,
+            tokens: parsed.tokens,
             markup_format: parser.markup_format(),
-            html_ranges,
-            html_reset_positions,
+            html_ranges: parsed.html_ranges,
+            html_edit_ranges: parsed.html_edit_ranges,
+            html_reset_positions: parsed.html_reset_positions,
         };
         document.parse(dictionary);
 
@@ -114,19 +111,15 @@ impl Document {
     /// efficient if you don't need that information.
     pub(crate) fn new_basic_tokenize(text: &str, parser: &impl Parser) -> Self {
         let source: Lrc<_> = text.chars().collect();
-        let (tokens, html_ranges) = parser.parse_with_html_ranges(&source);
-        let mut html_reset_positions = if html_ranges.len() > 1 {
-            parser.html_reset_positions(&source)
-        } else {
-            Vec::new()
-        };
-        html_reset_positions.sort_unstable();
+        let mut parsed = parser.parse_with_html_context(&source);
+        parsed.html_reset_positions.sort_unstable();
         let mut document = Self {
             source,
-            tokens,
+            tokens: parsed.tokens,
             markup_format: parser.markup_format(),
-            html_ranges,
-            html_reset_positions,
+            html_ranges: parsed.html_ranges,
+            html_edit_ranges: parsed.html_edit_ranges,
+            html_reset_positions: parsed.html_reset_positions,
         };
         document.apply_fixups();
         document
@@ -481,6 +474,41 @@ impl Document {
                 _ => {}
             }
         }
+        if self.markup_format == MarkupFormat::Other {
+            let mut start = 0;
+            while start < self.source.len() {
+                let end = self.source[start..]
+                    .iter()
+                    .position(|c| *c == '\n')
+                    .map_or(self.source.len(), |offset| start + offset + 1);
+                let mut at = start;
+                while at < end && matches!(self.source[at], ' ' | '\t') {
+                    at += 1;
+                }
+                while at < end && matches!(self.source[at], '/' | '*' | '#' | '-' | '!') {
+                    at += 1;
+                }
+                while at < end && matches!(self.source[at], ' ' | '\t') {
+                    at += 1;
+                }
+                if at < end && self.source[at] == '>' {
+                    ranges.push((start, end));
+                }
+                start = end;
+            }
+            ranges.sort_unstable();
+            let mut merged: Vec<(usize, usize)> = Vec::new();
+            for (start, end) in ranges {
+                if let Some(last) = merged.last_mut()
+                    && start <= last.1
+                {
+                    last.1 = last.1.max(end);
+                } else {
+                    merged.push((start, end));
+                }
+            }
+            ranges = merged;
+        }
         self.tokens
             .iter()
             .map(|token| {
@@ -574,6 +602,10 @@ impl Document {
 
     pub(crate) fn html_ranges(&self) -> &[Span<char>] {
         &self.html_ranges
+    }
+
+    pub(crate) fn html_edit_ranges(&self) -> Option<&[Span<char>]> {
+        self.html_edit_ranges.as_deref()
     }
 
     pub(crate) fn html_reset_positions(&self) -> &[usize] {

@@ -58,7 +58,7 @@ mod markup_tests {
     use harper_core::{
         Dialect, Document,
         linting::LintGroup,
-        parsers::{IsolateEnglish, MarkdownOptions, Parser},
+        parsers::{IsolateEnglish, Markdown, MarkdownOptions, Parser},
         spell::FstDictionary,
     };
     use harper_git_commit::GitCommitParser;
@@ -177,6 +177,10 @@ mod markup_tests {
             "<svg><![CDATA[<a href=\"https://example.com/?utm_source=openai\">]]></svg>",
             "<pre><!-- </pre> --><a href=\"https://example.com/?utm_source=openai\">Docs</a></pre>",
             "<code><code>inner</code><a href=\"https://example.com/?utm_source=openai\">Docs</a></code>",
+            "<xmp><a href=\"https://example.com/?utm_source=openai\">Docs</a></xmp>",
+            "<iframe><a href=\"https://example.com/?utm_source=openai\">Docs</a></iframe>",
+            "<noembed><a href=\"https://example.com/?utm_source=openai\">Docs</a></noembed>",
+            "<noframes><a href=\"https://example.com/?utm_source=openai\">Docs</a></noframes>",
         ] {
             let document = Document::new_curated(text, &HtmlParser::default());
             let mut group = LintGroup::new_curated(FstDictionary::curated(), Dialect::American);
@@ -193,11 +197,30 @@ mod markup_tests {
     }
 
     #[test]
+    fn html_links_survive_broken_code_nesting_and_dotted_names() {
+        for text in [
+            "<pre><code>example</pre><a href=\"https://example.com/?utm_source=openai\">Docs</a>",
+            "<code.example-widget><a href=\"https://example.com/?utm_source=openai\">Docs</a></code.example-widget>",
+        ] {
+            assert_eq!(residue_count(text, &HtmlParser::default()), 1, "{text}");
+        }
+    }
+
+    #[test]
     fn comment_markup_keeps_inline_tags_fences_and_raw_containers() {
         let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
         let cases = [
             ("java", format!("/** {{@code {link}}} */")),
             ("javascript", format!("/** {{@code {link}}} */")),
+            ("javascript", format!("/** @example {link} */")),
+            ("java", format!("/** @example {link} */")),
+            (
+                "javascript",
+                format!("/**\n * <!--\n * {link}\n * -->\n */"),
+            ),
+            ("rust", format!("/// <!--\n/// {link}\n/// -->")),
+            ("lua", format!("-- <!--\n-- {link}\n-- -->")),
+            ("solidity", format!("// <!--\n// {link}\n// -->")),
             (
                 "javascript",
                 format!("/**\n * {{@code\n * {link}\n * }}\n */"),
@@ -214,12 +237,18 @@ mod markup_tests {
             ("lua", format!("-- ```html\n-- {link}\n-- ```")),
             ("solidity", format!("// ```html\n// {link}\n// ```")),
             ("solidity", format!("/* {{@code\n * {link}\n * }} */")),
+            ("solidity", format!("/** @example {link} */")),
         ];
         for (language, text) in cases {
             let parser =
                 CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
             assert_eq!(residue_count(&text, &parser), 0, "{language}: {text}");
         }
+        let java = CommentParser::new_from_language_id("java", MarkdownOptions::default()).unwrap();
+        assert_eq!(
+            residue_count(&format!("/** See {link}\n * @example {link} */"), &java),
+            1
+        );
         let separate_comments = format!("/// <script>\nlet x = 1;\n/// {link}");
         let parser =
             CommentParser::new_from_language_id("rust", MarkdownOptions::default()).unwrap();
@@ -238,5 +267,36 @@ mod markup_tests {
         assert_eq!(residue_count(&spanish, &parser), 0);
         assert_eq!(residue_count(&english, &parser), 1);
         assert_eq!(residue_count(&format!("{spanish}\n{english}"), &parser), 1);
+    }
+
+    #[test]
+    fn indented_comment_quotes_survive_code_indent_and_earlier_fences() {
+        let parser =
+            CommentParser::new_from_language_id("rust", MarkdownOptions::default()).unwrap();
+        for source in [
+            "fn main() {\n    /*\n    > Maybe that helps.\n    */\n}",
+            "/* ``` */\nlet x = 1;\n/*\n    > Maybe that helps.\n*/",
+        ] {
+            let document = Document::new_curated(source, &parser);
+            assert!(
+                document
+                    .get_tokens()
+                    .iter()
+                    .zip(document.block_quoted())
+                    .any(|(token, quoted)| {
+                        quoted && document.get_span_content_str(&token.span) == "Maybe"
+                    }),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn language_isolation_keeps_markdown_code_protection() {
+        let parser = IsolateEnglish::new(Box::new(Markdown::default()), FstDictionary::curated());
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Read the complete instructions for this tool.</a>";
+        assert_eq!(residue_count(link, &parser), 1);
+        let code = format!("`one` `two` <code>\n\n{link}\n\n</code>");
+        assert_eq!(residue_count(&code, &parser), 0);
     }
 }

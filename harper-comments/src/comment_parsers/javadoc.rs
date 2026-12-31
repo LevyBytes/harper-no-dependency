@@ -11,6 +11,23 @@ pub struct JavaDoc {
     html_parser: HtmlParser,
 }
 
+fn exclude_html_span(ranges: &mut Vec<Span<char>>, blocked: Span<char>) {
+    let mut kept = Vec::new();
+    for range in ranges.drain(..) {
+        if range.end <= blocked.start || range.start >= blocked.end {
+            kept.push(range);
+        } else {
+            if range.start < blocked.start {
+                kept.push(Span::new(range.start, blocked.start));
+            }
+            if blocked.end < range.end {
+                kept.push(Span::new(blocked.end, range.end));
+            }
+        }
+    }
+    *ranges = kept;
+}
+
 impl Parser for JavaDoc {
     fn parse(&self, source: &[char]) -> Vec<Token> {
         self.parse_with_html_ranges(source).0
@@ -72,6 +89,32 @@ impl Parser for JavaDoc {
         }
         if at < actual.end {
             html_ranges.push(Span::new(at, actual.end));
+        }
+
+        let mut line_start = actual.start;
+        while line_start < actual.end {
+            let line_end = source[line_start..actual.end]
+                .iter()
+                .position(|c| *c == '\n')
+                .map_or(actual.end, |offset| line_start + offset);
+            let mut tag_start = line_start;
+            while tag_start < line_end && source[tag_start].is_whitespace() {
+                tag_start += 1;
+            }
+            while tag_start < line_end && source[tag_start] == '*' {
+                tag_start += 1;
+            }
+            while tag_start < line_end && source[tag_start].is_whitespace() {
+                tag_start += 1;
+            }
+            if source.get(tag_start) == Some(&'@')
+                && source
+                    .get(tag_start + 1)
+                    .is_some_and(char::is_ascii_alphabetic)
+            {
+                exclude_html_span(&mut html_ranges, Span::new(tag_start, line_end));
+            }
+            line_start = line_end + 1;
         }
 
         // Mark @tags as unlintable

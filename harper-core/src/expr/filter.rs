@@ -46,7 +46,7 @@ impl Expr for Filter {
             let mut found = false;
 
             for cursor in result.start..result.end {
-                if let Some(step) = step.run(cursor, tokens, source)
+                if let Some(step) = step.run(cursor, &tokens[..result.end], source)
                     && step.start >= result.start
                     && step.end <= result.end
                 {
