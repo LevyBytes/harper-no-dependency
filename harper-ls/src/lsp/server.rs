@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -496,7 +496,7 @@ fn handle_request<S: LanguageServer>(
         if let Some(wait) = preceding_notifications {
             // A cancelled request has already been answered by the reader. If the
             // notification worker has ended, the request cannot safely use its state.
-            if wait.recv().is_err() {
+            if !wait_for_notifications(&wait, &is_cancelled) {
                 return;
             }
         }
@@ -538,6 +538,45 @@ fn handle_request<S: LanguageServer>(
             let _ = out.send(Some(response(id, outcome)));
         }
     });
+}
+
+fn wait_for_notifications(wait: &Receiver<()>, is_cancelled: &AtomicBool) -> bool {
+    loop {
+        if is_cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
+        match wait.recv_timeout(Duration::from_millis(25)) {
+            Ok(()) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod barrier_tests {
+    use super::wait_for_notifications;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn cancellation_releases_a_request_while_the_notification_is_blocked() {
+        let (barrier, wait) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let task_cancelled = cancelled.clone();
+        let (done, result) = mpsc::channel();
+        let task = thread::spawn(move || {
+            done.send(wait_for_notifications(&wait, &task_cancelled))
+                .unwrap();
+        });
+        assert!(result.recv_timeout(Duration::from_millis(50)).is_err());
+        cancelled.store(true, Ordering::Relaxed);
+        assert_eq!(result.recv_timeout(Duration::from_secs(1)), Ok(false));
+        task.join().unwrap();
+        drop(barrier);
+    }
 }
 
 fn handle_notification<S: LanguageServer>(server: &S, method: &str, params_value: Option<Value>) {

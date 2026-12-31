@@ -165,7 +165,9 @@ impl<T: Dictionary> Linter for SpellCheck<T> {
                     .all(|c| !c.is_alphabetic() || c.is_uppercase())
             {
                 for suggestion in &mut possibilities {
-                    *suggestion = suggestion.iter().flat_map(|c| c.to_uppercase()).collect();
+                    if suggestion.iter().skip(1).all(|c| !c.is_uppercase()) {
+                        *suggestion = suggestion.iter().flat_map(|c| c.to_uppercase()).collect();
+                    }
                 }
             } else if word_chars.first().is_some_and(|c| c.is_uppercase()) {
                 for sug_f in possibilities.iter_mut().filter_map(|w| {
@@ -318,6 +320,34 @@ mod tests {
                     if chars.as_slice() == word)
             }));
         }
+    }
+
+    #[test]
+    fn all_caps_typo_preserves_canonical_internal_capitals() {
+        let mut custom = MutableDictionary::new();
+        custom.append_word_str("iPhone", DictWordMetadata::default());
+        let mut dictionary = MergedDictionary::new();
+        dictionary.add_dictionary(Arc::new(custom));
+        let document = Document::new_plain_english("IPHON", &dictionary);
+        let lints = SpellCheck::new(dictionary, Dialect::American).lint(&document);
+        assert!(
+            lints
+                .iter()
+                .any(|lint| lint.suggestions.iter().any(|suggestion| {
+                    matches!(suggestion, crate::linting::Suggestion::ReplaceWith(chars)
+                if chars.iter().collect::<String>() == "iPhone")
+                })),
+            "{lints:?}"
+        );
+        assert!(
+            lints
+                .iter()
+                .all(|lint| lint.suggestions.iter().all(|suggestion| {
+                    !matches!(suggestion, crate::linting::Suggestion::ReplaceWith(chars)
+                if chars.iter().collect::<String>() == "IPHONE")
+                })),
+            "{lints:?}"
+        );
     }
 
     #[test]

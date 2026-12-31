@@ -258,6 +258,141 @@ mod markup_tests {
     }
 
     #[test]
+    fn comment_markup_keeps_structure_from_uneditable_lines() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        let cases = [
+            (
+                "java",
+                format!("/**\n * @param value <code>\n * Example\n * {link}\n */"),
+            ),
+            (
+                "javascript",
+                format!("/**\n * <!-- {{@link Foo}}\n * {link}\n * -->\n */"),
+            ),
+            ("lua", format!("-- @param <code>\n-- {link}\n-- </code>")),
+        ];
+        for (language, text) in cases {
+            let parser =
+                CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
+            assert_eq!(residue_count(&text, &parser), 0, "{language}: {text}");
+        }
+    }
+
+    #[test]
+    fn fenced_inline_tag_text_does_not_hide_a_later_link() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        for language in ["javascript", "solidity"] {
+            let text = format!("/**\n * ```\n * {{@code\n * ```\n * {link}\n */");
+            let parser =
+                CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
+            assert_eq!(residue_count(&text, &parser), 1, "{language}: {text}");
+        }
+    }
+
+    #[test]
+    fn inline_code_tag_text_does_not_hide_a_later_link() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        for language in ["javascript", "solidity"] {
+            let text = format!("/**\n * The literal `{{@code` is shown here.\n * {link}\n */");
+            let parser =
+                CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
+            assert_eq!(residue_count(&text, &parser), 1, "{language}: {text}");
+        }
+    }
+
+    #[test]
+    fn closed_html_comment_with_inline_tag_allows_a_later_link() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        let text = format!("/**\n * <!-- {{@link Foo}}\n * {link}\n * -->\n * {link}\n */");
+        let parser =
+            CommentParser::new_from_language_id("javascript", MarkdownOptions::default()).unwrap();
+        let source: Vec<char> = text.chars().collect();
+        let parsed = parser.parse_with_html_context(&source);
+        let marker = text.find("-->").unwrap();
+        assert!(
+            parsed
+                .html_ranges
+                .iter()
+                .any(|range| { range.start <= marker && marker + 3 <= range.end }),
+            "closing marker missing from structural ranges"
+        );
+        assert_eq!(residue_count(&text, &parser), 1);
+    }
+
+    #[test]
+    fn literal_html_inside_inline_tags_does_not_hide_later_links() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        for language in ["java", "javascript", "solidity"] {
+            let text = format!("/** This is a code sample: {{@code <code>}}. See {link}. */");
+            let parser =
+                CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
+            assert_eq!(residue_count(&text, &parser), 1, "{language}: {text}");
+            let document = Document::new_curated(&text, &parser);
+            assert!(
+                document.get_tokens().iter().any(|token| {
+                    token.kind.is_word() && document.get_span_content_str(&token.span) == "See"
+                }),
+                "{language}: the prose after an inline tag must remain lintable"
+            );
+        }
+    }
+
+    #[test]
+    fn html_comment_closer_after_text_allows_a_later_link() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        for language in ["javascript", "rust", "lua", "solidity"] {
+            let (line, first) = if language == "lua" {
+                ("--", "--")
+            } else if language == "rust" {
+                ("///", "///")
+            } else {
+                (" *", "/**")
+            };
+            let text = format!("{first} <!--\n{line} Example ends -->\n{line} {link}");
+            let parser =
+                CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
+            assert_eq!(residue_count(&text, &parser), 1, "{language}: {text}");
+        }
+    }
+
+    #[test]
+    fn inline_code_cannot_close_a_multiline_html_comment() {
+        let link = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+        for (language, prefix) in [
+            ("javascript", " *"),
+            ("rust", "///"),
+            ("lua", "--"),
+            ("solidity", " *"),
+        ] {
+            let first = if matches!(language, "javascript" | "solidity") {
+                "/**"
+            } else {
+                prefix
+            };
+            let text = format!("{first} <!--\n{prefix} `-->`\n{prefix} {link}\n{prefix} -->");
+            let parser =
+                CommentParser::new_from_language_id(language, MarkdownOptions::default()).unwrap();
+            assert_eq!(residue_count(&text, &parser), 0, "{language}: {text}");
+        }
+    }
+
+    #[test]
+    fn isolated_english_javadoc_keeps_eligible_html_addresses() {
+        let parser = IsolateEnglish::new(
+            Box::new(
+                CommentParser::new_from_language_id("java", MarkdownOptions::default()).unwrap(),
+            ),
+            FstDictionary::curated(),
+        );
+        let english = "/** Read these <a href=\"https://example.com/?utm_source=openai\">project notes and usage details</a> today. */";
+        let spanish = "/** Lee estas <a href=\"https://example.com/?utm_source=openai\">notas del proyecto y detalles de uso</a> hoy. */";
+        assert_eq!(residue_count(english, &parser), 1);
+        assert_eq!(residue_count(spanish, &parser), 0);
+        let mixed = "/** Lee estas notas del proyecto y los detalles de uso: <a href=\"https://example.com/?utm_source=openai\">más notas</a>.\n\nRead these project notes and usage details: <a href=\"https://example.com/?utm_source=openai\">Docs</a>. */";
+        assert_eq!(residue_count(mixed, &parser), 1);
+    }
+
+    #[test]
     fn language_isolation_filters_html_links_by_their_text() {
         let tracked = "https://example.com/?utm_source=openai";
         let spanish = format!("<a href=\"{tracked}\">Este enlace debería quedar sin cambios</a>");

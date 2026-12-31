@@ -2,7 +2,7 @@ use harper_core::Lrc;
 use harper_core::parsers::{Markdown, MarkdownOptions, Parser};
 use harper_core::{Span, Token};
 
-use super::{FenceState, without_initiators};
+use super::{FenceState, add_html_comment_closers, without_initiators};
 
 /// A comment parser that strips starting `/` and `*` characters.
 ///
@@ -78,6 +78,7 @@ fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> (Vec<Token>, Vec<Span
     let source = actual.get_content(source);
 
     let (mut new_tokens, mut html_ranges) = parser.parse_with_html_ranges(source);
+    add_html_comment_closers(source, &new_tokens, &mut html_ranges);
 
     new_tokens
         .iter_mut()

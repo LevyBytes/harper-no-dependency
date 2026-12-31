@@ -23,6 +23,16 @@ mod tests {
     fn allows_hash_algorithm_as_possession() {
         assert_no_lints("The program prints its SHA-256.", test_linter());
         assert_no_lints("The program prints its SHA-512 hash.", test_linter());
+        assert_no_lints("Its SHA-256 hash is ready.", test_linter());
+    }
+
+    #[test]
+    fn hash_algorithm_can_be_a_predicate() {
+        assert_suggestion_result(
+            "Its SHA-256, not MD5.",
+            test_linter(),
+            "It's SHA-256, not MD5.",
+        );
     }
 
     #[test]

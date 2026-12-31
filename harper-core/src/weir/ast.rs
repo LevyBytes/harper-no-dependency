@@ -86,6 +86,10 @@ pub enum AstExprNode {
     AnchorStart,
     /// A progressive verb.
     Progressive,
+    /// A noun whose dictionary metadata marks it as plural.
+    PluralNoun,
+    /// A noun whose dictionary metadata marks it as possessive.
+    PossessiveNoun,
     /// A numeric token, matched using [`crate::TokenKind::is_number`] rather than a UPOS tag.
     Number,
     UPOSSet(Vec<UPOS>),
@@ -207,6 +211,12 @@ impl AstExprNode {
             AstExprNode::Anything => Ok(Box::new(AnyPattern)),
             AstExprNode::Progressive => Ok(Box::new(|tok: &Token, _: &[char]| {
                 tok.kind.is_verb_progressive_form()
+            })),
+            AstExprNode::PluralNoun => Ok(Box::new(|tok: &Token, _: &[char]| {
+                tok.kind.is_plural_noun()
+            })),
+            AstExprNode::PossessiveNoun => Ok(Box::new(|tok: &Token, _: &[char]| {
+                tok.kind.is_possessive_noun()
             })),
             AstExprNode::Number => Ok(Box::new(|tok: &Token, _: &[char]| tok.kind.is_number())),
             AstExprNode::UPOSSet(upos) => Ok(Box::new(UPOSSet::new(upos))),

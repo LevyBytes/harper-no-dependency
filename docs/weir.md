@@ -201,6 +201,8 @@ For example:
 expr main PROG
 ```
 
+`PLURALNOUN` and `POSSESSIVENOUN` match words whose dictionary metadata marks them as plural and possessive nouns, respectively. They can distinguish a plural head noun from a plural possessor, as in `people's money` versus `people's voices`.
+
 ### Exceptions
 
 You can add exceptions to expressions by throwing an exclamation mark in front of any other expression.

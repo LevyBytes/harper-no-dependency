@@ -32,6 +32,54 @@ fn html_anchor_tracking_is_removed_without_changing_other_attributes() {
 }
 
 #[test]
+fn comment_file_fixes_preserve_protected_examples() {
+    let dir = tempdir().unwrap();
+    let protected = "<a href=\"https://example.com/?utm_source=openai\">Example</a>";
+    let live = "<a href=\"https://example.com/?utm_source=openai\">Docs</a>";
+    let clean_live = "<a href=\"https://example.com/\">Docs</a>";
+    let cases = [
+        (
+            "java",
+            format!("/**\n * @param value <code>\n * {protected}\n * </code>\n * {live}\n */"),
+        ),
+        (
+            "js",
+            format!("/**\n * <!-- {{@link Foo}}\n * {protected}\n * -->\n * {live}\n */"),
+        ),
+        (
+            "lua",
+            format!("-- @param <code>\n-- {protected}\n-- </code>\n-- {live}"),
+        ),
+        (
+            "sol",
+            format!("/**\n * ```\n * {{@code\n * ```\n * {live}\n */"),
+        ),
+    ];
+    for (extension, before) in cases {
+        let path = dir.path().join(format!("example.{extension}"));
+        fs::write(&path, &before).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_harper-cli"))
+            .args([
+                "--no-color",
+                "lint",
+                "--only",
+                "MarkChatbotResidue",
+                "--fix",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{extension}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = before.replace(live, clean_live);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected, "{extension}");
+    }
+}
+
+#[test]
 fn fix_keeps_html_comments_and_fenced_examples() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("examples.md");

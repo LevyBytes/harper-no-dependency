@@ -72,7 +72,10 @@ impl Linter for AnA {
                     }
 
                     // Check for an indefinite article before: "an A" or "a A"
-                    if let Some(prev) = document.get_next_word_from_offset(first_idx, -1)
+                    if let Some(prev) = chunk[..first_idx]
+                        .iter()
+                        .rev()
+                        .find(|token| token.kind.is_word())
                         && prev
                             .get_ch(document.get_source())
                             .eq_any_ignore_ascii_case_chars(&[&['a'], &['a', 'n']])
@@ -230,6 +233,14 @@ mod tests {
             "This is a x64 processor.",
             AnA::new(Dialect::American),
             "This is an x64 processor.",
+        );
+    }
+
+    #[test]
+    fn grade_after_a_previous_sentence_is_not_an_article() {
+        assert_no_lints(
+            "The query passed. He got an A in class.",
+            AnA::new(Dialect::American),
         );
     }
 

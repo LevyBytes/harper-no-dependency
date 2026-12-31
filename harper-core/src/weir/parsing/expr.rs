@@ -110,6 +110,8 @@ fn parse_single_expr(
             }else{
                 let node = match text.as_str() {
                     "PROG" => AstExprNode::Progressive,
+                    "PLURALNOUN" => AstExprNode::PluralNoun,
+                    "POSSESSIVENOUN" => AstExprNode::PossessiveNoun,
                     "NUMBER" => AstExprNode::Number,
                     _ => AstExprNode::Word(text.chars().collect()),
                 };

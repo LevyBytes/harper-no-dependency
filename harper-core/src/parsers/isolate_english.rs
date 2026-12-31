@@ -41,30 +41,43 @@ impl<D: Dictionary> Parser for IsolateEnglish<D> {
         let tokens = std::mem::take(&mut parsed.tokens);
 
         let mut english_tokens: Vec<Token> = Vec::with_capacity(tokens.len());
+        let mut english_regions: Vec<Span<char>> = Vec::new();
+        let mut previous_end = 0;
 
         for chunk in tokens.iter_chunks() {
+            let end = chunk.last().map_or(previous_end, |token| token.span.end);
             if chunk.len() < 4 || is_likely_english(chunk, source, &self.dict) {
                 english_tokens.extend_from_slice(chunk);
+                english_regions.push(Span::new(previous_end, end));
             }
+            previous_end = end;
         }
 
         if self.inner.markup_format() != super::MarkupFormat::Html {
-            let mut editable = parsed
+            let editable = parsed
                 .html_edit_ranges
                 .take()
                 .unwrap_or_else(|| parsed.html_ranges.clone());
-            let mut token_index = 0;
-            editable.retain(|range| {
-                while token_index < english_tokens.len()
-                    && english_tokens[token_index].span.end <= range.start
+            let mut retained = Vec::new();
+            let mut region_index = 0;
+            for range in editable {
+                while region_index < english_regions.len()
+                    && english_regions[region_index].end <= range.start
                 {
-                    token_index += 1;
+                    region_index += 1;
                 }
-                english_tokens.get(token_index).is_some_and(|token| {
-                    token.span.start <= range.start && range.end <= token.span.end
-                })
-            });
-            parsed.html_edit_ranges = Some(editable);
+                for region in &english_regions[region_index..] {
+                    if region.start >= range.end {
+                        break;
+                    }
+                    let start = range.start.max(region.start);
+                    let end = range.end.min(region.end);
+                    if start < end {
+                        retained.push(Span::new(start, end));
+                    }
+                }
+            }
+            parsed.html_edit_ranges = Some(retained);
         }
         parsed.tokens = english_tokens;
         parsed

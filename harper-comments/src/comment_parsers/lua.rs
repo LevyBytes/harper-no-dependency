@@ -1,9 +1,9 @@
 use harper_core::Lrc;
 use harper_core::Span;
 use harper_core::Token;
-use harper_core::parsers::{Markdown, MarkdownOptions, Parser};
+use harper_core::parsers::{Markdown, MarkdownOptions, Parsed, Parser};
 
-use super::{FenceState, without_initiators};
+use super::{FenceState, add_html_comment_closers, without_initiators};
 
 #[derive(Clone)]
 pub struct Lua {
@@ -22,20 +22,36 @@ impl Lua {
 
 impl Parser for Lua {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        self.parse_with_html_ranges(source).0
+        self.parse_with_html_context(source).tokens
     }
 
     fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
-        let mut tokens = Vec::new();
-        let mut html_ranges = Vec::new();
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
+        let mut parsed = Parsed {
+            html_edit_ranges: Some(Vec::new()),
+            ..Parsed::default()
+        };
         let mut fence = FenceState::default();
 
         let mut chars_traversed = 0;
 
         for line in source.split(|c| *c == '\n') {
             let protected = fence.protects(line);
+            let mut child = parse_line(line, self.inner.clone());
             if starts_with_prefix(line) {
-                tokens.push(Token::new(
+                if !protected {
+                    parsed
+                        .html_ranges
+                        .extend(child.html_ranges.into_iter().map(|mut range| {
+                            range.push_by(chars_traversed);
+                            range
+                        }));
+                }
+                parsed.tokens.push(Token::new(
                     Span::empty(chars_traversed),
                     harper_core::TokenKind::Newline(2),
                 ));
@@ -43,30 +59,49 @@ impl Parser for Lua {
                 continue;
             }
 
-            let (mut new_tokens, new_ranges) = parse_line(line, self.inner.clone());
-
             if chars_traversed + line.len() < source.len() {
-                new_tokens.push(Token::new(
+                child.tokens.push(Token::new(
                     Span::new_with_len(line.len(), 1),
                     harper_core::TokenKind::Newline(1),
                 ));
             }
 
-            new_tokens
+            child
+                .tokens
                 .iter_mut()
                 .for_each(|t| t.span.push_by(chars_traversed));
             if !protected {
-                html_ranges.extend(new_ranges.into_iter().map(|mut range| {
-                    range.push_by(chars_traversed);
-                    range
-                }));
+                let editable = child
+                    .html_edit_ranges
+                    .take()
+                    .unwrap_or_else(|| child.html_ranges.clone());
+                parsed
+                    .html_edit_ranges
+                    .as_mut()
+                    .unwrap()
+                    .extend(editable.into_iter().map(|mut range| {
+                        range.push_by(chars_traversed);
+                        range
+                    }));
+                parsed
+                    .html_ranges
+                    .extend(child.html_ranges.into_iter().map(|mut range| {
+                        range.push_by(chars_traversed);
+                        range
+                    }));
+                parsed.html_reset_positions.extend(
+                    child
+                        .html_reset_positions
+                        .into_iter()
+                        .map(|at| at + chars_traversed),
+                );
             }
 
             chars_traversed += line.len() + 1;
-            tokens.append(&mut new_tokens);
+            parsed.tokens.append(&mut child.tokens);
         }
 
-        (tokens, html_ranges)
+        parsed
     }
 }
 
@@ -77,23 +112,31 @@ fn starts_with_prefix(source: &[char]) -> bool {
     matches!(actual_chars, ['@', ..])
 }
 
-fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> (Vec<Token>, Vec<Span<char>>) {
+fn parse_line(source: &[char], parser: Lrc<dyn Parser>) -> Parsed {
     let actual = without_initiators(source);
 
     if actual.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Parsed::default();
     }
 
     let source = actual.get_content(source);
 
-    let (mut new_tokens, mut html_ranges) = parser.parse_with_html_ranges(source);
+    let mut parsed = parser.parse_with_html_context(source);
+    add_html_comment_closers(source, &parsed.tokens, &mut parsed.html_ranges);
 
-    new_tokens
+    parsed
+        .tokens
         .iter_mut()
         .for_each(|t| t.span.push_by(actual.start));
-    for range in &mut html_ranges {
+    for range in &mut parsed.html_ranges {
         range.push_by(actual.start);
     }
+    for range in parsed.html_edit_ranges.iter_mut().flatten() {
+        range.push_by(actual.start);
+    }
+    for position in &mut parsed.html_reset_positions {
+        *position += actual.start;
+    }
 
-    (new_tokens, html_ranges)
+    parsed
 }

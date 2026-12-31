@@ -1,39 +1,27 @@
 use std::collections::VecDeque;
 
-use harper_core::parsers::Parser;
+use harper_core::parsers::{Parsed, Parser};
 use harper_core::{Punctuation, Span, Token, TokenKind, VecExt};
 use harper_html::HtmlParser;
 
-use super::without_initiators;
+use super::{exclude_html_span, without_initiators};
 
 #[derive(Default)]
 pub struct JavaDoc {
     html_parser: HtmlParser,
 }
 
-fn exclude_html_span(ranges: &mut Vec<Span<char>>, blocked: Span<char>) {
-    let mut kept = Vec::new();
-    for range in ranges.drain(..) {
-        if range.end <= blocked.start || range.start >= blocked.end {
-            kept.push(range);
-        } else {
-            if range.start < blocked.start {
-                kept.push(Span::new(range.start, blocked.start));
-            }
-            if blocked.end < range.end {
-                kept.push(Span::new(blocked.end, range.end));
-            }
-        }
-    }
-    *ranges = kept;
-}
-
 impl Parser for JavaDoc {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        self.parse_with_html_ranges(source).0
+        self.parse_with_html_context(source).tokens
     }
 
     fn parse_with_html_ranges(&self, source: &[char]) -> (Vec<Token>, Vec<Span<char>>) {
+        let parsed = self.parse_with_html_context(source);
+        (parsed.tokens, parsed.html_ranges)
+    }
+
+    fn parse_with_html_context(&self, source: &[char]) -> Parsed {
         let actual = without_initiators(source);
         let actual_source = actual.get_content(source);
 
@@ -79,17 +67,15 @@ impl Parser for JavaDoc {
         }
 
         let inline_tags = super::jsdoc::mark_inline_tags(&mut tokens);
-        let mut html_ranges = Vec::new();
-        let mut at = actual.start;
+        let mut html_ranges = if actual.is_empty() {
+            Vec::new()
+        } else {
+            vec![actual]
+        };
         for tag in inline_tags {
-            if at < tag.start {
-                html_ranges.push(Span::new(at, tag.start));
-            }
-            at = at.max(tag.end);
+            exclude_html_span(&mut html_ranges, tag);
         }
-        if at < actual.end {
-            html_ranges.push(Span::new(at, actual.end));
-        }
+        let mut html_edit_ranges = html_ranges.clone();
 
         let mut line_start = actual.start;
         while line_start < actual.end {
@@ -112,7 +98,7 @@ impl Parser for JavaDoc {
                     .get(tag_start + 1)
                     .is_some_and(char::is_ascii_alphabetic)
             {
-                exclude_html_span(&mut html_ranges, Span::new(tag_start, line_end));
+                exclude_html_span(&mut html_edit_ranges, Span::new(tag_start, line_end));
             }
             line_start = line_end + 1;
         }
@@ -132,6 +118,11 @@ impl Parser for JavaDoc {
             }
         }
 
-        (tokens, html_ranges)
+        Parsed {
+            tokens,
+            html_ranges,
+            html_edit_ranges: Some(html_edit_ranges),
+            ..Parsed::default()
+        }
     }
 }

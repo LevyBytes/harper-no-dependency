@@ -6,7 +6,7 @@ mod solidity;
 mod unit;
 
 pub use go::Go;
-use harper_core::Span;
+use harper_core::{Span, Token, TokenKind};
 pub use javadoc::JavaDoc;
 pub use jsdoc::JsDoc;
 pub use lua::Lua;
@@ -46,6 +46,96 @@ fn without_initiators(source: &[char]) -> Span<char> {
 
 fn is_comment_character(c: char) -> bool {
     matches!(c, '#' | '-' | '/' | '*' | '!')
+}
+
+/// Remove an ineligible edit region without losing adjacent editable markup.
+fn exclude_html_span(ranges: &mut Vec<Span<char>>, blocked: Span<char>) {
+    let mut kept = Vec::new();
+    for range in ranges.drain(..) {
+        if range.end <= blocked.start || range.start >= blocked.end {
+            kept.push(range);
+        } else {
+            if range.start < blocked.start {
+                kept.push(Span::new(range.start, blocked.start));
+            }
+            if blocked.end < range.end {
+                kept.push(Span::new(blocked.end, range.end));
+            }
+        }
+    }
+    *ranges = kept;
+}
+
+/// A line parser cannot recognize a close marker for an HTML comment opened on
+/// another line. The Markdown tokens identify markers outside inline code.
+fn add_html_comment_closers(source: &[char], tokens: &[Token], ranges: &mut Vec<Span<char>>) {
+    for start in 0..source.len().saturating_sub(2) {
+        if source[start..start + 3] != ['-', '-', '>'] {
+            continue;
+        }
+        let end = start + 3;
+        let mut covered = start;
+        let first = tokens.partition_point(|token| token.span.end <= start);
+        for token in &tokens[first..] {
+            if token.span.start > covered || token.kind.is_unlintable() {
+                break;
+            }
+            covered = covered.max(token.span.end);
+            if covered >= end {
+                break;
+            }
+        }
+        if covered < end {
+            continue;
+        }
+        ranges.push(Span::new(start, end));
+    }
+    ranges.sort_by_key(|range| range.start);
+    let mut merged: Vec<Span<char>> = Vec::with_capacity(ranges.len());
+    for range in ranges.drain(..) {
+        if let Some(previous) = merged.last_mut()
+            && previous.end >= range.start
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    *ranges = merged;
+}
+
+/// Masked comment syntax still needs a token over every source character, so
+/// later lint passes do not read the original text through an uncovered gap.
+fn cover_unlintable_spans(tokens: &mut Vec<Token>, spans: &[Span<char>]) {
+    let mut extra = Vec::new();
+    for span in spans {
+        if span.start >= span.end {
+            continue;
+        }
+        let mut covered = span.start;
+        let first = tokens.partition_point(|token| token.span.end <= span.start);
+        for token in &mut tokens[first..] {
+            if token.span.start >= span.end {
+                break;
+            }
+            if covered < token.span.start {
+                extra.push(Token::new(
+                    Span::new(covered, token.span.start.min(span.end)),
+                    TokenKind::Unlintable,
+                ));
+            }
+            token.kind = TokenKind::Unlintable;
+            covered = covered.max(token.span.end.min(span.end));
+        }
+        if covered < span.end {
+            extra.push(Token::new(
+                Span::new(covered, span.end),
+                TokenKind::Unlintable,
+            ));
+        }
+    }
+    tokens.extend(extra);
+    tokens.sort_by_key(|token| token.span.start);
 }
 
 /// Track Markdown fences across comment lines, which are parsed separately for tokens.
